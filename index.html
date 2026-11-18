@@ -2057,8 +2057,7 @@
       }
     });
     if (offCount) {
-      text += ` · 오프라인 ${offCount}` +
-        (lastOffTs ? ` (${formatAgo(lastOffTs)})` : '');
+      text += ` · 오프라인 ${offCount}`;
     }
 
     if (budgetLeft <= 0) {
@@ -2406,8 +2405,8 @@
       else if (vid) { initial = '…'; }
 
       if (resolveStatus && resolveStatus.ts) {
-        sub = `마지막 확인: ${formatTs(resolveStatus.ts)} (${formatAgo(resolveStatus.ts)})` +
-              (resolveStatus.tries ? `\\n확인 횟수: ${resolveStatus.tries}회` : '');
+        sub = `마지막 확인: ${formatTs(resolveStatus.ts)}` +
+              (resolveStatus.tries ? ` · 확인 횟수: ${resolveStatus.tries}회` : '');
         li.title = sub;
       }
 
