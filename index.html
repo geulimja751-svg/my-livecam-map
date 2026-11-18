@@ -2392,7 +2392,10 @@
       const n = getViewerCount(c);
       let initial = '-', has = false, statusText = false, sub = '';
 
-      if (resolveStatus?.status === 'offline') { initial = '라이브 아님'; statusText = true; }
+      if (resolveStatus?.status === 'offline') {
+        initial = `(${formatAgo(resolveStatus.ts)}) 라이브 아님`;
+        statusText = true;
+      }
       else if (resolveStatus?.status === 'quota') { initial = '할당량 초과'; statusText = true; }
       else if (resolveStatus?.status === 'error') { initial = '확인 실패'; statusText = true; }
       else if (notLive) { initial = liveState === 'ended' ? '라이브 종료' : '라이브 아님'; statusText = true; }
@@ -2401,9 +2404,7 @@
 
       if (resolveStatus && resolveStatus.ts) {
         sub = `마지막 확인: ${formatTs(resolveStatus.ts)} (${formatAgo(resolveStatus.ts)})` +
-              (resolveStatus.tries ? `\n확인 횟수: ${resolveStatus.tries}회` : '') +
-              (resolveStatus.status === 'offline' && resolveStatus.firstAt
-                ? `\n오프라인 시작: ${formatTs(resolveStatus.firstAt)}` : '');
+              (resolveStatus.tries ? `\\n확인 횟수: ${resolveStatus.tries}회` : '');
         li.title = sub;
       }
 
