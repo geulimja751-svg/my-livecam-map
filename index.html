@@ -26,7 +26,7 @@
       'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji',
       'Twemoji Mozilla', sans-serif;
     overflow:hidden;
-    position:fixed; inset:0; /* 모바일/패드 주소창 리사이즈로 레이아웃 깨짐 방지 */
+    position:fixed; inset:0;
   }
   body, #map, .topbar, .style-switch, .add-btn, .count-pill,
   .list-panel, .panel, .hint, .pick-hint { -webkit-user-select:none; user-select:none; }
@@ -50,7 +50,6 @@
   }
   .topbar-actions{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:auto; pointer-events:auto; }
 
-  /* 검색창 */
   .search-box{
     position:relative; pointer-events:auto; flex:1; min-width:140px; max-width:320px;
   }
@@ -132,14 +131,12 @@
   @media (min-width:720px){
     .panel{ top:16px; right:16px; bottom:16px; width:380px; min-width:280px;
       max-width:min(1600px,96vw); border-radius:14px; transform:translateX(120%);
-      /* 패드/안드로이드 합성 레이어 깨짐 완화 */
       -webkit-transform:translateX(120%);
       will-change:transform;
       backface-visibility:hidden;
     }
     .panel.open{ transform:translateX(0); -webkit-transform:translateX(0); }
   }
-  /* 태블릿(패드) 중간 폭 */
   @media (min-width:720px) and (max-width:1100px){
     .panel{ width:min(360px,40vw); min-width:260px; }
   }
@@ -158,34 +155,11 @@
     .add-btn{ padding:6px 10px; font-size:11px; border-radius:16px; flex-shrink:0; }
     .count-pill{ padding:6px 10px; font-size:10px; }
     .search-box{
-    order:0;
-    flex:1 1 auto;
-    min-width:72px;
-    max-width:130px;
-    margin-top:0;
-  }
-    /* 검색창을 목록·숫자 옆에 작게 */
-    .search-box{
-    order:0;
-    flex:1 1 auto;
-    min-width:72px;
-    max-width:140px;
-    margin-top:0;
-  }
-  .search-box input{
-    padding:6px 8px 6px 28px;
-    font-size:12px;
-    border-radius:16px;
-  }
-  .search-box .search-icon{
-    left:9px;
-    font-size:12px;
-  }
-  .topbar-left{
-    flex:1 1 auto;
-    min-width:0;
-    gap:6px;
-  }
+      order:0; flex:1 1 auto; min-width:72px; max-width:140px; margin-top:0;
+    }
+    .search-box input{ padding:6px 8px 6px 28px; font-size:12px; border-radius:16px; }
+    .search-box .search-icon{ left:9px; font-size:12px; }
+    .topbar-left{ flex:1 1 auto; min-width:0; gap:6px; }
     .leaflet-control-zoom{ margin-top:120px !important; }
     .pick-hint{ top:110px; font-size:11px; max-width:92vw; text-align:center; }
     .style-switch{ left:10px; bottom:16px; padding:2px; }
@@ -207,6 +181,8 @@
     font-family:var(--mono); font-size:10px; font-weight:700; padding:3px 8px; border-radius:20px;
   }
   .live-badge .dot{ width:5px; height:5px; border-radius:50%; background:var(--live-red); animation:blink 1.4s ease-in-out infinite; }
+  .live-badge.ended{ color:var(--text-dim); background:rgba(125,138,154,.12); border-color:rgba(125,138,154,.35); }
+  .live-badge.ended .dot{ background:var(--text-dim); animation:none; }
   .panel-title{ font-size:14px; font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .panel-close{ background:none; border:none; color:var(--text-dim); font-size:18px; cursor:pointer; padding:4px 6px; border-radius:6px; }
   .panel-close:hover{ background:var(--line); color:var(--text); }
@@ -232,12 +208,8 @@
     padding:4px 8px; border-radius:6px; cursor:pointer; font-family:inherit;
     flex-shrink:0;
   }
-  .panel-head .btn-delete:hover{
-    color:var(--live-red); background:rgba(255,77,94,0.12);
-  }
-  .panel-head .btn-edit:hover{
-    color:var(--accent); background:rgba(79,179,255,0.12);
-  }
+  .panel-head .btn-delete:hover{ color:var(--live-red); background:rgba(255,77,94,0.12); }
+  .panel-head .btn-edit:hover{ color:var(--accent); background:rgba(79,179,255,0.12); }
   .video-footer label.ctrl-label{
     display:flex; align-items:center; gap:4px; font-size:12px;
     color:var(--text-dim); cursor:pointer; user-select:none; white-space:nowrap;
@@ -251,6 +223,7 @@
   .video-state{
     position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
     justify-content:center; gap:8px; color:var(--text-dim); font-size:12.5px; background:#05070a;
+    text-align:center; padding:0 12px;
   }
   .video-state .spin{
     width:22px; height:22px; border:2px solid var(--line); border-top-color:var(--accent);
@@ -259,16 +232,10 @@
   @keyframes sp{ to{ transform:rotate(360deg); } }
   .panel-body{ padding:14px 16px; overflow-y:auto; font-size:12.5px; color:var(--text-dim); line-height:1.6; }
   .panel-body .loc{ color:var(--text); font-weight:600; font-size:13px; margin-bottom:4px; }
-  .panel-body .yt-title{
-    color:var(--text); font-weight:600; font-size:13px; margin-bottom:6px; line-height:1.4;
-  }
+  .panel-body .yt-title{ color:var(--text); font-weight:600; font-size:13px; margin-bottom:6px; line-height:1.4; }
   .panel-body .yt-title.dim{ color:var(--text-dim); font-weight:500; }
-  .panel-body .memo{
-    color:var(--text-dim); font-size:12.5px; margin-bottom:6px; line-height:1.5;
-  }
-  .panel-body .live-start{
-    font-family:var(--mono); font-size:11px; color:var(--text-dim); margin-bottom:4px;
-  }
+  .panel-body .memo{ color:var(--text-dim); font-size:12.5px; margin-bottom:6px; line-height:1.5; }
+  .panel-body .live-start{ font-family:var(--mono); font-size:11px; color:var(--text-dim); margin-bottom:4px; }
   .panel-body .src{ font-family:var(--mono); font-size:10.5px; color:#4d5a6a; margin-top:8px; word-break:break-all; }
   .hint{
     position:absolute; left:50%; bottom:20px; transform:translateX(-50%); z-index:900;
@@ -313,7 +280,8 @@
   }
   .modal-overlay.show{ display:flex; }
   .modal-box{
-    width:100%; max-width:380px; background:var(--panel); border:1px solid var(--line);
+    width:100%; max-width:380px; max-height:92vh; overflow-y:auto;
+    background:var(--panel); border:1px solid var(--line);
     border-radius:14px; padding:18px;
   }
   .modal-box h3{ margin:0 0 4px; font-size:15px; }
@@ -333,6 +301,11 @@
   .field select option{ background:#0a0e14; color:var(--text); }
   .field .err{ color:var(--live-red); font-size:11px; margin-top:5px; display:none; }
   .field .err.show{ display:block; }
+  .field.check label{
+    display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text);
+    cursor:pointer; margin-bottom:0;
+  }
+  .field.check input{ width:auto; accent-color:var(--accent); }
   .modal-actions{ display:flex; gap:8px; }
   .modal-actions button{ flex:1; padding:10px; border-radius:8px; border:none; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; }
   .btn-cancel{ background:var(--line); color:var(--text-dim); }
@@ -373,7 +346,7 @@
   .list-items{ list-style:none; margin:0; padding:6px; overflow-y:auto; flex:1; }
   .list-items li{
     padding:9px 8px; border-radius:8px; cursor:pointer; font-size:13px;
-    display:flex; align-items:center; gap:6px;
+    display:flex; align-items:center; gap:6px; flex-wrap:wrap;
   }
   .list-items li:hover{ background:var(--line); }
   .list-items li .tag{ width:7px; height:7px; border-radius:50%; flex-shrink:0; background:var(--accent); }
@@ -383,41 +356,28 @@
     font-family: inherit, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
       'Twemoji Mozilla', sans-serif;
   }
+  .list-items li .daily-tag{ flex-shrink:0; font-size:11px; color:var(--cctv-color); }
   .list-items li .viewers{
     flex-shrink:0; font-family:var(--mono); font-size:11px; color:var(--text-dim);
     min-width:2.8em; text-align:right;
   }
   .list-items li .viewers.has-count{ color:var(--accent); }
+  .list-items li .sub{
+    flex-basis:100%; padding-left:13px; margin-top:-4px;
+    font-family:var(--mono); font-size:10px; color:var(--text-dim);
+  }
 
-  /* 목록 마우스 호버 라이브 미리보기 */
   .list-hover-preview{
-    position:fixed;
-    z-index:10050;
-    width:360px;
-    height:203px;
-    background:#000;
-    border:1px solid rgba(255,255,255,.18);
-    border-radius:10px;
-    overflow:hidden;
-    box-shadow:0 12px 35px rgba(0,0,0,.55);
-    pointer-events:none;
-    opacity:0;
-    transform:scale(.98);
-    transition:opacity .12s ease, transform .12s ease;
+    position:fixed; z-index:10050; width:360px; height:203px; background:#000;
+    border:1px solid rgba(255,255,255,.18); border-radius:10px; overflow:hidden;
+    box-shadow:0 12px 35px rgba(0,0,0,.55); pointer-events:none;
+    opacity:0; transform:scale(.98); transition:opacity .12s ease, transform .12s ease;
   }
-  .list-hover-preview.show{
-    opacity:1;
-    transform:scale(1);
-  }
+  .list-hover-preview.show{ opacity:1; transform:scale(1); }
   .list-hover-preview iframe,
   .list-hover-preview img.thumb{
-    width:100%;
-    height:100%;
-    border:0;
-    display:block;
-    background:#000;
-    pointer-events:none;
-    object-fit:cover;
+    width:100%; height:100%; border:0; display:block; background:#000;
+    pointer-events:none; object-fit:cover;
   }
   .list-hover-preview .hover-loading{
     position:absolute; left:0; right:0; bottom:0;
@@ -434,21 +394,16 @@
   .list-items li .btn-rid:hover{ border-color:var(--accent); color:var(--accent); }
   .list-items li .btn-rid:disabled{ opacity:0.5; cursor:wait; }
   .list-empty{ padding:16px 12px; color:var(--text-dim); font-size:12px; text-align:center; }
-  .list-filters{
-    display:flex; flex-wrap:wrap; gap:6px; padding:0 2px 2px;
-  }
+  .list-filters{ display:flex; flex-wrap:wrap; gap:6px; padding:0 2px 2px; }
   .list-filters button{
     appearance:none; border:1px solid var(--line); background:transparent;
     color:var(--text-dim); font-size:11px; font-weight:600;
     padding:5px 10px; border-radius:14px; cursor:pointer; font-family:inherit;
     transition:background .12s, border-color .12s, color .12s;
   }
-  .list-filters button:hover{
-    border-color:rgba(79,179,255,0.45); color:var(--text);
-  }
+  .list-filters button:hover{ border-color:rgba(79,179,255,0.45); color:var(--text); }
   .list-filters button.active{
-    background:rgba(79,179,255,0.15); border-color:rgba(79,179,255,0.5);
-    color:var(--accent);
+    background:rgba(79,179,255,0.15); border-color:rgba(79,179,255,0.5); color:var(--accent);
   }
 </style>
 </head>
@@ -497,6 +452,8 @@
       <button type="button" data-filter="도쿄">도쿄</button>
       <button type="button" data-filter="시부야">시부야</button>
       <button type="button" data-filter="신주쿠">신주쿠</button>
+      <button type="button" data-filter="매일">⟳ 매일</button>
+      <button type="button" data-filter="오프라인">오프라인</button>
     </div>
     <div class="list-meta" id="listMeta">videoId 캐시 준비</div>
   </div>
@@ -505,7 +462,7 @@
 <div class="panel" id="panel">
   <div class="panel-resize" id="panelResize"></div>
   <div class="panel-head">
-    <span class="live-badge"><span class="dot"></span>LIVE</span>
+    <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">LIVE</span></span>
     <div class="panel-title" id="panelTitle">-</div>
     <button type="button" class="btn-edit" id="panelEditBtn" title="이름·링크·메모 수정" style="display:none">수정</button>
     <button type="button" class="btn-delete" id="panelDeleteBtn" title="이 카메라를 목록과 Firebase에서 삭제" style="display:none">삭제</button>
@@ -569,7 +526,11 @@
     <div class="field">
       <label>강제 Video ID (선택)</label>
       <input type="text" id="fForceVideoId" placeholder="예: DjdUEyjx8GM — 비우면 자동 해석" maxlength="20" autocomplete="off">
-      <div style="font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4">오래 켜진 라이브 등 자동 갱신이 안 될 때 11자리 ID를 직접 지정합니다.</div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4">오래 켜진 라이브 등 자동 갱신이 안 될 때 11자리 ID를 직접 지정합니다. (매일 재시작 라이브에는 사용하지 마세요)</div>
+    </div>
+    <div class="field check">
+      <label><input type="checkbox" id="fDaily"> ⟳ 매일 꺼졌다 켜지는 라이브 (우선 자동 갱신)</label>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4">종료 감지 시 새 라이브를 자동으로 다시 찾고, 오프라인이어도 더 자주 재확인합니다.</div>
     </div>
     <div class="field">
       <label>설명 (선택)</label>
@@ -619,12 +580,67 @@
   const VIEWER_MEM_TTL = 10 * 60 * 1000;
   const RESOLVE_TIMEOUT = 25000;
   const RESOLVE_CONCURRENCY = 2;
-  const RESOLVE_DAILY_BUDGET = 20;
+  const RESOLVE_DAILY_BUDGET = 30;          // 하루 자동 해석 한도 (live-redirect 호출 횟수)
+  const DAILY_CAM_RESERVE = 12;             // ⟳ 매일 캠 전용으로 남겨두는 한도
+
+  // ===== 오프라인 / 매일 재시작 캠 자동 재확인 =====
+  const OFFLINE_RETRY_MS = 3 * 60 * 60 * 1000;  // 일반 캠 오프라인 재확인 주기 (0이면 끔)
+  const DAILY_RETRY_MS   = 90 * 60 * 1000;      // ⟳ 매일 캠 오프라인 재확인 주기
+  const AUTO_CHECK_MS    = 10 * 60 * 1000;      // 백그라운드 점검 주기 (페이지가 열려 있는 동안)
+  const AUTO_REOPEN_MIN_GAP = 10 * 60 * 1000;   // 같은 캠 패널 자동 재탐색 최소 간격
+
+  const LIVE_BAD = new Set(['ended', 'upcoming', 'vod', 'gone']);
 
   const viewerCache = new Map();
   let activeCamForPanel = null;
   let resolvedCache = null;
-  let firebaseDocCount = null; // Firestore resolved 문서 필드 개수
+  let firebaseDocCount = null;
+
+  function classifyLive(item) {
+    if (!item) return 'gone';
+    const lbc = item.snippet && item.snippet.liveBroadcastContent;
+    const d = item.liveStreamingDetails;
+    if (lbc === 'live') return 'live';
+    if (lbc === 'upcoming') return 'upcoming';
+    if (d && d.actualEndTime) return 'ended';
+    if (d && d.actualStartTime) return 'live';
+    return 'vod';
+  }
+  function getLiveState(videoId) {
+    const c = viewerCache.get(videoId);
+    return (c && c.state) || null;
+  }
+  function isNotLive(videoId) {
+    const s = getLiveState(videoId);
+    return !!s && LIVE_BAD.has(s);
+  }
+  async function fetchLiveState(videoId) {
+    await fetchConcurrentViewersBatch([videoId]);
+    return getLiveState(videoId) || 'unknown';
+  }
+  function stateLabel(s) {
+    return ({ ended: '라이브 종료됨 (다시보기)', upcoming: '라이브 예정',
+              vod: '라이브 아님 (일반 영상)', gone: '영상 없음/비공개' })[s] || '';
+  }
+  function formatAgo(ts) {
+    if (!ts) return '';
+    const m = Math.floor((Date.now() - ts) / 60000);
+    if (m < 1) return '방금';
+    if (m < 60) return m + '분 전';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + '시간 전';
+    return Math.floor(h / 24) + '일 전';
+  }
+  function setLiveBadge(state) {
+    const el = document.getElementById('liveBadge');
+    const tx = document.getElementById('liveBadgeText');
+    if (!el || !tx) return;
+    const bad = !!state && state !== 'live' && state !== 'unknown';
+    el.classList.toggle('ended', bad);
+    tx.textContent = !bad ? 'LIVE'
+      : state === 'ended' ? 'ENDED'
+      : state === 'upcoming' ? 'UPCOMING' : 'NOT LIVE';
+  }
 
   function formatViewers(n) {
     if (n == null || n === '') return null;
@@ -671,24 +687,41 @@
     };
   }
 
+  function retryIntervalFor(cam) {
+    return cam && cam.daily ? DAILY_RETRY_MS : OFFLINE_RETRY_MS;
+  }
+
   function setPanelCacheInfo(cam) {
     const el = document.getElementById('panelCacheInfo');
     if (!el) return;
-    if (!cam) {
-      el.style.display = 'none';
-      el.innerHTML = '';
+    if (!cam) { el.style.display = 'none'; el.innerHTML = ''; return; }
+
+    const row = loadResolvedMap()[camKey(cam)];
+    if (row && row.status && !row.videoId) {
+      const iv = retryIntervalFor(cam);
+      let nextStr = '';
+      if (row.status === 'offline' && iv > 0 && cam.externalUrl && !cam.videoId) {
+        const next = (row.ts || 0) + iv;
+        nextStr = Date.now() >= next
+          ? '<br>다음 자동 확인: 곧 (페이지가 열려 있는 동안)'
+          : `<br>다음 자동 확인: ${formatTs(next)} 이후`;
+      }
+      el.style.display = 'block';
+      el.innerHTML =
+        `마지막 확인: ${formatTs(row.ts)} (${formatAgo(row.ts)})` +
+        (row.tries ? ` · 확인 ${row.tries}회` : '') +
+        (row.firstAt ? `<br>최초 오프라인: ${formatTs(row.firstAt)}` : '') +
+        nextStr +
+        (cam.daily ? '<br>⟳ 매일 재시작 캠' : '');
       return;
     }
+
     const info = getCacheInfo(cam);
-    if (!info) {
-      el.style.display = 'none';
-      el.innerHTML = '';
-      return;
-    }
+    if (!info) { el.style.display = 'none'; el.innerHTML = ''; return; }
     el.style.display = 'block';
-    el.innerHTML =
-      `저장: ${info.saved} · 만료: ${info.expireStr}` +
-      (info.expired ? ' <span class="expired">(만료됨)</span>' : '');
+    el.innerHTML = `저장: ${info.saved} · 만료: ${info.expireStr}` +
+      (info.expired ? ' <span class="expired">(만료됨)</span>' : '') +
+      (cam.daily ? '<br>⟳ 매일 재시작 캠' : '');
   }
 
   // ===== Firebase + localStorage 하이브리드 캐시 =====
@@ -729,11 +762,9 @@
       const serverResolved = snapResolved.exists ? (snapResolved.data() || {}) : {};
       const serverStatus   = snapStatus.exists   ? (snapStatus.data()   || {}) : {};
 
-      // 현재 cams와 키가 맞는 videoId만 카운트 (고아 키 제외)
       firebaseDocCount = countMatchedVideoIds(serverResolved);
 
       const local = loadResolvedMap();
-      // status 먼저, resolved가 나중에 덮어씀 (성공 우선)
       const merged = { ...local, ...serverStatus, ...serverResolved };
       saveResolvedMap(merged);
 
@@ -829,14 +860,20 @@
     }).catch(e => console.warn('[Firebase] 삭제 실패', e.message));
   }
 
+  // ts = 마지막 확인 시각, firstAt = 최초 오프라인 시각, tries = 연속 확인 횟수
   function setResolveStatus(cam, status, message = '') {
     const all = loadResolvedMap();
     const key = camKey(cam);
+    const prev = all[key];
+    const same = prev && prev.status === status;
+    const now = Date.now();
     all[key] = {
       status,
       message,
       name: displayCamName(cam.name),
-      ts: Date.now()
+      ts: now,
+      firstAt: same && prev.firstAt ? prev.firstAt : now,
+      tries: (same ? (prev.tries || 1) : 0) + 1
     };
     saveResolvedMap(all);
     saveStatusToFirebase(key, all[key]);
@@ -855,6 +892,20 @@
     return row;
   }
 
+  // 에러를 status로 기록. quota면 true 반환
+  function handleResolveError(cam, e) {
+    if (e && e.code === 'no_live') {
+      setResolveStatus(cam, 'offline', '현재 라이브 진행중이지 않음');
+      return false;
+    }
+    if (e && (e.code === 'quota' || isQuotaMessage(e.message))) {
+      setResolveStatus(cam, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
+      return true;
+    }
+    setResolveStatus(cam, 'error', (e && e.message) || '라이브 확인 실패');
+    return false;
+  }
+
   /** offline/error/quota 상태 제거 (강제 videoId 지정·재생 성공 시) */
   function clearResolveStatus(cam) {
     if (!cam) return;
@@ -862,7 +913,6 @@
     const key = camKey(cam);
     const row = all[key];
     if (row && row.status) {
-      // videoId 캐시는 유지하고 status만 제거
       if (row.videoId) {
         const next = { videoId: row.videoId, name: row.name || displayCamName(cam.name), ts: row.ts || Date.now() };
         if (row.ytTitle) next.ytTitle = row.ytTitle;
@@ -873,7 +923,6 @@
       }
       saveResolvedMap(all);
     }
-    // externalUrl 키와 videoId 키 둘 다 정리
     const keys = new Set([key]);
     if (cam.externalUrl) keys.add(cam.externalUrl);
     if (cam.videoId) keys.add(cam.videoId);
@@ -946,6 +995,25 @@
     return id;
   }
 
+  /** 강제 재해석 + 라이브 여부 검증. 진짜 라이브 ID면 반환, 아니면 offline/error 기록 후 null */
+  async function tryReResolve(cam) {
+    let counted = false;
+    try {
+      const id = await ensureVideoId(cam, true);
+      consumeResolveBudget(1); counted = true;
+      const st = await fetchLiveState(id);
+      if (LIVE_BAD.has(st)) {
+        setResolveStatus(cam, 'offline', stateLabel(st));
+        return null;
+      }
+      return id;
+    } catch (e) {
+      if (!counted) consumeResolveBudget(1);
+      handleResolveError(cam, e);
+      return null;
+    }
+  }
+
   function loadViewersFromSS() {
     try { return JSON.parse(sessionStorage.getItem(VIEWERS_SS_KEY) || '{}'); }
     catch (_) { return {}; }
@@ -969,21 +1037,22 @@
       const chunk = need.slice(i, i + 50);
       try {
         const url =
-          'https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails&id=' +
+          'https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails&id=' +
           encodeURIComponent(chunk.join(',')) +
           '&key=' + encodeURIComponent(YOUTUBE_API_KEY);
         const res = await fetch(url);
         if (!res.ok) throw new Error('yt ' + res.status);
         const data = await res.json();
         for (const item of (data.items || [])) {
+          const state = classifyLive(item);
           const raw = item.liveStreamingDetails && item.liveStreamingDetails.concurrentViewers;
-          const count = raw != null ? Number(raw) : 0;
-          viewerCache.set(item.id, { count, ts: Date.now() });
+          const count = (state === 'live' && raw != null) ? Number(raw) : 0;
+          viewerCache.set(item.id, { count, state, ts: Date.now() });
           result[item.id] = count;
         }
         for (const id of chunk) {
           if (!(id in result)) {
-            viewerCache.set(id, { count: 0, ts: Date.now() });
+            viewerCache.set(id, { count: 0, state: 'gone', ts: Date.now() });
             result[id] = 0;
           }
         }
@@ -1001,28 +1070,30 @@
     return batch[videoId] != null ? batch[videoId] : null;
   }
 
-  /** 영상 제목 + 라이브 시작시각 + 시청자 (1회 API). 제목/시작시각은 DB에 캐시 */
+  /** 영상 제목 + 라이브 시작시각 + 시청자 + 라이브 상태 (1회 API) */
   async function fetchVideoDetails(videoId) {
     if (!videoId || !YOUTUBE_API_KEY) return null;
     try {
       const url =
         'https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails&id=' +
-        encodeURIComponent(videoId) +
-        '&key=' + encodeURIComponent(YOUTUBE_API_KEY);
+        encodeURIComponent(videoId) + '&key=' + encodeURIComponent(YOUTUBE_API_KEY);
       const res = await fetch(url);
       if (!res.ok) throw new Error('yt ' + res.status);
       const data = await res.json();
       const item = (data.items || [])[0];
-      if (!item) return null;
+      const state = classifyLive(item);
+      if (!item) {
+        viewerCache.set(videoId, { count: 0, state, ts: Date.now() });
+        return { title: null, liveStart: null, viewers: 0, state };
+      }
       const title = item.snippet && item.snippet.title ? item.snippet.title : null;
       const live = item.liveStreamingDetails || {};
       const liveStart = live.actualStartTime || live.scheduledStartTime || null;
       const raw = live.concurrentViewers;
-      // API가 값을 안 주면 0으로 간주 (null이면 패널에 안 뜨던 문제)
-      const count = (raw != null && raw !== '') ? Number(raw) : 0;
+      const count = (state === 'live' && raw != null && raw !== '') ? Number(raw) : 0;
       const viewers = Number.isFinite(count) ? count : 0;
-      viewerCache.set(videoId, { count: viewers, ts: Date.now() });
-      return { title, liveStart, viewers };
+      viewerCache.set(videoId, { count: viewers, state, ts: Date.now() });
+      return { title, liveStart, viewers, state };
     } catch (e) {
       console.warn('영상 상세 조회 실패', e.message);
       return null;
@@ -1054,16 +1125,9 @@
   function setPanelViewers(n) {
     const el = document.getElementById('panelViewers');
     if (!el) return;
-    // 0명도 표시 (null/undefined만 숨김)
-    if (n == null || n === '') {
-      el.textContent = '';
-      return;
-    }
+    if (n == null || n === '') { el.textContent = ''; return; }
     const num = Number(n);
-    if (!Number.isFinite(num)) {
-      el.textContent = '';
-      return;
-    }
+    if (!Number.isFinite(num)) { el.textContent = ''; return; }
     el.textContent = '시청 ' + num.toLocaleString('ko-KR') + '명';
   }
 
@@ -1139,7 +1203,7 @@
     { name: "동호대교", lat: 37.536861, lng: 127.020525, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@seoulvibes_live&keyword=로파이", region: "한국", desc: "동호대교" },
     { name: "노들섬", lat: 37.517666, lng: 126.958394, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@서울한강뷰&keyword=노들섬", region: "한국", desc: "방송시간 오전(00:00~11:55) 오후(12:00~23:55) '서울한강뷰'는 서울의 대표적인 명소들을 24시간 실시간으로 보여주는 라이브 스트리밍 채널입니다.  서울한강을 중심으로 노들섬,한강대교, 용산 일대, 남산타워, 롯데월드타워, 올림픽대로까지 — 서울의 아름다운 풍경과 변화하는 하늘, 반짝이는 야경, 계절의 흐름을 담고 있습니다." },
     { name: "서울 남산타워 (강변북로)", lat: 37.51861, lng: 126.992469, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@Live_HanGang&keyword=Namsan Tower", region: "한국", desc: "서울 남산타워를 중심 (남산서울타워 / 한강 / 이태원 / 그랜드하얏트서울 / 강변북로 / 서울 스카이라인)" },
-    
+
     // ===== 오사카 =====
     { name: "오사카성", lat: 34.687413, lng: 135.525804, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@tvosakanews&keyword=Castle", region: "일본", desc: "오사카성" },
     { name: "오사카 에비스바시 다리", lat: 34.668803, lng: 135.501297, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@RVJplanet&keyword=Dotonbori", region: "일본", desc: "에비스바시 다리" },
@@ -1165,7 +1229,7 @@
     { name: "신주쿠 고쵸메 교차점", lat: 35.692409, lng: 139.705718, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@Teikei_Official&keyword=配信", region: "일본", desc: "테이케이 본사 빌딩 옥상에서 신주쿠구 가부키초 교차로" },
     { name: "신주쿠 가부키초 교차점", lat: 35.693372, lng: 139.702028, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=%40Teikei_Official&keyword=%E6%9D%B1%E4%BA%AC%20%E6%96%B0%E5%AE%BF%20%E6%AD%8C%E8%88%9E%E4%BC%8E%E7%94%BA%20%E4%BA%A4%E5%B7%AE%E7%82%B9%20%E3%83%A9%E3%82%A4%E3%83%96%E3%82%AB%E3%83%A1%E3%83%A9", region: "일본", desc: "테이케이 본사 빌딩 옥상에서 신주쿠구 가부키초 교차로 방면" },
     { name: "신주쿠 가부키초 대번스시 교차점", lat: 35.694964, lng: 139.704302, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@kabukicho6486&keyword=LIVE", desc: "신주쿠 가부키초 중심부에 위치한 교차로입니다. 카메라 앞에는 가부키초의 오래된 분위기를 간직한 대번스시 본점이 자리하고 있으며, 주변으로 신주쿠구청, 골든가이, TOHO 시네마즈 신주쿠 등이 가까이 있습니다. 가부키초의 번화한 거리와 오가는 사람들의 모습을 실시간으로 볼 수 있는 곳입니다." },
-    
+
     { name: "아사쿠사 아사히 스카이룸", lat: 35.710055, lng: 139.798016, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@%E8%88%B9%E5%AE%BF%E3%81%82%E3%81%BF%E6%B8%85&keyword=%E3%80%904K%E3%80%91%E3%83%A9%E3%82%A4%E3%83%96%E3%82%AB%E3%83%A1%E3%83%A9-%E6%97%A5%E6%9C%AC-%E6%B5%85%E8%8D%89-%E9%9A%85%E7%94%B0%E5%B7%9D-%E3%82%B9%E3%82%AB%E3%82%A4%E3%83%84%E3%83%AA%E3%83%BC-%E5%B1%8B%E5%BD%A2%E8%88%B9&exclude=2026", region: "일본", desc: "아사쿠사 아사히 스카이룸" },
     { name: "아사쿠사 스미다강", lat: 35.70918, lng: 139.797152, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@asakusalivecam&keyword=24/7", region: "일본", desc: "아사쿠사 스미다강" },
     { name: "센소지 본당", lat: 35.714321, lng: 139.79668, externalUrl: "https://geulimja751-svg.github.io/live-redirect/?channel=@sensojitemple1078&keyword=Main Hall", region: "일본", desc: "본당측의 경내의 모습입니다. 카미나리몬 측의 경내의 모습" },
@@ -1217,8 +1281,6 @@
       return false;
     }
   }
-
-
 
   const map = L.map('map', { zoomControl: true, attributionControl: true, minZoom: 3, maxZoom: 18 });
   const styles = {
@@ -1288,6 +1350,7 @@
   let activeMarker = null;
   let activeHls = null;
   const camMarkers = new Map();
+  const lastAutoReopen = new Map(); // camKey -> ts (패널 열 때 자동 재탐색 throttle)
 
   function stopVideo() {
     if (activeHls) { try { activeHls.destroy(); } catch (e) {} activeHls = null; }
@@ -1304,6 +1367,26 @@
     }
   }
 
+  function renderOfflineUI(cam) {
+    const videoWrap = document.getElementById('videoWrap');
+    const panelSrc = document.getElementById('panelSrc');
+    const st = getResolveStatus(cam);
+    if (st && st.status === 'quota') {
+      videoWrap.innerHTML = '<div class="video-state"><div>YouTube 할당량 초과</div><small>내일 자동 재시도됩니다.</small></div>';
+      panelSrc.textContent = 'live-redirect: 할당량 초과';
+    } else if (st && st.status === 'error') {
+      videoWrap.innerHTML = '<div class="video-state"><div>라이브 확인 실패</div><small>하단의 ID 갱신 버튼으로 다시 확인할 수 있습니다.</small></div>';
+      panelSrc.textContent = 'live-redirect: 확인 실패';
+    } else {
+      videoWrap.innerHTML =
+        '<div class="video-state"><div>현재 라이브 진행중이지 않음</div>' +
+        '<small>' + (st && st.message ? st.message + ' · ' : '') +
+        (cam.daily ? '⟳ 매일 캠: 자동으로 다시 확인합니다.' : '하단 ID 갱신으로 새 라이브를 찾아볼 수 있습니다.') + '</small></div>';
+      panelSrc.textContent = 'live-redirect: 현재 라이브 없음';
+    }
+    setPanelCacheInfo(cam);
+  }
+
   async function openCam(cam, marker) {
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
@@ -1317,6 +1400,7 @@
     setPanelViewers(null);
     setPanelCacheInfo(null);
     setPanelYtMeta(null);
+    setLiveBadge(null);
 
     const videoWrap = document.getElementById('videoWrap');
     const panelSrc = document.getElementById('panelSrc');
@@ -1341,7 +1425,6 @@
 
     let videoId = getStoredVideoId(cam);
 
-    // 재생 가능한 ID가 있으면 offline 캐시 정리
     if (videoId) {
       const st = getResolveStatus(cam);
       if (st && (st.status === 'offline' || st.status === 'error')) {
@@ -1353,22 +1436,14 @@
       const status = getResolveStatus(cam);
 
       if (status?.status === 'offline') {
-        videoWrap.innerHTML =
-          '<div class="video-state"><div>현재 라이브 진행중이지 않음</div><small>하단의 ID 갱신 버튼으로 다시 확인할 수 있습니다.</small></div>';
-        panelSrc.textContent = 'live-redirect: 현재 라이브 없음 (캐시됨)';
+        renderOfflineUI(cam);
         openTabBtn.href = stripEmbed(cam.externalUrl);
-        setPanelCacheInfo(cam);
         return;
       }
 
       if (status?.status === 'error' || status?.status === 'quota') {
-        const isQ = status.status === 'quota';
-        videoWrap.innerHTML =
-          `<div class="video-state"><div>${isQ ? 'YouTube 할당량 초과' : '라이브 확인 실패'}</div>` +
-          `<small>${isQ ? '내일 자동 재시도됩니다. 급하면 하단 ID 갱신을 눌러보세요.' : '하단의 ID 갱신 버튼으로 다시 확인할 수 있습니다.'}</small></div>`;
-        panelSrc.textContent = isQ ? 'live-redirect: 할당량 초과 (캐시됨)' : 'live-redirect: 확인 실패 (캐시됨)';
+        renderOfflineUI(cam);
         openTabBtn.href = stripEmbed(cam.externalUrl);
-        setPanelCacheInfo(cam);
         return;
       }
 
@@ -1388,24 +1463,8 @@
         }
       } catch (e) {
         console.warn('resolve', cam.name, e.message);
-
-        if (e.code === 'no_live') {
-          setResolveStatus(cam, 'offline', '현재 라이브 진행중이지 않음');
-          videoWrap.innerHTML =
-            '<div class="video-state"><div>현재 라이브 진행중이지 않음</div><small>목록의 갱신 버튼으로 다시 확인할 수 있습니다.</small></div>';
-          panelSrc.textContent = 'live-redirect: 현재 라이브 없음';
-        } else if (e.code === 'quota' || isQuotaMessage(e.message)) {
-          setResolveStatus(cam, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
-          videoWrap.innerHTML =
-            '<div class="video-state"><div>YouTube 할당량 초과</div><small>내일 자동 재시도됩니다.</small></div>';
-          panelSrc.textContent = 'live-redirect: 할당량 초과';
-        } else {
-          setResolveStatus(cam, 'error', e.message || '라이브 확인 실패');
-          videoWrap.innerHTML =
-            '<div class="video-state"><div>라이브 확인 실패</div><small>목록의 갱신 버튼으로 다시 확인할 수 있습니다.</small></div>';
-          panelSrc.textContent = 'live-redirect: 확인 실패';
-        }
-        setPanelCacheInfo(cam);
+        handleResolveError(cam, e);
+        if (activeCamForPanel === cam) renderOfflineUI(cam);
         return;
       }
     }
@@ -1417,7 +1476,6 @@
 
       setPanelCacheInfo(cam);
 
-      // 캐시된 유튜브 제목/시작시각 먼저 표시
       const cachedRow = loadResolvedMap()[camKey(cam)];
       if (cachedRow && (cachedRow.ytTitle || cachedRow.liveStart)) {
         setPanelYtMeta(cam);
@@ -1425,14 +1483,13 @@
         setPanelYtMeta(cam, { loading: true });
       }
 
-      // 모바일에서는 소리 끄고 autoplay (브라우저 정책)
       const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
         || (navigator.maxTouchPoints > 0 && window.innerWidth < 900)
         || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-      
+
       const muteParam = isMobile ? 1 : 0;
       const showControls = document.getElementById('ctrlToggle')?.checked !== false ? 1 : 0;
-      
+
       videoWrap.innerHTML =
         `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -1448,20 +1505,51 @@
         openYtBtn.style.display = '';
       }
 
-      // 제목·라이브시작·시청자 (API 1회). 제목/시작은 DB 캐시
-      fetchVideoDetails(videoId).then(meta => {
+      // 제목·라이브시작·시청자·라이브 상태 (API 1회)
+      fetchVideoDetails(videoId).then(async meta => {
         if (activeCamForPanel !== cam) return;
-        if (meta) {
+        if (!meta) {
+          setPanelYtMeta(cam);
+          fetchOneViewer(videoId).then(n => { if (activeCamForPanel === cam) setPanelViewers(n); });
+          return;
+        }
+        setLiveBadge(meta.state);
+
+        if (meta.state === 'live') {
           mergeVideoMetaToCache(cam, meta);
           setPanelYtMeta(cam, { title: meta.title, liveStart: meta.liveStart });
           setPanelViewers(meta.viewers != null ? meta.viewers : 0);
-        } else {
-          // API 실패 시 캐시만 유지, 시청자만 별도 시도
-          setPanelYtMeta(cam);
-          fetchOneViewer(videoId).then(n => {
-            if (activeCamForPanel === cam) setPanelViewers(n);
-          });
+          return;
         }
+
+        // 라이브 아님 (종료/예정/일반영상/삭제)
+        setPanelYtMeta(cam, { title: meta.title, liveStart: meta.liveStart });
+        document.getElementById('panelViewers').textContent = stateLabel(meta.state);
+
+        // 강제 ID가 아닌 live-redirect 캠: 새 라이브를 자동으로 다시 찾는다
+        if (!cam.videoId && cam.externalUrl) {
+          const key = camKey(cam);
+          const last = lastAutoReopen.get(key) || 0;
+          if (Date.now() - last > AUTO_REOPEN_MIN_GAP) {
+            lastAutoReopen.set(key, Date.now());
+            stopVideo();
+            videoWrap.innerHTML =
+              '<div class="video-state"><div class="spin"></div><div>이전 라이브 종료 — 새 라이브 탐색 중…</div></div>';
+            panelSrc.textContent = '이전 라이브 종료 → live-redirect 재탐색';
+            const newId = await tryReResolve(cam);
+            if (activeCamForPanel !== cam) return;
+            if (newId) {
+              openCam(cam, camMarkers.get(cam) || activeMarker);
+              return;
+            }
+          } else {
+            setResolveStatus(cam, 'offline', stateLabel(meta.state));
+          }
+          stopVideo();
+          renderOfflineUI(cam);
+          setLiveBadge(meta.state);
+        }
+        // 강제 videoId 캠은 영상은 그대로 두고 라벨만 표시
       });
     } else {
       videoWrap.innerHTML = '<div class="video-state">재생 정보 없음</div>';
@@ -1491,7 +1579,6 @@
   async function runManualRefresh(cam) {
     if (!cam) return null;
     if (!confirmRefreshForcedVideoId(cam)) return null;
-    // 강제 videoId 해제 후 재해석
     if (cam.videoId) {
       delete cam.videoId;
       await saveCamsToFirebase();
@@ -1520,6 +1607,7 @@
         btn.disabled = false;
         return;
       }
+      lastAutoReopen.delete(camKey(cam));
       const marker = camMarkers.get(cam);
 
       if (marker) {
@@ -1530,18 +1618,12 @@
         btn.disabled = false;
       }
     } catch (e) {
-      if (e.code === 'no_live') {
-        setResolveStatus(cam, 'offline', '현재 라이브 진행중이지 않음');
-      } else if (e.code === 'quota' || isQuotaMessage(e.message)) {
-        setResolveStatus(cam, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
-      } else {
-        setResolveStatus(cam, 'error', e.message || '라이브 확인 실패');
-      }
-
+      handleResolveError(cam, e);
       const msg = (e.code === 'quota' || isQuotaMessage(e.message))
         ? 'YouTube API 일일 할당량이 소진되었습니다. 내일 다시 시도해 주세요.'
         : ('갱신 실패: ' + (e.message || e));
       alert(msg);
+      if (activeCamForPanel === cam) renderOfflineUI(cam);
       btn.textContent = 'ID 갱신';
       btn.disabled = false;
     }
@@ -1574,13 +1656,11 @@
     const name = displayCamName(cam.name);
     if (!confirm('"' + name + '" 카메라를 삭제할까요?\n목록과 Firebase에서 제거됩니다.')) return false;
 
-    // 마커 제거
     const marker = camMarkers.get(cam);
     if (marker) {
       try { map.removeLayer(marker); } catch (_) {}
       camMarkers.delete(cam);
     }
-    // 배열에서 제거 (객체 참조 우선, 없으면 키로)
     const key = camKey(cam);
     const idx = cams.indexOf(cam);
     if (idx >= 0) cams.splice(idx, 1);
@@ -1588,7 +1668,6 @@
       const i2 = cams.findIndex(c => camKey(c) === key);
       if (i2 >= 0) cams.splice(i2, 1);
     }
-    // videoId 캐시도 정리
     try { clearStoredVideoId(cam); } catch (_) {}
 
     saveCamsToFirebase();
@@ -1897,6 +1976,8 @@
     marker.getElement()?.classList.add('active');
     stopVideo();
     activeCamForPanel = null;
+    setLiveBadge(null);
+    setPanelCacheInfo(null);
     document.getElementById('videoFooter').style.display = 'none';
     document.getElementById('panelTitle').textContent = c.cctvname || 'CCTV';
     const delBtn = document.getElementById('panelDeleteBtn');
@@ -1953,7 +2034,6 @@
     const budgetLeft = remainingResolveBudget();
     const meta = document.getElementById('listMeta');
 
-    // 표시용: 현재 cams 기준 매칭된 videoId 수
     let matched = 0;
     let stale = 0;
     cams.forEach(c => {
@@ -1966,6 +2046,18 @@
 
     let text = `DB ${matched}/${cams.length}`;
     if (stale > 0) text += ` · 만료 ${stale}`;
+
+    let offCount = 0, lastOffTs = 0;
+    cams.forEach(c => {
+      if (getStoredVideoId(c)) return;
+      const st = getResolveStatus(c);
+      if (st && st.status === 'offline') {
+        offCount++;
+        if (st.ts > lastOffTs) lastOffTs = st.ts;
+      }
+    });
+    if (offCount) text += ` · 오프라인 ${offCount}` + (lastOffTs ? `(최근확인 ${formatAgo(lastOffTs)})` : '');
+
     if (budgetLeft <= 0) {
       text += ` · 오늘 한도 소진 · 내일 이어서`;
       meta.className = 'list-meta warn';
@@ -1974,6 +2066,22 @@
       meta.className = 'list-meta ok';
     }
     meta.textContent = text;
+  }
+
+  /** 자동 갱신이 필요한 캠인가 (미해석 / 만료 / 종료된 ID / 재확인 주기가 지난 오프라인) */
+  function needsResolve(c) {
+    if (!c.externalUrl || c.videoId) return false;
+    const status = getResolveStatus(c);
+    if (status) {
+      if (status.status === 'quota') return false;
+      const iv = retryIntervalFor(c);
+      if (status.status === 'offline' || status.status === 'error') {
+        return iv > 0 && Date.now() - (status.ts || 0) > iv;
+      }
+    }
+    const v = getStoredVideoId(c);
+    if (!v) return true;
+    return isVideoIdStale(c) || isNotLive(v);
   }
 
   async function runResolveQueue(missingCams) {
@@ -1985,16 +2093,24 @@
       return;
     }
 
-    const sortedMissing = [...missingCams].sort((a, b) => {
-      const ra = loadResolvedMap()[camKey(a)];
-      const rb = loadResolvedMap()[camKey(b)];
-      // 만료(videoId 있음) 우선 → 그다음 미저장 → 더 오래된 ts 먼저
-      const staleA = !!(ra && ra.videoId);
-      const staleB = !!(rb && rb.videoId);
-      if (staleA !== staleB) return staleA ? -1 : 1;
-      return (ra?.ts || 0) - (rb?.ts || 0);
-    });
-    const batch = sortedMissing.slice(0, budget);
+    const sortKey = (c) => {
+      const r = loadResolvedMap()[camKey(c)];
+      return { hasId: !!(r && r.videoId), ts: (r && r.ts) || 0 };
+    };
+    const byPriority = (a, b) => {
+      const ka = sortKey(a), kb = sortKey(b);
+      if (ka.hasId !== kb.hasId) return ka.hasId ? -1 : 1;
+      return ka.ts - kb.ts;
+    };
+    // ⟳ 매일 캠 우선, 일부 한도는 매일 캠 전용으로 예약
+    const daily = missingCams.filter(c => c.daily).sort(byPriority);
+    const normal = missingCams.filter(c => !c.daily).sort(byPriority);
+    const reserve = Math.min(DAILY_CAM_RESERVE, cams.filter(c => c.daily).length);
+    const dailyBatch = daily.slice(0, budget);
+    const normalAllowed = Math.max(0, budget - Math.max(reserve, dailyBatch.length));
+    const batch = [...dailyBatch, ...normal.slice(0, normalAllowed)];
+    if (!batch.length) { updateListMeta(); return; }
+
     resolveQueueRunning = true;
     const meta = document.getElementById('listMeta');
     let i = 0;
@@ -2008,24 +2124,17 @@
         const cam = batch[idx];
         meta.textContent = `ID 해석 ${done + 1}/${batch.length} (오늘 한도 ${RESOLVE_DAILY_BUDGET})…`;
         meta.className = 'list-meta warn';
+        let counted = false;
         try {
-          // force=true: 만료된 videoId도 재해석 후 ts 갱신 (false면 캐시만 반환되어 만료 안 줄어듦)
-          await ensureVideoId(cam, true);
-          consumeResolveBudget(1);
+          const id = await ensureVideoId(cam, true);
+          consumeResolveBudget(1); counted = true;
           done++;
+          const st = await fetchLiveState(id);
+          if (LIVE_BAD.has(st)) setResolveStatus(cam, 'offline', stateLabel(st));
         } catch (e) {
           console.warn('resolve', cam.name, e.message);
-          consumeResolveBudget(1);
-          done++;
-
-          if (e.code === 'no_live') {
-            setResolveStatus(cam, 'offline', '현재 라이브 진행중이지 않음');
-          } else if (e.code === 'quota' || isQuotaMessage(e.message)) {
-            setResolveStatus(cam, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
-            hitQuota = true;
-          } else {
-            setResolveStatus(cam, 'error', e.message || '라이브 확인 실패');
-          }
+          if (!counted) { consumeResolveBudget(1); done++; }
+          if (handleResolveError(cam, e)) hitQuota = true;
         }
       }
     }
@@ -2036,6 +2145,33 @@
     updateListMeta();
     if (listPanel.classList.contains('open')) renderList(listSearch.value);
   }
+
+  // ===== 백그라운드 자동 점검 (페이지가 열려 있는 동안 주기적으로) =====
+  let maintainRunning = false;
+  let lastMaintain = 0;
+  async function autoMaintain() {
+    if (maintainRunning || resolveQueueRunning || !cams.length) return;
+    maintainRunning = true;
+    lastMaintain = Date.now();
+    try {
+      // 1) 캐시된 ID들의 라이브 상태를 한꺼번에 점검 (50개당 1유닛)
+      const ids = cams.map(getStoredVideoId).filter(Boolean);
+      await fetchConcurrentViewersBatch(ids);
+      // 2) 종료됨/만료/재확인 주기 지난 오프라인 캠 재해석
+      const targets = cams.filter(needsResolve);
+      updateListMeta();
+      if (targets.length) await runResolveQueue(targets);
+      if (listPanel.classList.contains('open')) renderList(listSearch.value);
+    } catch (e) {
+      console.warn('autoMaintain', e.message);
+    } finally {
+      maintainRunning = false;
+    }
+  }
+  setInterval(autoMaintain, AUTO_CHECK_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastMaintain > AUTO_CHECK_MS / 2) autoMaintain();
+  });
 
   // 목록 호버 미리보기
   let listHoverPreview = null;
@@ -2085,7 +2221,6 @@
     wrap.className = 'list-hover-preview';
     wrap.style.position = 'fixed';
 
-    // 1) 썸네일 즉시 표시 (거의 바로 뜸)
     const img = document.createElement('img');
     img.className = 'thumb';
     img.alt = '';
@@ -2105,17 +2240,17 @@
       if (listHoverPreview === wrap) wrap.classList.add('show');
     });
 
-    // 2) 짧은 뒤 음소거 라이브 iframe (여전히 호버 중일 때만)
     listHoverTimer = setTimeout(() => {
       if (listHoverPreview !== wrap || listHoverCam !== cam) return;
       if (!li.matches(':hover')) return;
+      // 종료된 영상이면 iframe 재생은 생략 (썸네일만)
+      if (isNotLive(videoId)) { tip.textContent = stateLabel(getLiveState(videoId)); return; }
       const iframe = document.createElement('iframe');
       iframe.src =
         'https://www.youtube.com/embed/' + videoId +
         '?autoplay=1&mute=1&playsinline=1&controls=0&rel=0&modestbranding=1';
       iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
       iframe.allowFullscreen = true;
-      // 썸네일 위에 덮어 재생
       wrap.appendChild(iframe);
       tip.textContent = '';
     }, 180);
@@ -2126,7 +2261,6 @@
       closeListHoverPreview();
       const videoId = getStoredVideoId(cam) || cam.videoId;
       if (!videoId) return;
-      // 거의 즉시 썸네일 미리보기
       listHoverTimer = setTimeout(() => {
         if (li.matches(':hover')) openListHoverPreview(cam, li);
       }, 60);
@@ -2137,7 +2271,6 @@
   let activeListFilters = new Set();
 
   const LIST_FILTERS = {
-    // 국가·세부 지역 모두 비어 있는 캠
     '없음': (c) => !c.region && !c.city,
     '한국': (c) => c.region === '한국',
     '일본': (c) => c.region === '일본',
@@ -2147,6 +2280,13 @@
     '도쿄': (c) => c.city === '도쿄' || (c.region === '일본' && /도쿄|가부키|신주쿠|시부야|아사쿠사|센소지|아키하|시오도메|고질라|시네시티/.test(c.name)),
     '시부야': (c) => c.city === '시부야' || /시부야/.test(c.name),
     '신주쿠': (c) => c.city === '신주쿠' || /신주쿠|가부키|고질라|시네시티/.test(c.name),
+    '매일': (c) => !!c.daily,
+    '오프라인': (c) => {
+      const v = getStoredVideoId(c);
+      if (v) return isNotLive(v);
+      const st = getResolveStatus(c);
+      return !!(st && st.status === 'offline');
+    },
   };
 
   const CITY_TO_REGION = {
@@ -2154,7 +2294,6 @@
     '오사카': '일본', '도쿄': '일본', '시부야': '일본', '신주쿠': '일본',
   };
 
-  // 이름 키워드로 세부 지역 추론 (더 구체적인 것 우선)
   const CITY_INFER_PATTERNS = [
     ['시부야', /시부야/],
     ['신주쿠', /신주쿠|가부키|고질라|시네시티/],
@@ -2228,15 +2367,16 @@
     }
 
     const sorted = [...filtered].sort((a, b) => {
-      const statusA = getStoredVideoId(a) ? null : getResolveStatus(a);
-      const statusB = getStoredVideoId(b) ? null : getResolveStatus(b);
-      const offlineA = statusA?.status === 'offline' || statusA?.status === 'error' || statusA?.status === 'quota';
-      const offlineB = statusB?.status === 'offline' || statusB?.status === 'error' || statusB?.status === 'quota';
-      if (offlineA && !offlineB) return 1;
-      if (!offlineA && offlineB) return -1;
-
-      const na = getViewerCount(a);
-      const nb = getViewerCount(b);
+      const offLike = (c) => {
+        const v = getStoredVideoId(c);
+        if (v) return isNotLive(v);
+        const st = getResolveStatus(c);
+        return !!(st && ['offline', 'error', 'quota'].includes(st.status));
+      };
+      const oa = offLike(a), ob = offLike(b);
+      if (oa && !ob) return 1;
+      if (!oa && ob) return -1;
+      const na = getViewerCount(a), nb = getViewerCount(b);
       const va = na != null && Number.isFinite(Number(na)) ? Number(na) : -1;
       const vb = nb != null && Number.isFinite(Number(nb)) ? Number(nb) : -1;
       return vb - va;
@@ -2245,32 +2385,36 @@
     for (const c of sorted) {
       const li = document.createElement('li');
       const vid = getStoredVideoId(c);
-      // 강제/캐시 videoId가 있으면 예전 offline 상태 무시
       const resolveStatus = vid ? null : getResolveStatus(c);
+      const liveState = vid ? getLiveState(vid) : null;
+      const notLive = !!liveState && LIVE_BAD.has(liveState);
 
       const n = getViewerCount(c);
-      let initial = '-';
-      let has = false;
+      let initial = '-', has = false, statusText = false, sub = '';
 
-      if (resolveStatus?.status === 'offline') {
-        initial = '라이브 진행중이지 않음';
-      } else if (resolveStatus?.status === 'quota') {
-        initial = '할당량 초과';
-      } else if (resolveStatus?.status === 'error') {
-        initial = '확인 실패';
-      } else if (n != null && n !== '') {
-        initial = formatViewers(n);
-        has = !!initial;
-      } else if (vid) {
-        initial = '…';
+      if (resolveStatus?.status === 'offline') { initial = '라이브 진행중이지 않음'; statusText = true; }
+      else if (resolveStatus?.status === 'quota') { initial = '할당량 초과'; statusText = true; }
+      else if (resolveStatus?.status === 'error') { initial = '확인 실패'; statusText = true; }
+      else if (notLive) { initial = liveState === 'ended' ? '라이브 종료' : '라이브 아님'; statusText = true; }
+      else if (n != null && n !== '') { initial = formatViewers(n); has = !!initial; }
+      else if (vid) { initial = '…'; }
+
+      if (resolveStatus && resolveStatus.ts) {
+        sub = `마지막 확인 ${formatAgo(resolveStatus.ts)}` +
+              (resolveStatus.tries ? ` · ${resolveStatus.tries}회` : '') +
+              (resolveStatus.status === 'offline' && resolveStatus.firstAt
+                ? ` · 오프라인 시작 ${formatTs(resolveStatus.firstAt)}` : '');
+        li.title = sub;
       }
-      const statusClass = resolveStatus ? ' status-text' : '';
+
       li.innerHTML =
         `<span class="tag"></span><span class="nm">${displayCamName(c.name)}</span>` +
-        `<span class="viewers${has ? ' has-count' : ''}${statusClass}">${initial}</span>` +
+        (c.daily ? `<span class="daily-tag" title="매일 재시작 라이브">⟳</span>` : '') +
+        `<span class="viewers${has ? ' has-count' : ''}${statusText ? ' status-text' : ''}">${initial}</span>` +
         ((c.externalUrl || c.videoId)
-          ? `<button type="button" class="btn-rid" data-refresh="1" title="live-redirect 재해석">갱신</button>`
-          : '');
+          ? `<button type="button" class="btn-rid" data-refresh="1" title="live-redirect 재해석">갱신</button>` : '') +
+        (sub ? `<div class="sub">${sub}</div>` : '');
+
       li.addEventListener('click', (ev) => {
         if (ev.target.closest('.btn-rid')) return;
         closeListHoverPreview();
@@ -2293,19 +2437,12 @@
               ridBtn.disabled = false;
               return;
             }
+            const st = await fetchLiveState(id);
+            if (LIVE_BAD.has(st)) setResolveStatus(c, 'offline', stateLabel(st));
             ridBtn.textContent = 'OK';
             setTimeout(() => renderList(listSearch.value), 300);
           } catch (e) {
-            if (e.code === 'no_live') {
-              setResolveStatus(c, 'offline', '현재 라이브 진행중이지 않음');
-            } else if (e.code === 'quota' || isQuotaMessage(e.message)) {
-              setResolveStatus(c, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
-            } else if (e.code === 'no_url') {
-              setResolveStatus(c, 'error', e.message);
-            } else {
-              setResolveStatus(c, 'error', e.message || '라이브 확인 실패');
-            }
-
+            handleResolveError(c, e);
             ridBtn.textContent = '실패';
             ridBtn.disabled = false;
             console.warn('수동 resolve 실패', c.name, e.message);
@@ -2345,16 +2482,7 @@
     saveViewersToSS(nextSS);
     updateListMeta();
 
-    const missing = sorted.filter(c => {
-      if (!c.externalUrl) return false;
-      if (!isVideoIdStale(c)) return false;
-      const status = getResolveStatus(c);
-      if (status && (status.status === 'offline' || status.status === 'error' || status.status === 'quota')) {
-        return false;
-      }
-      return true;
-    });
-
+    const missing = sorted.filter(needsResolve);
     if (missing.length) runResolveQueue(missing);
   }
 
@@ -2399,7 +2527,7 @@
   const codeText = document.getElementById('codeText');
   const btnCopy = document.getElementById('btnCopy');
   let pickMode = false, pickedLatLng = null, tempMarker = null;
-  let editingCam = null; // 패널에서 수정 중인 카메라
+  let editingCam = null;
 
   function togglePickMode(force) {
     pickMode = force !== undefined ? force : !pickMode;
@@ -2421,6 +2549,7 @@
     document.getElementById('fCity').value = '';
     document.getElementById('fUrl').value = '';
     document.getElementById('fForceVideoId').value = '';
+    document.getElementById('fDaily').checked = false;
     document.getElementById('fDesc').value = '';
     document.getElementById('fUrlErr').classList.remove('show');
     codeResult.classList.remove('show');
@@ -2461,6 +2590,7 @@
     document.getElementById('fCity').value = inferCity(cam) || '';
     document.getElementById('fUrl').value = cam.externalUrl || '';
     document.getElementById('fForceVideoId').value = cam.videoId || '';
+    document.getElementById('fDaily').checked = !!cam.daily;
     document.getElementById('fDesc').value = (cam.desc && cam.desc !== '설명 없음') ? cam.desc : (cam.desc || '');
     document.getElementById('fUrlErr').classList.remove('show');
     codeResult.classList.remove('show');
@@ -2477,6 +2607,7 @@
     const urlRaw = document.getElementById('fUrl').value.trim();
     const forceRaw = (document.getElementById('fForceVideoId').value || '').trim();
     const desc = document.getElementById('fDesc').value.trim() || '설명 없음';
+    const dailyChecked = !!document.getElementById('fDaily').checked;
     const vidFromUrl = extractYoutubeId(urlRaw);
     const errEl = document.getElementById('fUrlErr');
     if (!pickedLatLng && !editingCam) {
@@ -2494,6 +2625,9 @@
         return;
       }
     }
+    if (dailyChecked && forceId) {
+      if (!confirm('⟳ 매일 캠에 강제 Video ID를 지정하면 ID가 고정되어 다음 날 새 라이브로 갱신되지 않습니다.\n그래도 저장할까요?')) return;
+    }
 
     let camData = { name, lat, lng, desc };
     if (/^https?:\/\//i.test(urlRaw)) {
@@ -2510,13 +2644,13 @@
       return;
     }
     errEl.classList.remove('show');
+    if (dailyChecked) camData.daily = true;
 
     const regionSel = (document.getElementById('fRegion').value || '').trim();
     const citySel = (document.getElementById('fCity').value || '').trim();
     if (regionSel) camData.region = regionSel;
     if (citySel) {
       camData.city = citySel;
-      // 세부 지역 선택 시 국가가 비어 있으면 자동 맞춤
       if (!camData.region && CITY_TO_REGION[citySel]) camData.region = CITY_TO_REGION[citySel];
     }
     if (!camData.region) {
@@ -2524,8 +2658,6 @@
       else if (camData.lat > 30 && camData.lat < 46 && camData.lng > 129 && camData.lng < 146) camData.region = '일본';
     }
 
-    // 수정 모드: 현재 편집 카메라 업데이트
-    // 추가 모드: 같은 이름 있으면 확인 후 업데이트
     let target = editingCam || null;
     if (!target) {
       const nameKey = displayCamName(name).trim().toLowerCase();
@@ -2538,7 +2670,6 @@
         target = existing;
       }
     } else {
-      // 수정 중 이름을 다른 기존 캠과 겹치게 바꾼 경우
       const nameKey = displayCamName(name).trim().toLowerCase();
       const conflict = cams.find(c => c !== editingCam && displayCamName(c.name).trim().toLowerCase() === nameKey);
       if (conflict) {
@@ -2570,7 +2701,8 @@
         else delete target.region;
         if (camData.city) target.city = camData.city;
         else delete target.city;
-        // 링크 / 강제 ID 각각 반영 (둘 다 가능)
+        if (camData.daily) target.daily = true;
+        else delete target.daily;
         if (camData.externalUrl) target.externalUrl = camData.externalUrl;
         else delete target.externalUrl;
         if (camData.videoId) target.videoId = camData.videoId;
@@ -2578,7 +2710,6 @@
         try {
           if (oldKey !== camKey(target)) clearStoredVideoId(oldSnap);
         } catch (_) {}
-        // 강제 videoId 지정 시 예전 offline 상태 제거
         if (target.videoId) {
           try { clearResolveStatus(target); } catch (_) {}
         }
@@ -2590,7 +2721,6 @@
         codeResult.classList.add('show');
         btnCopy.textContent = '메시지 복사';
         updateCount();
-        // 패널 다시 열기
         if (activeCamForPanel === target || editingCam === target) {
           openCam(target, marker);
         }
@@ -2683,6 +2813,8 @@
     if (document.getElementById('listPanel')?.classList.contains('open')) {
       renderList(document.getElementById('listSearch')?.value || '');
     }
+    // 목록을 열지 않아도 시작 직후 한 번 자동 점검
+    setTimeout(autoMaintain, 3000);
   })();
 </script>
 </body>
