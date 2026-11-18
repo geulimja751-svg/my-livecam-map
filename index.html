@@ -2056,7 +2056,10 @@
         if (st.ts > lastOffTs) lastOffTs = st.ts;
       }
     });
-    if (offCount) text += ` · 오프라인 ${offCount}` + (lastOffTs ? `(최근확인 ${formatAgo(lastOffTs)})` : '');
+    if (offCount) {
+      text += ` · 오프라인 ${offCount}` +
+        (lastOffTs ? ` (${formatAgo(lastOffTs)})` : '');
+    }
 
     if (budgetLeft <= 0) {
       text += ` · 오늘 한도 소진 · 내일 이어서`;
