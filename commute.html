@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>출퇴근 CCTV</title>
+<style>
+:root{--bg:#f3f4f6;--fg:#111827;--card:#fff;--mut:#6b7280;--acc:#0b6bcb;--line:#d1d5db}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e5e7eb;--card:#181b21;--mut:#9ca3af;--acc:#60a5fa;--line:#2d333d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;padding:env(safe-area-inset-top) 10px calc(24px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;background:var(--bg);z-index:5;padding:8px 0;display:flex;flex-direction:column;gap:6px}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.seg{display:flex}
+.seg button{border-radius:0;margin-left:-1px}
+.seg button:first-child{border-radius:8px 0 0 8px;margin-left:0}
+.seg button:last-child{border-radius:0 8px 8px 0}
+select,button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:7px 11px;border-radius:8px}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:relative}
+.sp{flex:1}
+#routes{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+#routes button{flex:none;white-space:nowrap}
+.btn-danger{color:#c2410c}
+.back{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:7px 11px;border-radius:8px;text-decoration:none;white-space:nowrap}
+
+#grid{display:grid;grid-template-columns:repeat(var(--cols,2),1fr);gap:8px}
+#grid[data-cols="5"],#grid[data-cols="6"],#grid[data-cols="7"]{gap:4px}
+.tile{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:4/3;user-select:none;-webkit-user-select:none}
+.tile video{width:100%;height:100%;object-fit:cover;display:block}
+.bar{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;gap:4px;padding:4px;background:linear-gradient(#000b,#0000)}
+.bar button{background:#0008;border:0;color:#fff;padding:0;width:32px;height:32px;border-radius:6px;font-size:16px;line-height:32px}
+.bar .hd{touch-action:none;cursor:grab}
+.bar .zoom{margin-left:auto}
+.lbl{position:absolute;left:0;right:0;bottom:0;padding:12px 6px 4px;font-size:12px;color:#fff;background:linear-gradient(#0000,#000b);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.msg{position:absolute;inset:0;display:none;flex-direction:column;gap:6px;align-items:center;justify-content:center;color:#fff;background:#000c;font-size:13px;text-align:center;padding:8px}
+.msg button{width:auto;height:auto;padding:4px 10px;font-size:13px;line-height:1.4;background:#fff3;color:#fff;border:0}
+.tile.err .msg{display:flex}
+.tile.drag{z-index:15;box-shadow:0 8px 24px #0009;opacity:.92;pointer-events:none}
+.tile.big{position:fixed;inset:0;z-index:20;border-radius:0;aspect-ratio:auto}
+.tile.big video{object-fit:contain}
+
+/* 열이 많을수록 버튼/글자를 줄이고, 자리가 없는 버튼은 숨김 (확대하면 모든 버튼 사용 가능) */
+#grid[data-cols="3"] .bar button{width:22px;height:22px;line-height:22px;font-size:12px}
+#grid[data-cols="4"] .bar button,#grid[data-cols="5"] .bar button,#grid[data-cols="6"] .bar button,#grid[data-cols="7"] .bar button{width:20px;height:20px;line-height:20px;font-size:11px}
+#grid[data-cols="3"] .bar,#grid[data-cols="4"] .bar,#grid[data-cols="5"] .bar,#grid[data-cols="6"] .bar,#grid[data-cols="7"] .bar{gap:2px;padding:3px}
+#grid[data-cols="3"] .zoom,#grid[data-cols="4"] .zoom,#grid[data-cols="5"] .zoom,#grid[data-cols="6"] .zoom,#grid[data-cols="7"] .zoom{display:none}
+#grid[data-cols="4"] .del,#grid[data-cols="5"] .del,#grid[data-cols="6"] .del,#grid[data-cols="7"] .del{display:none}
+#grid[data-cols="6"] .edt,#grid[data-cols="7"] .edt{display:none}
+#grid[data-cols="3"] .rf,#grid[data-cols="4"] .rf,#grid[data-cols="5"] .rf,#grid[data-cols="6"] .rf,#grid[data-cols="7"] .rf{margin-left:auto}
+#grid[data-cols="3"] .lbl,#grid[data-cols="4"] .lbl{font-size:11px}
+#grid[data-cols="5"] .lbl,#grid[data-cols="6"] .lbl,#grid[data-cols="7"] .lbl{font-size:9px;padding:8px 3px 2px}
+
+/* 확대 화면: 이동 버튼만 숨기고 나머지(새로고침·수정·삭제·닫기)는 큼직하게 */
+.tile.big .bar{padding:calc(8px + env(safe-area-inset-top)) 10px 10px;gap:8px;justify-content:flex-end}
+.tile.big .bar button{display:block!important;width:40px!important;height:40px!important;line-height:40px!important;font-size:18px!important;margin:0!important}
+.tile.big .bar .hd{display:none!important}
+.tile.big .lbl{font-size:14px!important;padding:14px 12px 10px!important}
+
+.modal{display:none;position:fixed;inset:0;z-index:30;background:#000a;align-items:center;justify-content:center;padding:16px}
+.modal.show{display:flex}
+.modal .box{width:100%;max-width:340px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+.modal b{font-size:14px}
+.modal label{display:block;font-size:12px;color:var(--mut);margin:6px 0 3px}
+.modal input{width:100%;font:inherit;font-size:14px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+.modal .btns{display:flex;gap:6px;margin-top:10px;justify-content:flex-end}
+.modal .btns button{padding:6px 12px;font-size:14px}
+.empty{color:var(--mut);padding:24px 0;text-align:center}
+.empty button{margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <div id="routes"></div>
+  <div class="row">
+    <div class="seg" id="segDir">
+      <button data-dir="go">출근</button><button data-dir="back">퇴근</button>
+    </div>
+    <button id="bAdd">＋ 카메라</button>
+    <select id="bCols" aria-label="열 수"></select>
+    <span class="sp"></span>
+    <button id="bSave">절약</button>
+    <button id="bRef">전체 새로고침</button>
+    <button id="bBackup">백업</button>
+    <a href="./" class="back">← 라이브캠</a>
+  </div>
+</header>
+
+<div id="grid"></div>
+<div id="empty" class="empty" style="display:none">
+  <div>이 구성에는 카메라가 없어요. ＋ 추가로 주소를 넣어 주세요.</div>
+  <button id="bCopy" style="display:none"></button>
+</div>
+
+<div id="editModal" class="modal">
+  <div class="box">
+    <b id="mTitle">카메라 수정</b>
+    <label for="eName">제목</label>
+    <input id="eName" type="text" placeholder="예: 집앞 사거리" autocomplete="off">
+    <label for="eUrl">주소 (.m3u8)</label>
+    <input id="eUrl" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="btns"><button id="eNo">취소</button><button id="eOk" class="on">저장</button></div>
+  </div>
+</div>
+
+<div id="backupModal" class="modal">
+  <div class="box">
+    <b>백업 / 복원</b>
+    <label for="bkTa">모든 경로와 카메라 설정 (복사해서 보관하거나, 붙여넣어 복원)</label>
+    <textarea id="bkTa" spellcheck="false" style="width:100%;height:120px;font:12px/1.3 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px"></textarea>
+    <div class="btns"><button id="bkNo">닫기</button><button id="bkCopy">복사</button><button id="bkApply" class="on">붙여넣은 내용으로 복원</button></div>
+  </div>
+</div>
+
+<div id="routeModal" class="modal">
+  <div class="box">
+    <b id="rTitle">경로 추가</b>
+    <label for="rName">경로 이름</label>
+    <input id="rName" type="text" placeholder="예: 큰길 코스" autocomplete="off">
+    <div class="btns"><button id="rDel" class="btn-danger">삭제</button><button id="rNo">취소</button><button id="rOk" class="on">저장</button></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script>
+const KEY = "cctvMultiview.v3";
+const V2_KEY = "cctvMultiview.v2";
+const V1_KEY = "commuteCctvList";
+const DEFAULT_CAMS = [{name:"구간1", url:"https://webcctv.its.ulsan.kr:7083/server2/live/C0218_02/visumy.m3u8"}];
+const DIR_NAME = {go:"출근", back:"퇴근"};
+// 고정 목록: 저장된 설정이 없는 기기(처음 열 때)는 이 값으로 시작합니다. 백업 내용을 여기에 붙여넣으세요.
+const PRESET = {
+ "routes": [
+  {
+   "id": "1",
+   "name": "이예로"
+  },
+  {
+   "id": "2",
+   "name": "망양"
+  },
+  {
+   "id": "3",
+   "name": "로타리"
+  }
+ ],
+ "sets": {
+  "1-go": {
+   "cams": [
+    {
+     "id": "cmx81qv0g0",
+     "name": "사곡천_유곡",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/B0009_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx81vjsv0",
+     "name": "집앞 사거리 (왼)",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/B0010_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx81wa761",
+     "name": "이예로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0300_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx81wzjd2",
+     "name": "이예로2",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/B0011_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx81xukp3",
+     "name": "이예로 합류",
+     "url": "https://cctvsec.ktict.co.kr/79879/smpjHuLOtE+7tgeH1+B0udNes+kJ87MnFxrxJyA6mHBdaAxTcs4u5HUq0mbo+AkEtvR3YeJrIDB4AIW0cwb5rcjdPp1eAFLoj9swPonHmWU="
+    },
+    {
+     "id": "cmx81yiss4",
+     "name": "문죽교차로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0206_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx81zu1j5",
+     "name": "개곡사거리",
+     "url": "https://cctvsec.ktict.co.kr/72919/sLhC0x450iK9HuMLNhHtMRru//1TxZmRiUmOivSnj+phsSJL1MjxFwQmMTc4SVdbHEZXcTvBEjMxdoLCYK6XVogRQ5aDGyrcPhktyF6rtuM="
+    },
+    {
+     "id": "cmx8214m06",
+     "name": "진곡교",
+     "url": "https://cctvsec.ktict.co.kr/5549/R9EYWmEahTuP88PdrdkHwiU5pRtPndDt19Yj7p1KBrcfbWQ8jhw7Qy90MyRdvwI7oIH10sUfy7VzqlBGgzAFVtcvzmuOGq9cf9vxj/S2ZZM="
+    },
+    {
+     "id": "cmx8229mp7",
+     "name": "구당교",
+     "url": "https://cctvsec.ktict.co.kr/72918/TR2crAIuv+ywVpiLw8+wfyOJRLEktOZewKJvOvwCsIoPD24kWQgwPKU5XG8fi3ft86R1hPh5mXVgdCFiGXtNLr0VsYEcE3ttAkvXbVl7BL4="
+    },
+    {
+     "id": "cmx822x1m8",
+     "name": "상남 교차로",
+     "url": "https://cctvsec.ktict.co.kr/78477/HYtxQv8iTa8HULZRh40QmIUGgaj4seocFQliAnCRpOx5alv7VXx/6FItul7BatK5oKvIRTh7eKjXBuTX6er1uEqIQMmJRpHuX+ttb14ORjY="
+    },
+    {
+     "id": "cmx824hy39",
+     "name": "청량천 삼거리",
+     "url": "https://cctvsec.ktict.co.kr/79864/tair6Rlzcez0fcaQ7HhmY6BXDBvNOVomL5PXdns2ZXF+g/1Ze0CnMe5yKmORES5Inv8V/wtr84eCOYidgMcN+axWvmSXSYWDDChNJLb3rss="
+    },
+    {
+     "id": "cmx825zlz0",
+     "name": "처용 사거리",
+     "url": "https://cctvsec.ktict.co.kr/78476/BcPWz1r9yMX5LeLwjsZ9B1MM6g+nGa0q56pefhyQf180Yqnx56i1jR/541QicUyrM0ZFB++OhHZJr6wCGbC3RprtsZzpVGkUFd9p/vuQm1U="
+    },
+    {
+     "id": "cmx826fzb1",
+     "name": "온산 교차로",
+     "url": "https://cctvsec.ktict.co.kr/78475/39y6u3MyL2QdfEyKgpEiTrbjVAb2viFuLFT22gNJSoYlnLY8GwQrRk+hrnDCNg6tcW7KEZcyFMfScVV+oqKDpY7UgMy1uB0RMZaBCKE/Nxs="
+    },
+    {
+     "id": "cmx827b782",
+     "name": "신기교차로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2026_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx829rig3",
+     "name": "처용삼거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2114_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx82a6fv4",
+     "name": "에스오일 교차로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server3/live/B0021_03/visumy.m3u8"
+    },
+    {
+     "id": "cmx82c89b5",
+     "name": "대덕삼거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2118_02/visumy.m3u8"
+    }
+   ],
+   "cols": 5
+  },
+  "1-back": {
+   "cams": [
+    {
+     "id": "cmx839j250",
+     "name": "대덕삼거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2118_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j251",
+     "name": "에스오일 교차로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server3/live/B0021_03/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j252",
+     "name": "처용삼거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2114_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j253",
+     "name": "신기교차로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2026_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j254",
+     "name": "온산 교차로",
+     "url": "https://cctvsec.ktict.co.kr/78475/39y6u3MyL2QdfEyKgpEiTrbjVAb2viFuLFT22gNJSoYlnLY8GwQrRk+hrnDCNg6tcW7KEZcyFMfScVV+oqKDpY7UgMy1uB0RMZaBCKE/Nxs="
+    },
+    {
+     "id": "cmx839j255",
+     "name": "처용 사거리",
+     "url": "https://cctvsec.ktict.co.kr/78476/BcPWz1r9yMX5LeLwjsZ9B1MM6g+nGa0q56pefhyQf180Yqnx56i1jR/541QicUyrM0ZFB++OhHZJr6wCGbC3RprtsZzpVGkUFd9p/vuQm1U="
+    },
+    {
+     "id": "cmx839j256",
+     "name": "청량천 삼거리",
+     "url": "https://cctvsec.ktict.co.kr/79864/tair6Rlzcez0fcaQ7HhmY6BXDBvNOVomL5PXdns2ZXF+g/1Ze0CnMe5yKmORES5Inv8V/wtr84eCOYidgMcN+axWvmSXSYWDDChNJLb3rss="
+    },
+    {
+     "id": "cmx839j257",
+     "name": "상남 교차로",
+     "url": "https://cctvsec.ktict.co.kr/78477/HYtxQv8iTa8HULZRh40QmIUGgaj4seocFQliAnCRpOx5alv7VXx/6FItul7BatK5oKvIRTh7eKjXBuTX6er1uEqIQMmJRpHuX+ttb14ORjY="
+    },
+    {
+     "id": "cmx839j258",
+     "name": "구당교",
+     "url": "https://cctvsec.ktict.co.kr/72918/TR2crAIuv+ywVpiLw8+wfyOJRLEktOZewKJvOvwCsIoPD24kWQgwPKU5XG8fi3ft86R1hPh5mXVgdCFiGXtNLr0VsYEcE3ttAkvXbVl7BL4="
+    },
+    {
+     "id": "cmx839j259",
+     "name": "진곡교",
+     "url": "https://cctvsec.ktict.co.kr/5549/R9EYWmEahTuP88PdrdkHwiU5pRtPndDt19Yj7p1KBrcfbWQ8jhw7Qy90MyRdvwI7oIH10sUfy7VzqlBGgzAFVtcvzmuOGq9cf9vxj/S2ZZM="
+    },
+    {
+     "id": "cmx839j2510",
+     "name": "개곡사거리",
+     "url": "https://cctvsec.ktict.co.kr/72919/sLhC0x450iK9HuMLNhHtMRru//1TxZmRiUmOivSnj+phsSJL1MjxFwQmMTc4SVdbHEZXcTvBEjMxdoLCYK6XVogRQ5aDGyrcPhktyF6rtuM="
+    },
+    {
+     "id": "cmx839j2511",
+     "name": "문죽교차로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0206_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j2512",
+     "name": "이예로 합류",
+     "url": "https://cctvsec.ktict.co.kr/79879/smpjHuLOtE+7tgeH1+B0udNes+kJ87MnFxrxJyA6mHBdaAxTcs4u5HUq0mbo+AkEtvR3YeJrIDB4AIW0cwb5rcjdPp1eAFLoj9swPonHmWU="
+    },
+    {
+     "id": "cmx839j2513",
+     "name": "이예로2",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/B0011_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j2514",
+     "name": "이예로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0300_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j2515",
+     "name": "집앞 사거리 (왼)",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/B0010_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx839j2516",
+     "name": "사곡천_유곡",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/B0009_01/visumy.m3u8"
+    }
+   ],
+   "cols": 5
+  },
+  "2-go": {
+   "cams": [
+    {
+     "id": "cmx83ct0w17",
+     "name": "망양 우회",
+     "url": "https://webcctv.its.ulsan.kr:7083/server3/live/B0031_03/visumy.m3u8"
+    },
+    {
+     "id": "cmx83e25y18",
+     "name": "S-Oil 지나서",
+     "url": "https://cctvsec.ktict.co.kr/72916/j8sBTYKZwO5SZNSZVvtOIc4L4YDD7LVmX2ZDiifyeH/b/N2eAFitRVoDGlwMq2RMVkfeyAsWOwikMAgECrb4gc85+6A3mTb9OEQGS5+sS+Y="
+    },
+    {
+     "id": "cmx83fn1r19",
+     "name": "예비군 삼거리",
+     "url": "https://cctvsec.ktict.co.kr/5548/HtzZ8gx4PlFdRpUey0bTeMcMXN/vdGeuqNTscCKHsmFpbPP2HT91O5AgFcfVWaeHs7UtDN7N8ckfh38Lc0tjZN40FIxIIKMwcW/P0ZY/uGI="
+    },
+    {
+     "id": "cmx83hahd20",
+     "name": "LPG 지나서",
+     "url": "https://cctvsec.ktict.co.kr/72915/ow/OWv5rRtghyN2nQ+9B+zuAILtlIm+uMAHSLxJimn9IPSMgnu2ZvsOUNwY3/wDYrNyZjLMfH/ktFQYeJmBRGBQOvI9q0BmYX5d9NEi9/q0="
+    },
+    {
+     "id": "cmx83kuyp21",
+     "name": "LX 하우시스",
+     "url": "https://cctvsec.ktict.co.kr/4081/bdHwUDvwOPKMzQF+4/0TsHTW7uQafADE5u58OgTpmh7MmGmFlMRiDUWcO/4bFy1ZMvEIBLpbHleSbP44b1oknfhPL3Czy7pwW+C0PM32300="
+    },
+    {
+     "id": "cmx83m93n22",
+     "name": "오르비스 교차로",
+     "url": "https://cctvsec.ktict.co.kr/72913/Zid/wGw9ZYfM1pcOIFKFwH9faC+eFR8fOymsB70BapnDSsXMDBtd5ZmPIvfXTVwf6Fhjtd5jXJ5+4l/gKPXA/mIa8atc32IdJ38I8gaRZKE="
+    },
+    {
+     "id": "cmx83pg2n23",
+     "name": "온산 삼거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/B0018_02/visumy.m3u8"
+    }
+   ],
+   "cols": 4
+  },
+  "2-back": {
+   "cams": [],
+   "cols": 2
+  },
+  "3-go": {
+   "cams": [
+    {
+     "id": "cmx83y4bs24",
+     "name": "선경 앞",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2159_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx846a8925",
+     "name": "태화 로타리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0214_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx8472ng26",
+     "name": "봉월로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0215_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx849bff27",
+     "name": "봉월 사거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2183_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx84a9t828",
+     "name": "공업탑 진입 전",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/C0173_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx84cpa029",
+     "name": "공업탑 내부",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/C0175_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx84dx7o30",
+     "name": "공업탑 내부2",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/C0176_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx84ecf631",
+     "name": "두왕로",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/C0174_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx84h8jp32",
+     "name": "감나무진 사거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/A0019_01/visumy.m3u8"
+    },
+    {
+     "id": "cmx84kdch35",
+     "name": "두왕사거리 공업탑",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/C0207_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx84natk36",
+     "name": "신두왕 사거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server2/live/T2102_02/visumy.m3u8"
+    },
+    {
+     "id": "cmx84pj3738",
+     "name": "망양 진입",
+     "url": "https://webcctv.its.ulsan.kr:7083/server3/live/B0031_03/visumy.m3u8"
+    },
+    {
+     "id": "cmx84oi0837",
+     "name": "상남교차로",
+     "url": "https://cctvsec.ktict.co.kr/78477/HYtxQv8iTa8HULZRh40QmIUGgaj4seocFQliAnCRpOx5alv7VXx/6FItul7BatK5oKvIRTh7eKjXBuTX6er1uEqIQMmJRpHuX+ttb14ORjY="
+    },
+    {
+     "id": "cmx84shq139",
+     "name": "청백교 삼거리",
+     "url": "https://webcctv.its.ulsan.kr:7083/server1/live/A0051_01/visumy.m3u8"
+    }
+   ],
+   "cols": 5
+  },
+  "3-back": {
+   "cams": [],
+   "cols": 2
+  }
+ }
+};
+
+const $ = id => document.getElementById(id);
+let uid = 0;
+const newId = () => "c" + Date.now().toString(36) + (uid++);
+
+/* ---------- 저장/불러오기 ---------- */
+// state.routes = [{id,name}], state.sets["경로id-방향"] = {cams:[{id,name,url}], cols}
+function ensureSets(st){
+  st.routes.forEach(r => ["go","back"].forEach(d => {
+    const k = r.id + "-" + d;
+    if (!st.sets[k]) st.sets[k] = {cams:[], cols:2};
+  }));
+}
+function load(){
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && s.sets) {
+      if (!Array.isArray(s.routes) || !s.routes.length) s.routes = [{id:"1",name:"경로 1"},{id:"2",name:"경로 2"}];
+      s.route = String(s.route);
+      if (!s.routes.some(r => r.id === s.route)) s.route = s.routes[0].id;
+      ensureSets(s);
+      return s;
+    }
+  } catch(e){}
+  if (PRESET && PRESET.routes && PRESET.sets) {
+    const p = JSON.parse(JSON.stringify(PRESET));
+    const st0 = {route:p.routes[0].id, routes:p.routes, dir:"go", saver:false, sets:p.sets};
+    ensureSets(st0);
+    return st0;
+  }
+  const st = {route:"1", routes:[{id:"1",name:"경로 1"},{id:"2",name:"경로 2"}], dir:"go", saver:false, sets:{}};
+  ensureSets(st);
+  try { // 이전 버전(v2) 목록은 "경로 1 · 출근"으로 이어받기
+    const v2 = JSON.parse(localStorage.getItem(V2_KEY));
+    if (v2 && v2.cams) { st.sets["1-go"] = {cams:v2.cams, cols:v2.cols || 2}; st.saver = !!v2.saver; return st; }
+  } catch(e){}
+  st.sets["1-go"].cams = DEFAULT_CAMS.map(c => ({id:newId(), ...c}));
+  return st;
+}
+function persist(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} }
+
+const state = load();
+state.dir = new Date().getHours() < 12 ? "go" : "back";   // 열 때 시간대로 출근/퇴근 자동 선택
+const key = () => state.route + "-" + state.dir;
+const cur = () => state.sets[key()];
+const routeName = () => (state.routes.find(r => r.id === state.route) || {}).name || "";
+const tiles = {};   // id -> {el, video, hls}
+
+/* ---------- 재생 ---------- */
+function attach(id){
+  const t = tiles[id], c = cur().cams.find(x => x.id === id);
+  if (!t || !c) return;
+  if (t.hls) { try { t.hls.destroy(); } catch(e){} t.hls = null; }
+  t.el.classList.remove("err");
+  const v = t.video, fail = () => t.el.classList.add("err");
+  v.removeAttribute("src"); v.load();
+
+  if (v.canPlayType("application/vnd.apple.mpegurl")) {
+    v.src = c.url;
+    v.addEventListener("error", fail, {once:true});
+  } else if (window.Hls && Hls.isSupported()) {
+    t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6});
+    t.hls.loadSource(c.url);
+    t.hls.attachMedia(v);
+    t.hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+  } else { fail(); return; }
+
+  v.play().catch(()=>{});
+  if (state.saver) v.addEventListener("playing", () => setTimeout(() => v.pause(), 5000), {once:true});
+}
+
+/* ---------- 타일 ---------- */
+function makeTile(c){
+  const el = document.createElement("div");
+  el.className = "tile";
+  el.innerHTML = `<video muted playsinline autoplay></video>
+    <div class="bar"><button class="hd" title="끌어서 이동">⠿</button>
+      <button class="zoom" title="확대">⤢</button><button class="rf" title="이 카메라 새로고침">⟳</button><button class="edt" title="수정">✎</button><button class="del" title="삭제">✕</button></div>
+    <div class="lbl"></div>
+    <div class="msg">영상을 불러오지 못했어요<button class="retry">재시도</button></div>`;
+  el.querySelector(".lbl").textContent = c.name;
+  const t = {el, video: el.querySelector("video"), hls: null};
+  tiles[c.id] = t;
+
+  el.querySelector(".zoom").onclick = () => toggleBig(el, t.video);
+  t.video.onclick = () => toggleBig(el, t.video);
+  el.querySelector(".rf").onclick = () => attach(c.id);
+  el.querySelector(".edt").onclick = () => openModal(c.id);
+  el.querySelector(".del").onclick = () => removeCam(c.id);
+  el.querySelector(".retry").onclick = () => attach(c.id);
+  el.querySelector(".hd").addEventListener("pointerdown", e => startDrag(e, c.id));
+
+  $("grid").appendChild(el);
+  attach(c.id);
+}
+function toggleBig(el, v){
+  el.classList.toggle("big");
+  document.body.style.overflow = el.classList.contains("big") ? "hidden" : "";
+  if (v.paused) v.play().catch(()=>{});
+}
+function clearTiles(){
+  Object.values(tiles).forEach(t => { if (t.hls) { try { t.hls.destroy(); } catch(e){} } t.el.remove(); });
+  Object.keys(tiles).forEach(k => delete tiles[k]);
+  document.body.style.overflow = "";
+}
+function removeCam(id){
+  const c = cur().cams.find(x => x.id === id);
+  if (!confirm(`"${c.name}" 카메라를 삭제할까요?`)) return;
+  const t = tiles[id];
+  if (t.hls) { try { t.hls.destroy(); } catch(e){} }
+  t.el.remove(); delete tiles[id];
+  document.body.style.overflow = "";
+  cur().cams = cur().cams.filter(x => x.id !== id);
+  persist(); applyOrder();
+}
+
+/* ---------- 경로/방향 전환 ---------- */
+function renderSet(){
+  clearTiles();
+  const set = cur();
+  $("grid").style.setProperty("--cols", set.cols);
+  $("grid").dataset.cols = set.cols;
+  $("bCols").value = set.cols;
+  renderRoutes();
+  document.querySelectorAll("#segDir button").forEach(b => b.classList.toggle("on", b.dataset.dir === state.dir));
+  set.cams.forEach(makeTile);
+  applyOrder();
+}
+function renderRoutes(){
+  const box = $("routes");
+  box.innerHTML = "";
+  state.routes.forEach(r => {
+    const b = document.createElement("button");
+    b.textContent = r.name;
+    if (r.id === state.route) b.className = "on";
+    b.onclick = () => { state.route = r.id; persist(); renderSet(); };
+    box.appendChild(b);
+  });
+  const add = document.createElement("button");
+  add.textContent = "＋"; add.title = "경로 추가";
+  add.onclick = () => openRouteModal(false);
+  const edit = document.createElement("button");
+  edit.textContent = "✎"; edit.title = "현재 경로 이름 변경/삭제";
+  edit.onclick = () => openRouteModal(true);
+  box.append(add, edit);
+}
+
+/* 경로 추가/이름변경/삭제 */
+let routeEditing = false;
+function openRouteModal(editing){
+  routeEditing = editing;
+  $("rTitle").textContent = editing ? "경로 수정" : "경로 추가";
+  $("rName").value = editing ? routeName() : "경로 " + (state.routes.length + 1);
+  $("rDel").style.display = editing ? "inline-block" : "none";
+  $("routeModal").classList.add("show");
+  $("rName").focus(); $("rName").select();
+}
+function closeRouteModal(){ $("routeModal").classList.remove("show"); }
+$("rNo").onclick = closeRouteModal;
+$("routeModal").onclick = e => { if (e.target.id === "routeModal") closeRouteModal(); };
+$("rOk").onclick = () => {
+  const name = $("rName").value.trim();
+  if (!name) { alert("경로 이름을 입력해 주세요."); return; }
+  if (routeEditing) {
+    state.routes.find(r => r.id === state.route).name = name;
+  } else {
+    const id = String(Math.max(0, ...state.routes.map(r => +r.id)) + 1);
+    state.routes.push({id, name});
+    ensureSets(state);
+    state.route = id;
+  }
+  persist(); closeRouteModal(); renderSet();
+};
+$("rDel").onclick = () => {
+  if (state.routes.length <= 1) { alert("경로는 최소 1개가 있어야 해요."); return; }
+  if (!confirm(`"${routeName()}" 경로와 그 안의 카메라 목록(출근·퇴근)을 모두 삭제할까요?`)) return;
+  const id = state.route;
+  delete state.sets[id + "-go"]; delete state.sets[id + "-back"];
+  state.routes = state.routes.filter(r => r.id !== id);
+  state.route = state.routes[0].id;
+  persist(); closeRouteModal(); renderSet();
+};
+document.querySelectorAll("#segDir button").forEach(b => b.onclick = () => { state.dir = b.dataset.dir; persist(); renderSet(); });
+
+/* ---------- 위치(순서) ---------- */
+function applyOrder(){
+  const cams = cur().cams;
+  cams.forEach((c, i) => { if (tiles[c.id]) tiles[c.id].el.style.order = i; });
+  $("empty").style.display = cams.length ? "none" : "block";
+  // 반대 방향 목록이 있으면 역순 복사 버튼 제공
+  const otherDir = state.dir === "go" ? "back" : "go";
+  const other = state.sets[state.route + "-" + otherDir];
+  const showCopy = !cams.length && other.cams.length;
+  $("bCopy").style.display = showCopy ? "inline-block" : "none";
+  $("bCopy").textContent = `${DIR_NAME[otherDir]} 목록을 역순으로 복사`;
+}
+function moveTo(id, idx){
+  const cams = cur().cams;
+  const from = cams.findIndex(c => c.id === id);
+  const [c] = cams.splice(from, 1);
+  cams.splice(idx, 0, c);
+  applyOrder();
+}
+$("bCopy").onclick = () => {
+  const otherDir = state.dir === "go" ? "back" : "go";
+  const other = state.sets[state.route + "-" + otherDir];
+  cur().cams = other.cams.slice().reverse().map(c => ({id:newId(), name:c.name, url:c.url}));
+  cur().cols = other.cols;
+  persist(); renderSet();
+};
+
+/* 손잡이(⠿)를 눌러 끌면 위치 이동. 놓으면 저장 */
+function startDrag(e, id){
+  e.preventDefault();
+  const handle = e.currentTarget, t = tiles[id].el;
+  const r0 = t.getBoundingClientRect();
+  const gx = e.clientX - r0.left, gy = e.clientY - r0.top;
+  handle.setPointerCapture(e.pointerId);
+  t.classList.add("drag");
+
+  const move = ev => {
+    t.style.transform = "none";
+    const cams = cur().cams;
+    for (const c of cams) {
+      if (c.id === id) continue;
+      const o = tiles[c.id].el.getBoundingClientRect();
+      if (ev.clientX >= o.left && ev.clientX <= o.right && ev.clientY >= o.top && ev.clientY <= o.bottom) {
+        moveTo(id, cams.indexOf(c)); break;
+      }
+    }
+    const n = t.getBoundingClientRect();
+    t.style.transform = `translate(${ev.clientX - gx - n.left}px, ${ev.clientY - gy - n.top}px)`;
+    if (ev.clientY < 110) scrollBy(0, -12);
+    else if (ev.clientY > innerHeight - 70) scrollBy(0, 12);
+  };
+  const up = () => {
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", up);
+    handle.removeEventListener("pointercancel", up);
+    t.style.transform = "";
+    t.classList.remove("drag");
+    persist();
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", up);
+  handle.addEventListener("pointercancel", up);
+}
+
+/* ---------- 추가/수정 팝업 ---------- */
+let editingId = null;
+function openModal(id){
+  const c = id ? cur().cams.find(x => x.id === id) : {name:"", url:""};
+  editingId = id;
+  $("mTitle").textContent = (id ? "카메라 수정" : "카메라 추가") + ` (${routeName()} · ${DIR_NAME[state.dir]})`;
+  $("eOk").textContent = id ? "저장" : "추가";
+  $("eName").value = c.name;
+  $("eUrl").value = c.url;
+  $("editModal").classList.add("show");
+  $("eName").focus();
+}
+function closeModal(){ $("editModal").classList.remove("show"); editingId = null; }
+$("bAdd").onclick = () => openModal(null);
+$("eNo").onclick = closeModal;
+$("editModal").onclick = e => { if (e.target.id === "editModal") closeModal(); };
+$("eOk").onclick = () => {
+  const url = $("eUrl").value.trim();
+  if (!/^https?:\/\//i.test(url)) { alert("https:// 로 시작하는 주소를 넣어 주세요."); return; }
+  const name = $("eName").value.trim();
+  if (!editingId) {
+    const nc = {id:newId(), name: name || "CCTV " + (cur().cams.length + 1), url};
+    cur().cams.push(nc); makeTile(nc); applyOrder(); persist();
+    return closeModal();
+  }
+  const c = cur().cams.find(x => x.id === editingId);
+  if (!c) return closeModal();
+  const urlChanged = url !== c.url;
+  c.name = name || c.name;
+  c.url = url;
+  tiles[c.id].el.querySelector(".lbl").textContent = c.name;
+  persist();
+  if (urlChanged) attach(c.id);
+  closeModal();
+};
+
+/* ---------- 상단 버튼 ---------- */
+for (let i = 1; i <= 7; i++) $("bCols").add(new Option(i + "열", i));
+$("bCols").onchange = () => {
+  cur().cols = +$("bCols").value;
+  $("grid").style.setProperty("--cols", cur().cols);
+  $("grid").dataset.cols = cur().cols;
+  persist();
+};
+$("bSave").onclick = () => { state.saver = !state.saver; $("bSave").classList.toggle("on", state.saver); persist(); refreshAll(); };
+$("bRef").onclick = () => refreshAll();
+function refreshAll(){ cur().cams.forEach(c => attach(c.id)); }
+
+/* 백업/복원 */
+$("bBackup").onclick = () => {
+  $("bkTa").value = JSON.stringify({routes:state.routes, sets:state.sets});
+  $("backupModal").classList.add("show");
+  $("bkTa").focus(); $("bkTa").select();
+};
+$("bkNo").onclick = () => $("backupModal").classList.remove("show");
+$("backupModal").onclick = e => { if (e.target.id === "backupModal") $("backupModal").classList.remove("show"); };
+$("bkCopy").onclick = async () => {
+  const ta = $("bkTa"); ta.focus(); ta.select();
+  try { await navigator.clipboard.writeText(ta.value); $("bkCopy").textContent = "복사됨"; }
+  catch(e){ try { document.execCommand("copy"); $("bkCopy").textContent = "복사됨"; } catch(e2){ $("bkCopy").textContent = "직접 복사하세요"; } }
+  setTimeout(() => $("bkCopy").textContent = "복사", 1500);
+};
+$("bkApply").onclick = () => {
+  let d;
+  try { d = JSON.parse($("bkTa").value); } catch(e){ alert("내용을 읽을 수 없어요. 백업 텍스트를 통째로 붙여넣어 주세요."); return; }
+  if (!d || !Array.isArray(d.routes) || !d.routes.length || !d.sets) { alert("백업 형식이 맞지 않아요."); return; }
+  if (!confirm("현재 설정을 백업 내용으로 바꿀까요?")) return;
+  state.routes = d.routes; state.sets = d.sets; state.route = d.routes[0].id;
+  ensureSets(state); persist();
+  $("backupModal").classList.remove("show"); renderSet();
+};
+
+/* ESC: 열린 팝업 닫기 → 없으면 확대된 캠을 원래대로 */
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  const modal = document.querySelector(".modal.show");
+  if (modal) { modal.classList.remove("show"); editingId = null; return; }
+  const big = document.querySelector(".tile.big");
+  if (big) { big.classList.remove("big"); document.body.style.overflow = ""; }
+});
+
+/* ---------- 시작 ---------- */
+$("bSave").classList.toggle("on", !!state.saver);
+renderSet();
+</script>
+</body>
+</html>
