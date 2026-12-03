@@ -50,6 +50,22 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 #grid[data-cols="3"] .lbl,#grid[data-cols="4"] .lbl{font-size:11px}
 #grid[data-cols="5"] .lbl,#grid[data-cols="6"] .lbl,#grid[data-cols="7"] .lbl{font-size:9px;padding:8px 3px 2px}
 
+/* 모바일: 칸 위에는 새로고침·확대만 작게 표시. 이동/수정/삭제는 상단 '편집'을 켜면 나타남 */
+#bEdit{display:none}
+@media (max-width:768px){
+  #bEdit{display:inline-block}
+  #grid[data-cols] .bar{padding:3px;gap:3px;background:none}
+  #grid[data-cols] .bar button{width:18px;height:18px;line-height:18px;font-size:10px;border-radius:5px;background:#0007;opacity:.85}
+  #grid[data-cols] .hd,#grid[data-cols] .edt,#grid[data-cols] .del{display:none}
+  #grid[data-cols] .rf,#grid[data-cols] .zoom{display:block}
+  #grid[data-cols] .rf{order:2;margin-left:auto}
+  #grid[data-cols] .zoom{order:3;margin-left:0}
+  #grid[data-cols] .edt{order:4}
+  #grid[data-cols] .del{order:5}
+  body.editing #grid[data-cols] .hd,body.editing #grid[data-cols] .edt,body.editing #grid[data-cols] .del{display:block}
+  body.editing #grid[data-cols] .bar{background:linear-gradient(#000b,#0000)}
+}
+
 /* 확대 화면: 이동 버튼만 숨기고 나머지(새로고침·수정·삭제·닫기)는 큼직하게 */
 .tile.big .bar{padding:calc(8px + env(safe-area-inset-top)) 10px 10px;gap:8px;justify-content:flex-end}
 .tile.big .bar button{display:block!important;width:40px!important;height:40px!important;line-height:40px!important;font-size:18px!important;margin:0!important}
@@ -81,6 +97,7 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
     <button id="bSave">절약</button>
     <button id="bRef">전체 새로고침</button>
     <button id="bBackup">백업</button>
+    <button id="bEdit">편집</button>
     <a href="./" class="back">← 라이브캠</a>
   </div>
 </header>
@@ -767,6 +784,12 @@ $("bkApply").onclick = () => {
   state.routes = d.routes; state.sets = d.sets; state.route = d.routes[0].id;
   ensureSets(state); persist();
   $("backupModal").classList.remove("show"); renderSet();
+};
+
+/* 편집 모드 (모바일: 이동/수정/삭제 버튼 표시) */
+$("bEdit").onclick = () => {
+  const on = document.body.classList.toggle("editing");
+  $("bEdit").classList.toggle("on", on);
 };
 
 /* ESC: 열린 팝업 닫기 → 없으면 확대된 캠을 원래대로 */
