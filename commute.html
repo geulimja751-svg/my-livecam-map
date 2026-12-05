@@ -601,6 +601,7 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
 /* ---------- 재생 ---------- */
 const LOAD_TIMEOUT = 2000;     // 한 칸이 이 시간(ms) 안에 재생 안 되면 자리를 다음 칸에 넘김 (그 칸은 계속 불러오는 중)
 const LOAD_GAP = 80;           // 같은 자리에서 다음 칸으로 넘어갈 때 간격(ms)
+const ITS_FRESH_MS = 5 * 60 * 1000;   // 마지막 주소 갱신이 이 시간 안이면 ITS 응답을 기다리지 않고 바로 시작
 const LOAD_CONCURRENCY = 5;    // 동시에 불러오는 칸 수 (너무 크면 불안정, 작으면 느림)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let loadToken = 0;
@@ -610,6 +611,7 @@ function attach(id){
   if (!t || !c) return Promise.resolve();
   if (t.hls) { try { t.hls.destroy(); } catch(e){} t.hls = null; }
   t.el.classList.remove("err");
+  t.playing = false; t.lastUrl = c.url;
   const v = t.video;
   v.removeAttribute("src"); v.load();
 
@@ -625,7 +627,7 @@ function attach(id){
       }
       t.el.classList.add("err"); fin();
     };
-    v.addEventListener("playing", () => { t.retried = false; }, {once:true});
+    v.addEventListener("playing", () => { t.retried = false; t.playing = true; }, {once:true});
     v.addEventListener("playing", fin, {once:true});
     setTimeout(fin, LOAD_TIMEOUT);
 
@@ -650,9 +652,10 @@ async function loadQueue(ids, force){
   const cams = cur().cams;
   const isK = id => { const c = cams.find(x => x.id === id); return !!(c && ktictId(c.url)); };
   const normal = ids.filter(id => !isK(id)), kt = ids.filter(isK);
-  const refreshP = (nav.keys.its && kt.length)
-    ? Promise.race([refreshKtict(!!force), sleep(6000)])   // 최신 주소 조회 (최대 6초), 일반 카메라는 기다리지 않음
-    : Promise.resolve();
+  const hasIts = !!(nav.keys.its && kt.length);
+  const refreshP = hasIts ? Promise.race([refreshKtict(!!force), sleep(6000)]) : Promise.resolve();
+  // 최근에 주소를 갱신했다면 저장된 주소로 바로 시작하고, 최신 주소 조회는 뒤에서 진행
+  const recent = !force && nav.itsAt && (Date.now() - nav.itsAt < ITS_FRESH_MS);
   const queue = [...normal, ...kt];
   let next = 0;
   const worker = async () => {
@@ -661,11 +664,19 @@ async function loadQueue(ids, force){
       if (i >= queue.length) return;
       const id = queue[i];
       if (!tiles[id]) continue;
-      if (isK(id)) { await refreshP; if (my !== loadToken) return; }
+      if (isK(id) && !recent) { await refreshP; if (my !== loadToken) return; }
       await attach(id);
       await sleep(LOAD_GAP);
     }
   };
+  // 조회가 끝났을 때 주소가 바뀌었는데 아직 재생 못 하는 칸은 새 주소로 다시 시도
+  refreshP.then(() => {
+    if (my !== loadToken) return;
+    kt.forEach(id => {
+      const t = tiles[id], c = cams.find(x => x.id === id);
+      if (t && c && !t.playing && t.lastUrl && t.lastUrl !== c.url) attach(id);
+    });
+  });
   await Promise.all(Array.from({length: Math.min(LOAD_CONCURRENCY, queue.length)}, worker));
 }
 
@@ -918,7 +929,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-06-d";
+const APP_VERSION = "2026-12-06-e";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1196,6 +1207,7 @@ function refreshKtict(force){
       }
       if (!okAny) throw lastErr || new Error("목록을 받지 못했어요");
       freshMap = map; freshAt = Date.now();
+      nav.itsAt = freshAt; saveNav();   // 마지막으로 최신 주소를 받은 시각 (다음 접속 때 바로 시작할지 판단)
 
       // 저장된 모든 경로의 카메라 주소를 최신으로 교체
       let replaced = 0;
