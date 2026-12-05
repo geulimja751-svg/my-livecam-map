@@ -1692,7 +1692,10 @@
     return marker;
   }
   function updateCount() {
-    camCountEl.textContent = cams.length + (cctvOn ? cctvLayer.getLayers().length : 0) + (uticOn ? uticCctvLayer.getLayers().length : 0);
+    camCountEl.textContent = cams.length
+      + (cctvOn ? cctvLayer.getLayers().length : 0)
+      + (uticOn ? uticCctvLayer.getLayers().length : 0)
+      + (map.hasLayer(itsSupplementLayer) ? itsSupplementLayer.getLayers().length : 0);
   }
   function fitAllCams() {
     if (!cams.length) { map.setView([35.16, 129.15], 12); return; }
@@ -1969,6 +1972,14 @@
   const cctvLayer = L.markerClusterGroup(cctvClusterOptions);
   const uticCctvLayer = L.markerClusterGroup(cctvClusterOptions);
 
+  // 기존 ITS/UTIC 원본과 별도로, 611개 목록에서 중복 제거한 ITS 보완 CCTV.
+  // 두 버튼 중 하나라도 켜져 있으면 공통 보완 레이어를 한 번만 표시한다.
+  const itsSupplementLayer = L.markerClusterGroup(cctvClusterOptions);
+  const itsSupplementMarkerById = new Map();
+  let itsSupplementData = [];
+  let itsSupplementLoaded = false;
+  let itsSupplementLoading = false;
+
   function makeCctvMarker(c, source) {
     const lat = Number(source === 'UTIC' ? c.lat : c.coordy);
     const lng = Number(source === 'UTIC' ? c.lng : c.coordx);
@@ -2087,6 +2098,93 @@
     });
     if (remove.length) cctvLayer.removeLayers(remove);
     if (add.length) cctvLayer.addLayers(add);
+    updateCount();
+  }
+
+  // ===== 중복 제거 ITS 보완 데이터 (UTIC/ITS 버튼 공통 표시) =====
+  async function loadItsSupplementOnce() {
+    if (itsSupplementLoaded || itsSupplementLoading) return;
+    itsSupplementLoading = true;
+    try {
+      const col = db.collection('its_supplement');
+      const metaSnap = await col.doc('meta').get();
+      if (!metaSnap.exists) throw new Error('Firestore its_supplement/meta 문서가 없습니다. 업로드 스크립트를 먼저 실행하세요.');
+      const meta = metaSnap.data() || {};
+      const chunkCount = Number(meta.chunkCount || 0);
+      if (!chunkCount) throw new Error('its_supplement/meta의 chunkCount 값이 없습니다.');
+
+      const refs = [];
+      for (let i = 1; i <= chunkCount; i++) {
+        refs.push(col.doc(`chunk_${String(i).padStart(3, '0')}`).get());
+      }
+      const snaps = await Promise.all(refs);
+      const seen = new Set();
+      const rows = [];
+      snaps.forEach(snap => {
+        if (!snap.exists) return;
+        ((snap.data() || {}).items || []).forEach(c => {
+          const id = String(c.id || '');
+          const lat = Number(c.lat), lng = Number(c.lng);
+          const url = String(c.url || '').trim();
+          if (!id || seen.has(id) || !Number.isFinite(lat) || !Number.isFinite(lng) || !url) return;
+          if (!/^https?:\/\//i.test(url)) return;
+          seen.add(id);
+          rows.push({
+            id, lat, lng,
+            cctvname: String(c.name || 'ITS 보완 CCTV'),
+            cctvurl: url,
+            roadsectionid: '',
+          });
+        });
+      });
+      itsSupplementData = rows;
+      itsSupplementLoaded = true;
+      renderItsSupplementInView();
+      console.log(`[ITS 보완] ${rows.length.toLocaleString()}개 로드 완료`);
+    } catch (e) {
+      console.warn('[ITS 보완] 로드 실패:', e.message);
+      alert(`중복 제거 ITS 보완 CCTV를 불러오지 못했습니다.\n${e.message}`);
+    } finally {
+      itsSupplementLoading = false;
+      updateCount();
+    }
+  }
+
+  function renderItsSupplementInView() {
+    const shouldShow = (cctvOn || uticOn) && map.getZoom() >= Math.max(ITS_MIN_ZOOM, UTIC_MIN_ZOOM);
+    if (!shouldShow || !itsSupplementData.length) {
+      if (itsSupplementLayer.getLayers().length) itsSupplementLayer.clearLayers();
+      itsSupplementMarkerById.clear();
+      if (map.hasLayer(itsSupplementLayer)) map.removeLayer(itsSupplementLayer);
+      updateCount();
+      return;
+    }
+
+    if (!map.hasLayer(itsSupplementLayer)) map.addLayer(itsSupplementLayer);
+    const bounds = map.getBounds().pad(0.20);
+    const wanted = new Set();
+    const add = [];
+    const remove = [];
+    itsSupplementData.forEach(c => {
+      if (!bounds.contains([c.lat, c.lng])) return;
+      wanted.add(c.id);
+      if (!itsSupplementMarkerById.has(c.id)) {
+        // 보완 데이터는 ITS URL을 직접 사용하므로 UTIC Worker Resolver를 호출하지 않는다.
+        const marker = makeCctvMarker(c, 'ITS');
+        if (marker) {
+          itsSupplementMarkerById.set(c.id, marker);
+          add.push(marker);
+        }
+      }
+    });
+    itsSupplementMarkerById.forEach((marker, id) => {
+      if (!wanted.has(id)) {
+        if (itsSupplementLayer.hasLayer(marker)) remove.push(marker);
+        itsSupplementMarkerById.delete(id);
+      }
+    });
+    if (remove.length) itsSupplementLayer.removeLayers(remove);
+    if (add.length) itsSupplementLayer.addLayers(add);
     updateCount();
   }
 
@@ -2277,10 +2375,12 @@
     if (cctvOn) {
       map.addLayer(cctvLayer);
       loadCctvInView();
+      loadItsSupplementOnce();
     } else {
       map.removeLayer(cctvLayer);
       itsLoadSequence++;
     }
+    renderItsSupplementInView();
     updateCount();
   });
 
@@ -2290,10 +2390,11 @@
     if (uticOn) {
       map.addLayer(uticCctvLayer);
       if (map.getZoom() < UTIC_MIN_ZOOM) map.setZoom(UTIC_MIN_ZOOM, { animate: false });
-      await loadUticOnce();
+      await Promise.all([loadUticOnce(), loadItsSupplementOnce()]);
     } else {
       map.removeLayer(uticCctvLayer);
     }
+    renderItsSupplementInView();
     updateCount();
   });
 
@@ -2304,6 +2405,7 @@
     cctvMoveTimer = setTimeout(() => {
       if (cctvOn) loadCctvInView();
       if (uticOn) renderUticMarkersInView();
+      renderItsSupplementInView();
     }, 220);
   });
 
