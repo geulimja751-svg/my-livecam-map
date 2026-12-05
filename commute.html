@@ -21,6 +21,28 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 #routes{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
 #routes button{flex:none;white-space:nowrap}
 .btn-danger{color:#c2410c}
+.modal.sheet{padding:0;align-items:stretch;justify-content:stretch;z-index:40}
+.modal.sheet .box{max-width:none;width:100%;border-radius:0;border:0;overflow:auto;padding:10px;padding-top:calc(10px + env(safe-area-inset-top))}
+.nvhead{display:flex;gap:6px;align-items:center;position:sticky;top:0;background:var(--card);padding:2px 0 8px;z-index:2}
+.nvcard{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}
+.nvtop{display:flex;align-items:center;gap:8px}
+.nvtop b{font-size:16px}
+.nvsum{color:var(--mut);font-size:12px;margin:2px 0 6px}
+.nvrow{padding:7px 0;border-top:1px solid var(--line)}
+.nvline{display:flex;gap:8px;align-items:baseline}
+.nvline .app{width:48px;font-weight:600}
+.nvline .t{font-size:19px;font-weight:700}
+.nvline .d{color:var(--mut);font-size:13px}
+.nvrow.best .t{color:var(--acc)}
+.nvrow .st{color:var(--mut);font-size:12px;word-break:break-all}
+.nvrow.errr .st{color:#c2410c}
+.nvrow details{margin-top:4px;font-size:13px}
+.nvrow ol{margin:4px 0 0;padding-left:20px;max-height:220px;overflow:auto}
+.nvset{margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:10px}
+.nvset label{display:block;font-size:12px;color:var(--mut);margin:6px 0 3px}
+.nvset input,.nvset textarea{width:100%;font:inherit;font-size:14px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+.nvset textarea{height:70px}
+.nvset h4{margin:10px 0 0;font-size:14px}
 .back{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:7px 11px;border-radius:8px;text-decoration:none;white-space:nowrap}
 
 #grid{display:grid;grid-template-columns:repeat(var(--cols,2),1fr);gap:8px}
@@ -54,6 +76,7 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 #bEdit{display:none}
 @media (max-width:768px){
   #bEdit{display:inline-block}
+  #bCols{display:none}
   #grid[data-cols] .bar{padding:3px;gap:3px;background:none}
   #grid[data-cols] .bar button{width:18px;height:18px;line-height:18px;font-size:10px;border-radius:5px;background:#0007;opacity:.85}
   #grid[data-cols] .hd,#grid[data-cols] .edt,#grid[data-cols] .del{display:none}
@@ -96,6 +119,7 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
     <span class="sp"></span>
     <button id="bSave">절약</button>
     <button id="bRef">전체 새로고침</button>
+    <button id="bNav">소요시간</button>
     <button id="bBackup">백업</button>
     <button id="bEdit">편집</button>
     <a href="./" class="back">← 라이브캠</a>
@@ -125,6 +149,20 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
     <label for="bkTa">모든 경로와 카메라 설정 (복사해서 보관하거나, 붙여넣어 복원)</label>
     <textarea id="bkTa" spellcheck="false" style="width:100%;height:120px;font:12px/1.3 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px"></textarea>
     <div class="btns"><button id="bkNo">닫기</button><button id="bkCopy">복사</button><button id="bkApply" class="on">붙여넣은 내용으로 복원</button></div>
+  </div>
+</div>
+
+<div id="navPanel" class="modal sheet">
+  <div class="box">
+    <div class="nvhead">
+      <b>소요시간 비교</b><span class="sp"></span>
+      <button id="nvAll" class="on">전체 조회</button>
+      <button id="nvSet">설정</button>
+      <button id="nvClose">닫기</button>
+    </div>
+    <div id="nvSettings" class="nvset" style="display:none"></div>
+    <div id="nvList"></div>
+    <p class="hint" style="color:var(--mut);font-size:12px">각 앱에서 받은 경로 중 소요시간이 가장 짧은 것만 보여줘요. ★는 세 앱 중 가장 빠른 값입니다. 키와 주소는 이 기기의 브라우저에만 저장되고 백업에는 포함되지 않아요.</p>
   </div>
 </div>
 
@@ -508,33 +546,87 @@ function load(){
 function persist(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} }
 
 const state = load();
-state.dir = new Date().getHours() < 12 ? "go" : "back";   // 열 때 시간대로 출근/퇴근 자동 선택
+state.route = state.routes.some(r => r.id === "1") ? "1" : state.routes[0].id;   // 항상 첫 경로(이예로) · 출근으로 시작
+state.dir = "go";
 const key = () => state.route + "-" + state.dir;
 const cur = () => state.sets[key()];
 const routeName = () => (state.routes.find(r => r.id === state.route) || {}).name || "";
 const tiles = {};   // id -> {el, video, hls}
 
+/* ---------- 열 수: 모바일은 2열 고정 / PC는 화면에 맞춰 자동 ---------- */
+const isMobile = () => window.matchMedia("(max-width:768px)").matches;
+function autoCols(){
+  const n = Math.max(1, cur().cams.length);
+  const gap = 8;
+  const W = document.documentElement.clientWidth - 20;
+  const H = window.innerHeight - document.querySelector("header").offsetHeight - 24;
+  for (let c = 1; c <= 7; c++) {
+    const w = (W - gap * (c - 1)) / c;
+    if (w < 150) break;                          // 칸이 너무 작아지면 중단
+    const rows = Math.ceil(n / c);
+    if (rows * w * 0.75 + gap * (rows - 1) <= H) return c;   // 한 화면에 다 들어오는 가장 큰 크기
+  }
+  // 다 안 들어가면 칸 폭 220px 이상을 유지하는 최대 열 수
+  return Math.min(7, Math.max(1, Math.floor((W + gap) / (220 + gap))));
+}
+function effectiveCols(){
+  if (isMobile()) return 2;
+  return (state.pcCols && state.pcCols !== "auto") ? +state.pcCols : autoCols();
+}
+function applyCols(){
+  const c = effectiveCols();
+  $("grid").style.setProperty("--cols", c);
+  $("grid").dataset.cols = c;
+  $("bCols").value = (state.pcCols && state.pcCols !== "auto") ? state.pcCols : "auto";
+}
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(applyCols, 150); });
+
 /* ---------- 재생 ---------- */
+const LOAD_TIMEOUT = 2500;   // 한 칸이 이 시간(ms) 안에 재생 안 되면 다음 칸으로 넘어감
+const LOAD_GAP = 250;        // 칸과 칸 사이 간격(ms)
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let loadToken = 0;
+
 function attach(id){
   const t = tiles[id], c = cur().cams.find(x => x.id === id);
-  if (!t || !c) return;
+  if (!t || !c) return Promise.resolve();
   if (t.hls) { try { t.hls.destroy(); } catch(e){} t.hls = null; }
   t.el.classList.remove("err");
-  const v = t.video, fail = () => t.el.classList.add("err");
+  const v = t.video;
   v.removeAttribute("src"); v.load();
 
-  if (v.canPlayType("application/vnd.apple.mpegurl")) {
-    v.src = c.url;
-    v.addEventListener("error", fail, {once:true});
-  } else if (window.Hls && Hls.isSupported()) {
-    t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6});
-    t.hls.loadSource(c.url);
-    t.hls.attachMedia(v);
-    t.hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
-  } else { fail(); return; }
+  return new Promise(resolve => {
+    let done = false;
+    const fin = () => { if (!done) { done = true; resolve(); } };
+    const fail = () => { t.el.classList.add("err"); fin(); };
+    v.addEventListener("playing", fin, {once:true});
+    setTimeout(fin, LOAD_TIMEOUT);
 
-  v.play().catch(()=>{});
-  if (state.saver) v.addEventListener("playing", () => setTimeout(() => v.pause(), 5000), {once:true});
+    if (v.canPlayType("application/vnd.apple.mpegurl")) {
+      v.src = c.url;
+      v.addEventListener("error", fail, {once:true});
+    } else if (window.Hls && Hls.isSupported()) {
+      t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6});
+      t.hls.loadSource(c.url);
+      t.hls.attachMedia(v);
+      t.hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+    } else { fail(); return; }
+
+    v.play().catch(()=>{});
+    if (state.saver) v.addEventListener("playing", () => setTimeout(() => v.pause(), 5000), {once:true});
+  });
+}
+
+/* 영상을 한 칸씩 차례로 불러옴 (앞 칸이 재생되기 시작하면 다음 칸) */
+async function loadQueue(ids){
+  const my = ++loadToken;
+  for (const id of ids) {
+    if (my !== loadToken) return;
+    if (!tiles[id]) continue;
+    await attach(id);
+    await sleep(LOAD_GAP);
+  }
 }
 
 /* ---------- 타일 ---------- */
@@ -559,7 +651,6 @@ function makeTile(c){
   el.querySelector(".hd").addEventListener("pointerdown", e => startDrag(e, c.id));
 
   $("grid").appendChild(el);
-  attach(c.id);
 }
 function toggleBig(el, v){
   el.classList.toggle("big");
@@ -579,20 +670,19 @@ function removeCam(id){
   t.el.remove(); delete tiles[id];
   document.body.style.overflow = "";
   cur().cams = cur().cams.filter(x => x.id !== id);
-  persist(); applyOrder();
+  persist(); applyOrder(); applyCols();
 }
 
 /* ---------- 경로/방향 전환 ---------- */
 function renderSet(){
   clearTiles();
   const set = cur();
-  $("grid").style.setProperty("--cols", set.cols);
-  $("grid").dataset.cols = set.cols;
-  $("bCols").value = set.cols;
   renderRoutes();
   document.querySelectorAll("#segDir button").forEach(b => b.classList.toggle("on", b.dataset.dir === state.dir));
-  set.cams.forEach(makeTile);
+  set.cams.forEach(c => makeTile(c));
   applyOrder();
+  applyCols();
+  loadQueue(set.cams.map(c => c.id));
 }
 function renderRoutes(){
   const box = $("routes");
@@ -736,7 +826,7 @@ $("eOk").onclick = () => {
   const name = $("eName").value.trim();
   if (!editingId) {
     const nc = {id:newId(), name: name || "CCTV " + (cur().cams.length + 1), url};
-    cur().cams.push(nc); makeTile(nc); applyOrder(); persist();
+    cur().cams.push(nc); makeTile(nc); attach(nc.id); applyOrder(); applyCols(); persist();
     return closeModal();
   }
   const c = cur().cams.find(x => x.id === editingId);
@@ -751,16 +841,15 @@ $("eOk").onclick = () => {
 };
 
 /* ---------- 상단 버튼 ---------- */
+$("bCols").add(new Option("자동", "auto"));
 for (let i = 1; i <= 7; i++) $("bCols").add(new Option(i + "열", i));
 $("bCols").onchange = () => {
-  cur().cols = +$("bCols").value;
-  $("grid").style.setProperty("--cols", cur().cols);
-  $("grid").dataset.cols = cur().cols;
-  persist();
+  state.pcCols = $("bCols").value === "auto" ? "auto" : +$("bCols").value;
+  persist(); applyCols();
 };
 $("bSave").onclick = () => { state.saver = !state.saver; $("bSave").classList.toggle("on", state.saver); persist(); refreshAll(); };
 $("bRef").onclick = () => refreshAll();
-function refreshAll(){ cur().cams.forEach(c => attach(c.id)); }
+function refreshAll(){ loadQueue(cur().cams.map(c => c.id)); }
 
 /* 백업/복원 */
 $("bBackup").onclick = () => {
@@ -785,6 +874,231 @@ $("bkApply").onclick = () => {
   ensureSets(state); persist();
   $("backupModal").classList.remove("show"); renderSet();
 };
+
+
+/* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
+const NAV_KEY = "cctvMultiview.nav.v1";
+function loadNav(){
+  const base = {keys:{}, proxy:"", routes:{}, geo:{}};
+  try { const n = JSON.parse(localStorage.getItem(NAV_KEY)); if (n) return Object.assign(base, n); } catch(e){}
+  return base;
+}
+const nav = loadNav();
+function saveNav(){ try { localStorage.setItem(NAV_KEY, JSON.stringify(nav)); } catch(e){} }
+
+const APPS = [["tmap","T맵"], ["naver","네이버"], ["kakao","카카오"]];
+const nvRows = {};   // routeId -> {tmap:{row,t,d,st,det}, ...}
+
+function parseCoord(str){
+  const m = str.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (!m) return null;
+  let lat = +m[1], lng = +m[2];
+  if (lat > 90) [lat, lng] = [lng, lat];
+  return {lat, lng};
+}
+async function xfetch(url, opts){
+  const u = nav.proxy ? nav.proxy.replace(/\/+$/, "") + "/?url=" + encodeURIComponent(url) : url;
+  let r;
+  try { r = await fetch(u, opts); }
+  catch(e){ throw new Error(nav.proxy ? "중계 서버에 연결하지 못했어요" : "브라우저에서 차단됐어요(CORS). 설정에 중계 주소가 필요해요"); }
+  const text = await r.text();
+  if (!r.ok) throw new Error("오류 " + r.status + (text ? ": " + text.slice(0, 100) : ""));
+  if (!text) return null;
+  try { return JSON.parse(text); } catch(e){ throw new Error("응답을 읽을 수 없어요"); }
+}
+async function geocode(text){
+  text = text.trim();
+  const c = parseCoord(text);
+  if (c) return c;
+  if (nav.geo[text]) return nav.geo[text];
+  if (!nav.keys.tmap) throw new Error("주소를 좌표로 바꾸려면 T맵 키가 필요해요 (또는 '위도,경도'로 입력)");
+  const url = "https://apis.openapi.sk.com/tmap/pois?version=1&format=json&count=1&resCoordType=WGS84GEO&reqCoordType=WGS84GEO&searchKeyword="
+    + encodeURIComponent(text) + "&appKey=" + encodeURIComponent(nav.keys.tmap);
+  const j = await xfetch(url);
+  let poi = j && j.searchPoiInfo && j.searchPoiInfo.pois && j.searchPoiInfo.pois.poi;
+  if (Array.isArray(poi)) poi = poi[0];
+  if (!poi) throw new Error("'" + text + "' 위치를 찾지 못했어요");
+  const g = {lat: +poi.noorLat, lng: +poi.noorLon};
+  nav.geo[text] = g; saveNav();
+  return g;
+}
+
+async function qTmap(o, d, vias){
+  if (!nav.keys.tmap) throw new Error("T맵 키가 없어요");
+  const url = "https://apis.openapi.sk.com/tmap/routes?version=1&format=json";
+  const base = {startX:String(o.lng), startY:String(o.lat), endX:String(d.lng), endY:String(d.lat),
+    reqCoordType:"WGS84GEO", resCoordType:"WGS84GEO", trafficInfo:"N"};
+  if (vias.length) base.passList = vias.map(v => v.lng + "," + v.lat).join("_");
+  const calls = ["0", "2"].map(opt => xfetch(url, {method:"POST",
+    headers:{"Content-Type":"application/json", appKey:nav.keys.tmap},
+    body: JSON.stringify({...base, searchOption:opt})}));
+  const rs = await Promise.allSettled(calls);
+  let best = null, firstErr = null;
+  for (const r of rs) {
+    if (r.status !== "fulfilled" || !r.value || !r.value.features) { if (r.status === "rejected" && !firstErr) firstErr = r.reason; continue; }
+    const f = r.value.features, pr = (f[0] && f[0].properties) || {};
+    if (pr.totalTime == null) continue;
+    if (!best || pr.totalTime < best.sec) {
+      best = {sec: pr.totalTime, dist: pr.totalDistance,
+        steps: f.filter(x => x.geometry && x.geometry.type === "Point" && x.properties && x.properties.description).map(x => x.properties.description)};
+    }
+  }
+  if (!best) throw firstErr || new Error("경로를 받지 못했어요");
+  return best;
+}
+async function qNaver(o, d, vias){
+  if (!nav.keys.naverId || !nav.keys.naverKey) throw new Error("네이버 키가 없어요");
+  const headers = {"x-ncp-apigw-api-key-id": nav.keys.naverId, "x-ncp-apigw-api-key": nav.keys.naverKey};
+  const mk = opt => "https://maps.apigw.ntruss.com/map-direction/v1/driving?start=" + o.lng + "," + o.lat + "&goal=" + d.lng + "," + d.lat
+    + "&option=" + opt + (vias.length ? "&waypoints=" + encodeURIComponent(vias.map(v => v.lng + "," + v.lat).join("|")) : "");
+  let j;
+  try { j = await xfetch(mk("trafast:traoptimal"), {headers}); }
+  catch(e){ if (/CORS|연결/.test(e.message)) throw e; j = await xfetch(mk("trafast"), {headers}); }
+  if (!j || j.code !== 0) throw new Error((j && j.message) || "경로를 받지 못했어요");
+  let best = null;
+  Object.values(j.route || {}).forEach(arr => {
+    const r = arr && arr[0]; if (!r || !r.summary) return;
+    const sec = r.summary.duration / 1000;
+    if (!best || sec < best.sec) best = {sec, dist: r.summary.distance, steps: (r.guide || []).map(g => g.instructions).filter(Boolean)};
+  });
+  if (!best) throw new Error("경로를 받지 못했어요");
+  return best;
+}
+async function qKakao(o, d, vias){
+  if (!nav.keys.kakao) throw new Error("카카오 키가 없어요");
+  const url = "https://apis-navi.kakaomobility.com/v1/directions?priority=TIME&origin=" + o.lng + "," + o.lat + "&destination=" + d.lng + "," + d.lat
+    + (vias.length ? "&waypoints=" + encodeURIComponent(vias.map(v => v.lng + "," + v.lat).join("|")) : "");
+  const j = await xfetch(url, {headers:{Authorization:"KakaoAK " + nav.keys.kakao}});
+  const r = j && j.routes && j.routes[0];
+  if (!r) throw new Error("경로를 받지 못했어요");
+  if (r.result_code !== 0) throw new Error(r.result_msg || "경로를 받지 못했어요");
+  const steps = (r.sections || []).flatMap(s => s.guides || []).map(g => g.guidance).filter(Boolean);
+  return {sec: r.summary.duration, dist: r.summary.distance, steps};
+}
+
+function fmtTime(sec){ const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + "시간 " + (m % 60) + "분" : m + "분"; }
+function fmtDist(m){ return (m / 1000).toFixed(1) + "km"; }
+
+function setRow(rid, app, o){
+  const r = nvRows[rid][app];
+  r.row.classList.remove("best", "errr");
+  r.t.textContent = o.t || "";
+  r.d.textContent = o.d || "";
+  r.st.textContent = o.st || "";
+  if (o.err) r.row.classList.add("errr");
+  r.det.style.display = o.steps && o.steps.length ? "block" : "none";
+  r.ol.innerHTML = "";
+  (o.steps || []).slice(0, 60).forEach(x => { const li = document.createElement("li"); li.textContent = x; r.ol.appendChild(li); });
+}
+
+async function runRoute(rid){
+  const cfg = nav.routes[rid] || {};
+  const vias = (cfg.v || "").split("\n").map(x => x.trim()).filter(Boolean).slice(0, 5);
+  if (!cfg.o || !cfg.d) { APPS.forEach(([a]) => setRow(rid, a, {st:"설정에서 출발지와 도착지를 입력해 주세요", err:true})); return; }
+  APPS.forEach(([a]) => setRow(rid, a, {st:"조회 중…"}));
+  let o, d, vs;
+  try {
+    [o, d, ...vs] = await Promise.all([geocode(cfg.o), geocode(cfg.d), ...vias.map(geocode)]);
+  } catch(e){
+    APPS.forEach(([a]) => setRow(rid, a, {st:e.message, err:true}));
+    return;
+  }
+  const fns = {tmap:qTmap, naver:qNaver, kakao:qKakao};
+  const res = await Promise.all(APPS.map(async ([a]) => {
+    try { const r = await fns[a](o, d, vs); setRow(rid, a, {t:fmtTime(r.sec), d:fmtDist(r.dist), steps:r.steps}); return {a, sec:r.sec}; }
+    catch(e){ setRow(rid, a, {st:e.message, err:true}); return null; }
+  }));
+  const ok = res.filter(Boolean);
+  if (ok.length) {
+    const min = Math.min(...ok.map(x => x.sec));
+    ok.filter(x => x.sec === min).forEach(x => { const r = nvRows[rid][x.a]; r.row.classList.add("best"); r.t.textContent = "★ " + r.t.textContent; });
+  }
+}
+
+function renderNavList(){
+  const box = $("nvList");
+  box.innerHTML = "";
+  Object.keys(nvRows).forEach(k => delete nvRows[k]);
+  state.routes.forEach(rt => {
+    const cfg = nav.routes[rt.id] || {};
+    const nv = (cfg.v || "").split("\n").map(x => x.trim()).filter(Boolean).length;
+    const card = document.createElement("div");
+    card.className = "nvcard";
+    const top = document.createElement("div"); top.className = "nvtop";
+    const nm = document.createElement("b"); nm.textContent = rt.name;
+    const sp = document.createElement("span"); sp.className = "sp";
+    const go = document.createElement("button"); go.textContent = "조회"; go.onclick = () => runRoute(rt.id);
+    top.append(nm, sp, go);
+    const sum = document.createElement("div"); sum.className = "nvsum";
+    sum.textContent = cfg.o && cfg.d ? cfg.o + " → " + cfg.d + (nv ? " (경유 " + nv + ")" : "") : "출발지/도착지가 아직 없어요 (설정)";
+    card.append(top, sum);
+    nvRows[rt.id] = {};
+    APPS.forEach(([a, label]) => {
+      const row = document.createElement("div"); row.className = "nvrow";
+      const line = document.createElement("div"); line.className = "nvline";
+      const ap = document.createElement("span"); ap.className = "app"; ap.textContent = label;
+      const t = document.createElement("span"); t.className = "t";
+      const d = document.createElement("span"); d.className = "d";
+      line.append(ap, t, d);
+      const st = document.createElement("div"); st.className = "st";
+      const det = document.createElement("details"); det.style.display = "none";
+      const sm = document.createElement("summary"); sm.textContent = "안내 보기";
+      const ol = document.createElement("ol");
+      det.append(sm, ol);
+      row.append(line, st, det);
+      card.appendChild(row);
+      nvRows[rt.id][a] = {row, t, d, st, det, ol};
+    });
+    box.appendChild(card);
+  });
+}
+
+function renderNavSettings(){
+  const box = $("nvSettings");
+  box.innerHTML = "";
+  const mk = (label, val, type, ph) => {
+    const l = document.createElement("label"); l.textContent = label;
+    const i = document.createElement("input"); i.type = type || "text"; i.value = val || ""; i.placeholder = ph || "";
+    i.autocomplete = "off"; i.autocapitalize = "off"; i.spellcheck = false;
+    box.append(l, i); return i;
+  };
+  const h = document.createElement("h4"); h.textContent = "API 키 (이 기기에만 저장)"; box.appendChild(h);
+  const kT = mk("T맵 앱키 (SK Open API)", nav.keys.tmap, "password");
+  const kNI = mk("네이버 Client ID (API Key ID)", nav.keys.naverId, "password");
+  const kNK = mk("네이버 Client Secret (API Key)", nav.keys.naverKey, "password");
+  const kK = mk("카카오 REST API 키", nav.keys.kakao, "password");
+  const kP = mk("중계 주소 (선택: 브라우저에서 막힐 때만)", nav.proxy, "url", "https://내워커.workers.dev");
+  const fields = {};
+  state.routes.forEach(rt => {
+    const cfg = nav.routes[rt.id] || {};
+    const h2 = document.createElement("h4"); h2.textContent = rt.name; box.appendChild(h2);
+    const o = mk("출발지 (장소/주소 또는 위도,경도)", cfg.o);
+    const d = mk("도착지", cfg.d);
+    const l = document.createElement("label"); l.textContent = "경유지 (한 줄에 하나, 최대 5개) — 이 코스를 지나도록 잡아주는 지점";
+    const ta = document.createElement("textarea"); ta.value = cfg.v || ""; ta.spellcheck = false;
+    box.append(l, ta);
+    fields[rt.id] = {o, d, ta};
+  });
+  const row = document.createElement("div"); row.className = "btns";
+  const ok = document.createElement("button"); ok.className = "on"; ok.textContent = "저장";
+  ok.onclick = () => {
+    nav.keys = {tmap:kT.value.trim(), naverId:kNI.value.trim(), naverKey:kNK.value.trim(), kakao:kK.value.trim()};
+    nav.proxy = kP.value.trim();
+    state.routes.forEach(rt => { const f = fields[rt.id]; nav.routes[rt.id] = {o:f.o.value.trim(), d:f.d.value.trim(), v:f.ta.value.trim()}; });
+    saveNav();
+    box.style.display = "none";
+    renderNavList();
+  };
+  row.appendChild(ok); box.appendChild(row);
+}
+
+$("bNav").onclick = () => { renderNavList(); $("navPanel").classList.add("show"); };
+$("nvClose").onclick = () => $("navPanel").classList.remove("show");
+$("nvSet").onclick = () => {
+  const b = $("nvSettings");
+  if (b.style.display === "none") { renderNavSettings(); b.style.display = "block"; } else b.style.display = "none";
+};
+$("nvAll").onclick = async () => { for (const rt of state.routes) await runRoute(rt.id); };
 
 /* 편집 모드 (모바일: 이동/수정/삭제 버튼 표시) */
 $("bEdit").onclick = () => {
