@@ -599,8 +599,9 @@ let resizeTimer = null;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(applyCols, 150); });
 
 /* ---------- 재생 ---------- */
-const LOAD_TIMEOUT = 2500;   // 한 칸이 이 시간(ms) 안에 재생 안 되면 다음 칸으로 넘어감
-const LOAD_GAP = 250;        // 칸과 칸 사이 간격(ms)
+const LOAD_TIMEOUT = 2000;     // 한 칸이 이 시간(ms) 안에 재생 안 되면 자리를 다음 칸에 넘김 (그 칸은 계속 불러오는 중)
+const LOAD_GAP = 80;           // 같은 자리에서 다음 칸으로 넘어갈 때 간격(ms)
+const LOAD_CONCURRENCY = 5;    // 동시에 불러오는 칸 수 (너무 크면 불안정, 작으면 느림)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let loadToken = 0;
 
@@ -632,7 +633,7 @@ function attach(id){
       v.src = c.url;
       v.addEventListener("error", fail, {once:true});
     } else if (window.Hls && Hls.isSupported()) {
-      t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6});
+      t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:4, maxMaxBufferLength:8, lowLatencyMode:false, manifestLoadingMaxRetry:1, levelLoadingMaxRetry:1});
       t.hls.loadSource(c.url);
       t.hls.attachMedia(v);
       t.hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
@@ -643,19 +644,29 @@ function attach(id){
   });
 }
 
-/* 영상을 한 칸씩 차례로 불러옴 (앞 칸이 재생되기 시작하면 다음 칸) */
+/* 영상을 여러 칸씩 묶어서(동시 N개) 순서대로 불러옴. 일반 주소는 바로 시작하고, ktict 주소는 최신 주소를 받는 즉시 시작 */
 async function loadQueue(ids, force){
   const my = ++loadToken;
-  if (nav.keys.its && cur().cams.some(c => ktictId(c.url) && ids.includes(c.id))) {
-    await Promise.race([refreshKtict(!!force), sleep(8000)]);   // 먼저 최신 주소 확보 (최대 8초)
-    if (my !== loadToken) return;
-  }
-  for (const id of ids) {
-    if (my !== loadToken) return;
-    if (!tiles[id]) continue;
-    await attach(id);
-    await sleep(LOAD_GAP);
-  }
+  const cams = cur().cams;
+  const isK = id => { const c = cams.find(x => x.id === id); return !!(c && ktictId(c.url)); };
+  const normal = ids.filter(id => !isK(id)), kt = ids.filter(isK);
+  const refreshP = (nav.keys.its && kt.length)
+    ? Promise.race([refreshKtict(!!force), sleep(6000)])   // 최신 주소 조회 (최대 6초), 일반 카메라는 기다리지 않음
+    : Promise.resolve();
+  const queue = [...normal, ...kt];
+  let next = 0;
+  const worker = async () => {
+    while (my === loadToken) {
+      const i = next++;
+      if (i >= queue.length) return;
+      const id = queue[i];
+      if (!tiles[id]) continue;
+      if (isK(id)) { await refreshP; if (my !== loadToken) return; }
+      await attach(id);
+      await sleep(LOAD_GAP);
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(LOAD_CONCURRENCY, queue.length)}, worker));
 }
 
 /* ---------- 타일 ---------- */
@@ -907,7 +918,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-06-c";
+const APP_VERSION = "2026-12-06-d";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
