@@ -155,7 +155,7 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 
 <div id="itsModal" class="modal">
   <div class="box">
-    <b>CCTV 주소 자동 갱신</b>
+    <b id="itsTitle">CCTV 주소 자동 갱신</b>
     <p style="font-size:12px;color:var(--mut);margin:6px 0 0">cctvsec.ktict.co.kr 주소는 일정 시간마다 바뀌어서, 국가교통정보센터(ITS) 오픈API로 최신 주소를 받아 씁니다. 카메라 번호(주소 앞쪽 숫자)로 찾아 바꿔줘요.</p>
     <label for="itsKey">ITS 인증키 (apiKey)</label>
     <input id="itsKey" type="password" autocomplete="off" spellcheck="false">
@@ -163,7 +163,7 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
     <input id="itsBox" type="text" autocomplete="off" spellcheck="false">
     <label for="itsProxy">중계 주소 (선택, 브라우저에서 막힐 때만)</label>
     <input id="itsProxy" type="url" autocomplete="off" spellcheck="false" placeholder="https://내워커.workers.dev">
-    <div id="itsStatus" style="font-size:12px;color:var(--mut);margin-top:8px;word-break:break-all"></div>
+    <div id="itsStatus" style="font-size:12px;color:var(--mut);margin-top:8px;word-break:break-all;white-space:pre-line"></div>
     <div class="btns"><button id="itsNo">닫기</button><button id="itsSave">저장</button><button id="itsNow" class="on">지금 갱신</button></div>
   </div>
 </div>
@@ -907,6 +907,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
+const APP_VERSION = "2026-12-06-c";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1121,7 +1122,7 @@ function renderNavSettings(){
   const row = document.createElement("div"); row.className = "btns";
   const ok = document.createElement("button"); ok.className = "on"; ok.textContent = "저장";
   ok.onclick = () => {
-    nav.keys = {tmap:kT.value.trim(), naverId:kNI.value.trim(), naverKey:kNK.value.trim(), kakao:kK.value.trim()};
+    nav.keys = {...nav.keys, tmap:kT.value.trim(), naverId:kNI.value.trim(), naverKey:kNK.value.trim(), kakao:kK.value.trim()};   // its 키는 유지
     nav.proxy = kP.value.trim();
     state.routes.forEach(rt => { const f = fields[rt.id]; nav.routes[rt.id] = {o:f.o.value.trim(), d:f.d.value.trim(), v:f.ta.value.trim()}; });
     saveNav();
@@ -1156,29 +1157,50 @@ function refreshKtict(force){
   freshBusy = (async () => {
     try {
       const [minX, maxX, minY, maxY] = (nav.bbox || DEFAULT_BBOX).split(",").map(x => x.trim());
-      const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
-        + "&type=all&cctvType=1&minX=" + minX + "&maxX=" + maxX + "&minY=" + minY + "&maxY=" + maxY + "&getType=json";
-      const j = await xfetch(url);
-      let data = j && j.response && j.response.data;
-      if (!data && j) data = j.data;
-      if (data && !Array.isArray(data)) data = [data];
-      if (!data) throw new Error((j && (j.message || (j.response && j.response.message))) || "목록을 받지 못했어요");
+      const wanted = new Set();
+      Object.values(state.sets).forEach(set => set.cams.forEach(c => { const id = ktictId(c.url); if (id) wanted.add(id); }));
+
+      // 도로유형을 바꿔가며 조회: 내 카메라가 전부 찾아질 때까지
       const map = {};
-      data.forEach(x => { const id = ktictId(x && x.cctvurl); if (id) map[id] = x.cctvurl.replace(/^http:/, "https:"); });
+      let total = 0, sample = "", okAny = false, lastErr = null;
+      for (const type of ["all", "its", "ex"]) {
+        try {
+          const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
+            + "&type=" + type + "&cctvType=1&minX=" + minX + "&maxX=" + maxX + "&minY=" + minY + "&maxY=" + maxY + "&getType=json";
+          const j = await xfetch(url);
+          let data = j && j.response && j.response.data;
+          if (!data && j) data = j.data;
+          if (data && !Array.isArray(data)) data = [data];
+          if (!data) throw new Error((j && (j.message || (j.response && j.response.message))) || "목록을 받지 못했어요");
+          okAny = true; total += data.length;
+          data.forEach(x => {
+            const u = x && x.cctvurl;
+            if (!u) return;
+            if (!sample) sample = u;
+            const id = ktictId(u);
+            if (id) map[id] = u.replace(/^http:/, "https:");
+          });
+        } catch(e){ lastErr = e; }
+        if ([...wanted].every(id => map[id])) break;
+      }
+      if (!okAny) throw lastErr || new Error("목록을 받지 못했어요");
       freshMap = map; freshAt = Date.now();
 
       // 저장된 모든 경로의 카메라 주소를 최신으로 교체
-      let changed = false, matched = new Set(), missing = new Set();
+      let replaced = 0;
+      const missing = new Set();
       Object.values(state.sets).forEach(set => set.cams.forEach(c => {
         const id = ktictId(c.url);
         if (!id) return;
-        if (map[id]) { matched.add(id); if (map[id] !== c.url) { c.url = map[id]; changed = true; } }
+        if (map[id]) { if (map[id] !== c.url) { c.url = map[id]; replaced++; } }
         else missing.add(c.name);
       }));
-      if (changed) persist();
+      if (replaced) persist();
       const t = new Date().toLocaleTimeString("ko-KR", {hour12:false});
-      itsStatus = `갱신됨 ${t} · ITS ${data.length}개 중 내 카메라 ${matched.size}개 일치`
-        + (missing.size ? ` · 못 찾음: ${[...missing].slice(0, 6).join(", ")}${missing.size > 6 ? " 외" : ""}` : "");
+      const found = wanted.size - [...wanted].filter(id => !map[id]).length;
+      itsStatus = `갱신됨 ${t} · ITS 응답 ${total}개 · 내 카메라 ${found}/${wanted.size}개 일치 · 주소 ${replaced}개 교체`
+        + (missing.size ? `\n못 찾음: ${[...missing].slice(0, 6).join(", ")}${missing.size > 6 ? " 외" : ""}` : "")
+        + (sample ? `\n응답 예시: ${sample.slice(0, 60)}…` : "");
       return true;
     } catch(e){
       itsStatus = "갱신 실패: " + e.message;
@@ -1195,6 +1217,7 @@ async function manualReload(id){
 }
 
 $("bIts").onclick = () => {
+  $("itsTitle").textContent = "CCTV 주소 자동 갱신 (v" + APP_VERSION + ")";
   $("itsKey").value = nav.keys.its || "";
   $("itsBox").value = nav.bbox || DEFAULT_BBOX;
   $("itsProxy").value = nav.proxy || "";
