@@ -1367,14 +1367,26 @@
     document.getElementById('videoWrap').innerHTML = '';
   }
 
-  // 직접 HLS 스트림(.m3u8)은 YouTube/live-redirect 해석 대상에서 제외한다.
-  function isDirectHlsUrl(value) {
+  // URL 종류 판별: HLS와 일반 동영상 파일은 video로, 일반 웹페이지는 iframe으로 표시한다.
+  function getExternalUrlType(value) {
     try {
       const u = new URL(String(value || '').trim(), location.href);
-      return /^https?:$/.test(u.protocol) && /\.m3u8$/i.test(u.pathname);
+      if (!/^https?:$/.test(u.protocol)) return 'unsupported';
+      const path = u.pathname.toLowerCase();
+      if (path.endsWith('.m3u8')) return 'hls';
+      if (/\.(mp4|m4v|webm|ogv|ogg|mov)$/i.test(path)) return 'video';
+      return 'page';
     } catch (_) {
-      return false;
+      return 'unsupported';
     }
+  }
+
+  // live-redirect와 YouTube 주소는 기존 ID 해석 절차를 유지한다. 그 외 URL은 직접 재생/임베드한다.
+  function isResolverUrl(value) {
+    try {
+      const u = new URL(String(value || '').trim(), location.href);
+      return /(^|\.)youtube\.com$/i.test(u.hostname) || /(^|\.)youtu\.be$/i.test(u.hostname) || /live-redirect/i.test(u.href);
+    } catch (_) { return false; }
   }
 
   function stripEmbed(u) {
@@ -1435,7 +1447,7 @@
     if (openYtBtnEarly) openYtBtnEarly.style.display = 'none';
 
     videoFooter.style.display = 'flex';
-    refreshBtn.style.display = (cam.externalUrl || cam.videoId) ? 'inline-block' : 'none';
+    refreshBtn.style.display = (cam.videoId || (cam.externalUrl && isResolverUrl(cam.externalUrl))) ? 'inline-block' : 'none';
     refreshBtn.disabled = false;
     refreshBtn.textContent = 'ID 갱신';
 
@@ -1445,19 +1457,29 @@
 
     // .m3u8 직접 주소는 live-redirect/YouTube ID 해석 없이 HLS 플레이어로 재생한다.
     const directHlsUrl = String(cam.externalUrl || '').trim();
-    if (isDirectHlsUrl(directHlsUrl)) {
+    const externalType = getExternalUrlType(directHlsUrl);
+    if (directHlsUrl && !isResolverUrl(directHlsUrl)) {
       const openYtBtn = document.getElementById('openYtBtn');
       if (openYtBtn) openYtBtn.style.display = 'none';
       refreshBtn.style.display = 'none'; // 직접 스트림에는 YouTube ID 갱신이 필요 없음
       openTabBtn.href = directHlsUrl;
-      panelSrc.textContent = 'source: direct HLS (.m3u8)';
+      panelSrc.textContent = externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL'));
       setPanelYtMeta(null);
       setPanelViewers(null);
       setPanelCacheInfo(null);
 
       const showControls = document.getElementById('ctrlToggle')?.checked !== false;
+      if (externalType === 'unsupported') {
+        videoWrap.innerHTML = '<div class="video-state"><div>지원하지 않는 주소 형식</div><small>브라우저에서 접근 가능한 HTTP 또는 HTTPS 주소를 입력해 주세요. RTSP 등은 별도 변환/중계 서버가 필요합니다.</small></div>';
+        return;
+      }
+      if (externalType === 'page') {
+        videoWrap.innerHTML = '<iframe src="' + directHlsUrl.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" title="라이브 캠" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="eager" referrerpolicy="no-referrer"></iframe>';
+        return;
+      }
+
       videoWrap.innerHTML =
-        '<div class="video-state" id="directHlsState"><div class="spin"></div><div>HLS 영상 연결 중…</div></div>' +
+        '<div class="video-state" id="directHlsState"><div class="spin"></div><div>' + (externalType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div>' +
         '<video id="directHlsVideo" muted playsinline autoplay></video>';
 
       const video = document.getElementById('directHlsVideo');
@@ -1468,9 +1490,16 @@
       const showPlaybackError = (message) => {
         if (activeCamForPanel !== cam) return;
         if (state) {
-          state.innerHTML = 'HLS 영상 재생 실패<br><small>' + String(message || '스트림 연결 또는 CORS 설정을 확인해 주세요.').replace(/[<>]/g, '') + '</small>';
+          state.innerHTML = '영상 재생 실패<br><small>' + String(message || '주소, 브라우저 지원 여부 또는 서버 접근/CORS 설정을 확인해 주세요.').replace(/[<>]/g, '') + '</small>';
         }
       };
+
+      if (externalType === 'video') {
+        video.src = directHlsUrl;
+        video.addEventListener('loadedmetadata', () => { state?.remove(); video.play().catch(() => {}); }, { once: true });
+        video.addEventListener('error', () => showPlaybackError('브라우저에서 동영상 파일을 열지 못했습니다.'), { once: true });
+        return;
+      }
 
       if (window.Hls && Hls.isSupported()) {
         const hls = new Hls({
@@ -2042,7 +2071,7 @@
   const cctvClusterOptions = {
     // 클러스터 재계산 및 DOM 작업을 줄이는 설정
     maxClusterRadius: 50,           // 버블 분리 기준 작을수록 잘 벌어짐 - 마커 간격설정
-    disableClusteringAtZoom: 14,    // 버블 아예 풀어버리는 기준
+    disableClusteringAtZoom: 13,    // 버블 아예 풀어버리는 기준
     chunkedLoading: true,
     chunkInterval: 100,
     chunkDelay: 25,
@@ -2521,7 +2550,7 @@
 
   /** 자동 갱신이 필요한 캠인가 (미해석 / 만료 / 종료된 ID / 재확인 주기가 지난 오프라인) */
   function needsResolve(c) {
-    if (!c.externalUrl || c.videoId || isDirectHlsUrl(c.externalUrl)) return false;
+    if (!c.externalUrl || c.videoId || !isResolverUrl(c.externalUrl)) return false;
     const status = getResolveStatus(c);
     if (status) {
       if (status.status === 'quota') return false;
@@ -2847,6 +2876,11 @@
         initial = `(${formatAgo(resolveStatus.ts)}) 라이브 아님`;
         statusText = true;
       }
+      else if (c.externalUrl && !isResolverUrl(c.externalUrl)) {
+        // 직접 URL은 YouTube 라이브 확인 대상이 아니므로 확인 실패 상태를 표시하지 않는다.
+        initial = '직접 링크';
+        statusText = true;
+      }
       else if (resolveStatus?.status === 'quota') { initial = '할당량 초과'; statusText = true; }
       else if (resolveStatus?.status === 'error') { initial = '확인 실패'; statusText = true; }
       else if (notLive) { initial = liveState === 'ended' ? '라이브 종료' : '라이브 아님'; statusText = true; }
@@ -2863,7 +2897,7 @@
         `<span class="tag"></span><span class="nm">${displayCamName(c.name)}</span>` +
         (c.daily ? `<span class="daily-tag" title="매일 재시작 라이브">⟳</span>` : '') +
         `<span class="viewers${has ? ' has-count' : ''}${statusText ? ' status-text' : ''}">${initial}</span>` +
-        ((c.externalUrl || c.videoId)
+        ((c.videoId || (c.externalUrl && isResolverUrl(c.externalUrl)))
           ? `<button type="button" class="btn-rid" data-refresh="1" title="live-redirect 재해석">갱신</button>` : '');
 
       li.addEventListener('click', (ev) => {
