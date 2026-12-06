@@ -1981,8 +1981,10 @@
   let itsSupplementLoading = false;
 
   function makeCctvMarker(c, source) {
-    const lat = Number(source === 'UTIC' ? c.lat : c.coordy);
-    const lng = Number(source === 'UTIC' ? c.lng : c.coordx);
+    // UTIC 원본은 lat/lng, ITS 원본은 coordy/coordx,
+    // ITS 보완 Firestore 데이터는 lat/lng 형식을 사용한다.
+    const lat = Number(source === 'UTIC' ? c.lat : (c.coordy ?? c.lat));
+    const lng = Number(source === 'UTIC' ? c.lng : (c.coordx ?? c.lng));
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !lat || !lng) return null;
 
     const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || 'ITS CCTV');
@@ -2239,21 +2241,18 @@
     hint.classList.add('hidden');
 
     try {
-      // UTIC는 Firestore에 저장한 검증된 HLS URL을 우선 직접 재생한다.
-      // c.id(모두의 CCTV 게시물 ID)는 UTIC 원본 API의 cctvId와 다르므로
-      // 이 ID를 Cloudflare Worker /stream?cctvId= 에 전달하지 않는다.
-      let streamUrl = String(c.cctvurl || '').trim();
-
-      if (!streamUrl) {
-        const message = c.source === 'UTIC'
-          ? '저장된 UTIC 영상 주소가 없습니다. (주소 미확보 CCTV)'
-          : '등록된 스트림 URL이 없습니다';
-        videoWrap.innerHTML = `<div class="video-state">${message}</div>`;
-        return;
+      // UTIC는 Firestore에 저장된 과거 URL을 사용하지 않고,
+      // 클릭 시 Cloudflare Worker에서 최신 스트림 주소를 조회한다.
+      let streamUrl = c.cctvurl || '';
+      if (c.source === 'UTIC') {
+        streamUrl = await resolveUticStream(c);
       }
-
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
       if (streamUrl.startsWith('http://')) streamUrl = 'https://' + streamUrl.slice(7);
+      if (!streamUrl) {
+        videoWrap.innerHTML = '<div class="video-state">등록된 스트림 URL이 없습니다</div>';
+        return;
+      }
 
       videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>영상 연결 중…</div></div><video id="cctvVideo" muted playsinline controls></video>';
       const video = document.getElementById('cctvVideo');
