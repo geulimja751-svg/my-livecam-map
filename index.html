@@ -1960,7 +1960,7 @@
 
   const cctvClusterOptions = {
     // 클러스터 재계산 및 DOM 작업을 줄이는 설정
-    maxClusterRadius: 68,
+    maxClusterRadius: 45,           // 버블 분리 기준 작을수록 잘 벌어짐
     disableClusteringAtZoom: 16,
     chunkedLoading: true,
     chunkInterval: 100,
