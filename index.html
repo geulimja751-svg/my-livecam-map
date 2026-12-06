@@ -2037,12 +2037,13 @@
   // 기존에 안정적으로 표시되던 기본 클러스터 파라미터를 복원한다.
   // 색상/선택/미확보 상태는 개별 마커 CSS에만 적용하며 클러스터 계산에는 관여하지 않는다.
   const cctvClusterOptions = {
-    maxClusterRadius: 68,
+    // 수동 뷰포트 add/remove와 MarkerCluster 내부 제거 로직이 충돌하지 않도록 비활성화한다.
+    maxClusterRadius: 40,
     disableClusteringAtZoom: 16,
-    chunkedLoading: true,
-    chunkInterval: 100,
-    chunkDelay: 25,
-    removeOutsideVisibleBounds: true,
+    // 레이어 변경이 Promise 렌더 큐 안에서 끝나도록 내부 비동기 청크 추가는 끈다.
+    // 실제 마커는 각 소스가 현재 뷰포트 주변만 골라 등록하므로 전체 1.4만 개를 넣지 않는다.
+    chunkedLoading: false,
+    removeOutsideVisibleBounds: false,
     animate: false,
     animateAddingMarkers: false,
     spiderfyOnMaxZoom: false,
@@ -2050,12 +2051,21 @@
     iconCreateFunction: cluster => L.divIcon({
       html: `<span>${cluster.getChildCount()}</span>`,
       className: 'marker-cluster-custom',
-      iconSize: [36, 36],
+      iconSize: [44, 44],
+      iconAnchor: [22, 22],
     }),
   };
-  // 화면에 표시되는 교통 CCTV는 이 그룹 하나에서만 클러스터링한다.
-  // 클러스터 좌표를 setLatLng로 강제 변경하지 않고 Leaflet 기본 좌표 계산을 사용한다.
+  // ITS 원본 / UTIC / ITS 보완 CCTV는 단일 MarkerClusterGroup을 공유한다.
+  // 위치는 Leaflet의 기본 클러스터 계산에 맡기고 setLatLng로 직접 이동하지 않는다.
   const cctvLayer = L.markerClusterGroup(cctvClusterOptions);
+
+  // 모든 CCTV 마커 변경은 한 헬퍼를 통과시켜 클러스터 인덱스와 아이콘을 함께 갱신한다.
+  function applyCctvLayerDiff(add, remove) {
+    if (remove.length) cctvLayer.removeLayers(remove);
+    if (add.length) cctvLayer.addLayers(add);
+    if (add.length || remove.length) cctvLayer.refreshClusters();
+    updateCount();
+  }
 
   // 기존 ITS/UTIC 원본과 별도로, 611개 목록에서 중복 제거한 ITS 보완 CCTV.
   // 마커 데이터는 별도 Map으로 관리하되 실제 지도 클러스터는 cctvLayer 하나만 사용한다.
@@ -2088,7 +2098,7 @@
     const sourceUrl = String(source === 'UTIC' ? (c.url || c.cctvurl || '') : (c.cctvurl || c.url || '')).trim();
     const uticNoUrl = source === 'UTIC' && !/^https?:\/\//i.test(sourceUrl);
     const marker = L.marker([lat, lng], {
-      icon: L.divIcon({ className: 'cctv-marker' + (uticNoUrl ? ' utic-no-url' : ''), iconSize: [12, 12] }),
+      icon: L.divIcon({ className: 'cctv-marker' + (uticNoUrl ? ' utic-no-url' : ''), iconSize: [12, 12], iconAnchor: [6, 6] }),
       keyboard: false,
       uticNoUrl,
     });
@@ -2277,8 +2287,7 @@
       itsMarkerById.forEach(marker => {
         if (cctvLayer.hasLayer(marker)) remove.push(marker);
       });
-      if (remove.length) cctvLayer.removeLayers(remove);
-      updateCount();
+      applyCctvLayerDiff([], remove);
       return;
     }
     const bounds = map.getBounds().pad(0.22);
@@ -2290,9 +2299,7 @@
       if (visible && !onMap) add.push(marker);
       else if (!visible && onMap) remove.push(marker);
     });
-    if (remove.length) cctvLayer.removeLayers(remove);
-    if (add.length) cctvLayer.addLayers(add);
-    updateCount();
+    applyCctvLayerDiff(add, remove);
   }
 
   // ===== 중복 제거 ITS 보완 데이터 (UTIC/ITS 버튼 공통 표시) =====
@@ -2333,8 +2340,7 @@
       });
       itsSupplementData = rows;
       itsSupplementLoaded = true;
-      renderItsSupplementInView();
-      console.log(`[ITS 보완] ${rows.length.toLocaleString()}개 로드 완료`);
+      console.log(`[ITS 보완] ${rows.length.toLocaleString()}개 데이터 로드 완료`);
     } catch (e) {
       console.warn('[ITS 보완] 로드 실패:', e.message);
       alert(`중복 제거 ITS 보완 CCTV를 불러오지 못했습니다.\n${e.message}`);
@@ -2352,9 +2358,8 @@
       itsSupplementMarkerById.forEach(marker => {
         if (cctvLayer.hasLayer(marker)) remove.push(marker);
       });
-      if (remove.length) cctvLayer.removeLayers(remove);
+      applyCctvLayerDiff([], remove);
       itsSupplementMarkerById.clear();
-      updateCount();
       return;
     }
 
@@ -2381,9 +2386,7 @@
         itsSupplementMarkerById.delete(id);
       }
     });
-    if (remove.length) cctvLayer.removeLayers(remove);
-    if (add.length) cctvLayer.addLayers(add);
-    updateCount();
+    applyCctvLayerDiff(add, remove);
   }
 
   // UTIC 스트림 URL은 CCTV별로 매번 조회하지 않도록 브라우저 메모리에 짧게 캐시한다.
@@ -2623,7 +2626,6 @@
       });
       uticData = itemsAll;
       uticLoaded = true;
-      renderUticMarkersInView();
       console.log(`[UTIC] 원본 ${uticData.length.toLocaleString()}개 CCTV 데이터 로드 완료`);
     } catch (e) {
       console.warn('[UTIC] 로드 실패:', e.message);
@@ -2643,9 +2645,8 @@
       uticMarkerById.forEach(marker => {
         if (cctvLayer.hasLayer(marker)) remove.push(marker);
       });
-      if (remove.length) cctvLayer.removeLayers(remove);
+      applyCctvLayerDiff([], remove);
       uticMarkerById.clear();
-      updateCount();
       return;
     }
     const bounds = map.getBounds().pad(0.20);
@@ -2671,9 +2672,7 @@
         uticMarkerById.delete(id);
       }
     });
-    if (remove.length) cctvLayer.removeLayers(remove);
-    if (add.length) cctvLayer.addLayers(add);
-    updateCount();
+    applyCctvLayerDiff(add, remove);
   }
 
   function syncCctvClusterVisibility() {
@@ -2682,50 +2681,56 @@
     else if (!shouldShow && map.hasLayer(cctvLayer)) map.removeLayer(cctvLayer);
   }
 
+  // 공용 cctvLayer는 한 번에 하나의 렌더 작업만 수정하도록 Promise 큐로 직렬화한다.
+  let cctvRenderLock = Promise.resolve();
+  function enqueueCctvRender(task) {
+    const run = cctvRenderLock.then(task, task);
+    cctvRenderLock = run.catch(error => {
+      console.warn('[CCTV] render queue', error);
+    });
+    return cctvRenderLock;
+  }
+
+  async function renderCctvViewport() {
+    // ITS 데이터 조회/렌더 → UTIC 화면 마커 → ITS 보완 마커 순서로 처리한다.
+    if (cctvOn) await loadCctvInView();
+    else renderItsMarkersInView();
+
+    renderUticMarkersInView();
+    renderItsSupplementInView();
+    syncCctvClusterVisibility();
+  }
+
   document.getElementById('cctvBtn').addEventListener('click', () => {
     cctvOn = !cctvOn;
     document.getElementById('cctvBtn').classList.toggle('active', cctvOn);
-    syncCctvClusterVisibility();
-    if (cctvOn) {
-      loadCctvInView();
-      loadItsSupplementOnce();
-    } else {
-      itsLoadSequence++;
-      renderItsMarkersInView();
-    }
-    renderItsSupplementInView();
-    if (uticOn) renderUticMarkersInView();
-    syncCctvClusterVisibility();
-    updateCount();
+
+    enqueueCctvRender(async () => {
+      if (cctvOn) await loadItsSupplementOnce();
+      else itsLoadSequence++;
+      await renderCctvViewport();
+    });
   });
 
-  document.getElementById('uticBtn').addEventListener('click', async () => {
+  document.getElementById('uticBtn').addEventListener('click', () => {
     uticOn = !uticOn;
     document.getElementById('uticBtn').classList.toggle('active', uticOn);
-    syncCctvClusterVisibility();
-    if (uticOn) {
-      if (map.getZoom() < UTIC_MIN_ZOOM) map.setZoom(UTIC_MIN_ZOOM, { animate: false });
-      await Promise.all([loadUticOnce(), loadItsSupplementOnce()]);
-      renderUticMarkersInView();
-    } else {
-      renderUticMarkersInView();
+    if (uticOn && map.getZoom() < UTIC_MIN_ZOOM) {
+      map.setZoom(UTIC_MIN_ZOOM, { animate: false });
     }
-    renderItsSupplementInView();
-    if (cctvOn) renderItsMarkersInView();
-    syncCctvClusterVisibility();
-    updateCount();
+
+    enqueueCctvRender(async () => {
+      if (uticOn) await Promise.all([loadUticOnce(), loadItsSupplementOnce()]);
+      await renderCctvViewport();
+    });
   });
 
   let cctvMoveTimer = null;
   map.on('moveend zoomend', () => {
     clearTimeout(cctvMoveTimer);
-    // 지도 이벤트 직후 공용 클러스터를 빠르게 한 번만 갱신한다.
     cctvMoveTimer = setTimeout(() => {
-      if (cctvOn) loadCctvInView();
-      if (uticOn) renderUticMarkersInView();
-      renderItsSupplementInView();
-      syncCctvClusterVisibility();
-    }, 80);
+      enqueueCctvRender(renderCctvViewport);
+    }, 100);
   });
 
   const listPanel = document.getElementById('listPanel');
