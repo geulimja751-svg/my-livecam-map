@@ -109,6 +109,12 @@
     box-shadow:0 0 0 3px rgba(255,176,32,0.35); cursor:pointer;
   }
   .cctv-marker.active{ background:#ff4d5e; }
+  /* UTIC: 저장된 영상 URL이 없는 CCTV는 빨간색으로 구분 */
+  .cctv-marker.utic-no-url,
+  .cctv-marker.utic-no-url.active{
+    background:#ff3548; border-color:#fff;
+    box-shadow:0 0 0 3px rgba(255,53,72,0.42), 0 0 10px rgba(255,53,72,0.48);
+  }
   .marker-cluster-custom{
     background:rgba(255,176,32,0.25); border:1px solid rgba(255,176,32,0.6);
     border-radius:50%; display:flex; align-items:center; justify-content:center;
@@ -522,7 +528,8 @@
     </div>
     <div class="field">
       <label>영상 링크</label>
-      <input type="text" id="fUrl" placeholder="유튜브 또는 live-redirect">
+      <input type="text" id="fUrl" placeholder="YouTube / live-redirect / https://.../playlist.m3u8">
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4">YouTube는 기존 방식으로 추가됩니다. .m3u8, .mp4, .webm 직접 영상 주소도 입력할 수 있습니다.</div>
       <div class="err" id="fUrlErr">링크를 인식하지 못했어요.</div>
     </div>
     <div class="field">
@@ -1369,6 +1376,20 @@
     }
   }
 
+  // 외부 직접 미디어 주소만 판별한다. live-redirect/YouTube URL은 기존 흐름을 유지한다.
+  function getDirectMediaType(raw) {
+    try {
+      const u = new URL(String(raw || '').trim());
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+      const path = u.pathname.toLowerCase();
+      if (path.endsWith('.m3u8')) return 'hls';
+      if (/\.(mp4|m4v|webm|ogv)$/.test(path)) return 'file';
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   function renderOfflineUI(cam) {
     const videoWrap = document.getElementById('videoWrap');
     const panelSrc = document.getElementById('panelSrc');
@@ -1424,6 +1445,54 @@
     panel.classList.add('open');
     requestAnimationFrame(() => { refreshMapSize(); setTimeout(refreshMapSize, 320); });
     hint.classList.add('hidden');
+
+    // 직접 HLS/MP4/WebM 주소는 YouTube ID 해석기로 보내지 않고 바로 재생한다.
+    const directMediaType = getDirectMediaType(cam.externalUrl);
+    if (directMediaType) {
+      const directUrl = String(cam.externalUrl).trim();
+      refreshBtn.style.display = 'none';
+      videoWrap.innerHTML = '<div class="video-state" id="directVideoState"><div class="spin"></div><div>직접 영상 주소 연결 중…</div></div>';
+      panelSrc.textContent = directMediaType === 'hls' ? 'source: HLS 직접 주소' : 'source: 직접 영상 파일';
+      openTabBtn.href = directUrl;
+      const directYtBtn = document.getElementById('openYtBtn');
+      if (directYtBtn) directYtBtn.style.display = 'none';
+      const video = document.createElement('video');
+      video.id = 'directCctvVideo';
+      video.controls = true;
+      video.autoplay = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.style.position = 'absolute';
+      video.style.inset = '0';
+      video.style.width = '100%';
+      video.style.height = '100%';
+      videoWrap.appendChild(video);
+      const state = document.getElementById('directVideoState');
+      const showDirectError = () => {
+        if (state) state.innerHTML = '직접 영상 재생에 실패했습니다.<br><small>주소 만료, 서버 접근 제한 또는 HLS 미지원일 수 있습니다.</small>';
+      };
+      if (directMediaType === 'hls' && window.Hls && Hls.isSupported()) {
+        activeHls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
+        const directHls = activeHls;
+        directHls.loadSource(directUrl);
+        directHls.attachMedia(video);
+        directHls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (activeHls !== directHls || activeCamForPanel !== cam) return;
+          state?.remove();
+          video.play().catch(() => {});
+        });
+        directHls.on(Hls.Events.ERROR, (_, data) => {
+          if (data.fatal && activeHls === directHls && activeCamForPanel === cam) showDirectError();
+        });
+      } else {
+        video.src = directUrl;
+        video.addEventListener('loadedmetadata', () => state?.remove(), { once: true });
+        video.addEventListener('error', showDirectError, { once: true });
+        video.play().catch(() => {});
+      }
+      return;
+    }
 
     let videoId = getStoredVideoId(cam);
 
@@ -1991,11 +2060,13 @@
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !lat || !lng) return null;
 
     const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || c.name || 'ITS CCTV');
+    const sourceUrl = String(source === 'UTIC' ? (c.url || c.cctvurl || '') : (c.cctvurl || c.url || '')).trim();
+    const uticNoUrl = source === 'UTIC' && !/^https?:\/\//i.test(sourceUrl);
     const marker = L.marker([lat, lng], {
-      icon: L.divIcon({ className: 'cctv-marker', iconSize: [12, 12] }),
+      icon: L.divIcon({ className: 'cctv-marker' + (uticNoUrl ? ' utic-no-url' : ''), iconSize: [12, 12] }),
       keyboard: false,
     });
-    marker.bindTooltip(name, {
+    marker.bindTooltip(name + (uticNoUrl ? ' · 영상 주소 미확보' : ''), {
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
     });
     marker.on('click', () => openCctv({
@@ -3194,6 +3265,7 @@
     const desc = document.getElementById('fDesc').value.trim() || '설명 없음';
     const dailyChecked = !!document.getElementById('fDaily').checked;
     const vidFromUrl = extractYoutubeId(urlRaw);
+    const directMediaType = getDirectMediaType(urlRaw);
     const errEl = document.getElementById('fUrlErr');
     if (!pickedLatLng && !editingCam) {
       alert('위치가 없습니다. 지도에서 위치를 다시 선택해 주세요.');
@@ -3203,7 +3275,7 @@
     const lng = editingCam ? +Number(editingCam.lng).toFixed(6) : +pickedLatLng.lng.toFixed(6);
 
     let forceId = null;
-    if (forceRaw) {
+    if (forceRaw && !directMediaType) {
       forceId = extractYoutubeId(forceRaw) || (/^[a-zA-Z0-9_-]{11}$/.test(forceRaw) ? forceRaw : null);
       if (!forceId) {
         alert('강제 Video ID는 11자리 유튜브 ID 형식이어야 합니다.');
@@ -3223,14 +3295,14 @@
     } else if (vidFromUrl && !forceId && !urlRaw.startsWith('http')) {
       camData.videoId = vidFromUrl;
     }
-    if (forceId) camData.videoId = forceId;
+    if (forceId && !directMediaType) camData.videoId = forceId;
+    // 직접 영상 주소는 YouTube ID/매일 라이브 설정과 분리한다.
+    if (!directMediaType && dailyChecked) camData.daily = true;
     if (!camData.externalUrl && !camData.videoId) {
       errEl.classList.add('show');
       return;
     }
     errEl.classList.remove('show');
-    if (dailyChecked) camData.daily = true;
-
     const regionSel = (document.getElementById('fRegion').value || '').trim();
     const citySel = (document.getElementById('fCity').value || '').trim();
     if (regionSel) camData.region = regionSel;
