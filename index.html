@@ -116,7 +116,8 @@
     box-shadow:0 0 0 3px rgba(255,53,72,0.42), 0 0 10px rgba(255,53,72,0.48);
   }
   .marker-cluster-custom{
-    position:relative; background:rgba(255,176,32,0.25); border:1px solid rgba(255,176,32,0.6);
+    position:relative; width:44px; height:44px;
+    background:rgba(255,176,32,0.25); border:1px solid rgba(255,176,32,0.6);
     border-radius:50%; display:flex; align-items:center; justify-content:center;
     color:#0a0e14; font-weight:700; font-size:12px; box-sizing:border-box;
   }
@@ -124,18 +125,18 @@
     background:var(--cctv-color); width:100%; height:100%; border-radius:50%;
     display:flex; align-items:center; justify-content:center;
   }
-  /* UTIC 클러스터 안에 미확보 CCTV가 포함되면 축소 상태에서도 빨간 경고 배지를 표시 */
+  /* 빨간 미확보 수는 버블 밖으로 튀어나오지 않게 버블 안쪽 아래에 고정 */
   .marker-cluster-custom.utic-cluster-has-missing{
     border:2px solid #ff3548;
-    box-shadow:0 0 0 3px rgba(255,53,72,.22), 0 0 12px rgba(255,53,72,.38);
+    box-shadow:0 0 0 2px rgba(255,53,72,.18), 0 0 8px rgba(255,53,72,.28);
   }
   .marker-cluster-custom .cluster-missing-badge{
-    position:absolute; right:-9px; top:-7px; z-index:3;
+    position:absolute; right:2px; bottom:2px; top:auto; z-index:3;
     display:flex; align-items:center; justify-content:center;
-    min-width:19px; height:19px; padding:0 4px; box-sizing:border-box;
-    border:1.5px solid #fff; border-radius:12px;
-    background:#ff3548; color:#fff; font-size:9px; font-weight:800; line-height:1;
-    white-space:nowrap; box-shadow:0 1px 5px rgba(0,0,0,.45);
+    min-width:17px; height:13px; padding:0 3px; box-sizing:border-box;
+    border:1px solid #fff; border-radius:9px;
+    background:#ff3548; color:#fff; font-size:8px; font-weight:800; line-height:1;
+    white-space:nowrap; box-shadow:0 1px 3px rgba(0,0,0,.4);
   }
   .leaflet-tooltip.cam-tip{
     background:var(--panel); border:1px solid var(--line); color:var(--text);
@@ -2039,8 +2040,8 @@
   // 데이터 소스마다 별도 클러스터를 만들면 전국 축척에서 서로 다른 중심점에
   // 버블이 겹쳐 보이고, 확대 후에야 정렬되는 것처럼 보일 수 있다.
   const cctvClusterOptions = {
-    maxClusterRadius: 68,
-    disableClusteringAtZoom: 16,
+    maxClusterRadius: 38,
+    disableClusteringAtZoom: 14,
     // 대량 마커를 비동기 청크로 나눠 그리며 클러스터 중심이 단계적으로 바뀌는 현상을 방지
     chunkedLoading: false,
     removeOutsideVisibleBounds: true,
@@ -2062,7 +2063,7 @@
       return L.divIcon({
         html: `<span>${total}</span>${badge}`,
         className,
-        iconSize: [40, 40],
+        iconSize: [44, 44],
       });
     },
   };
