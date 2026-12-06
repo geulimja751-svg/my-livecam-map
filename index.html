@@ -1371,7 +1371,7 @@
   function isDirectHlsUrl(value) {
     try {
       const u = new URL(String(value || '').trim(), location.href);
-      return /^https?:$/.test(u.protocol) && /\\.m3u8$/i.test(u.pathname);
+      return /^https?:$/.test(u.protocol) && /\.m3u8$/i.test(u.pathname);
     } catch (_) {
       return false;
     }
@@ -2041,8 +2041,8 @@
 
   const cctvClusterOptions = {
     // 클러스터 재계산 및 DOM 작업을 줄이는 설정
-    maxClusterRadius: 40,           // 버블 분리 기준 작을수록 잘 벌어짐 - 마커 간격설정
-    disableClusteringAtZoom: 13,    // 버블 아예 풀어버리는 기준
+    maxClusterRadius: 45,           // 버블 분리 기준 작을수록 잘 벌어짐 - 마커 간격설정
+    disableClusteringAtZoom: 14,    // 버블 아예 풀어버리는 기준
     chunkedLoading: true,
     chunkInterval: 100,
     chunkDelay: 25,
@@ -2909,24 +2909,7 @@
       }
     }
 
-    if ((cctvOn || uticOn) && activeListFilters.size === 0) {
-      const listCctvLayers = [];
-      if (cctvOn) listCctvLayers.push(cctvLayer);
-      if (uticOn) listCctvLayers.push(uticCctvLayer);
-      listCctvLayers.forEach(layer => layer.eachLayer(marker => {
-        const name = 'CCTV';
-        if (q && !name.toLowerCase().includes(q)) return;
-        const li = document.createElement('li');
-        li.className = 'is-cctv';
-        li.innerHTML = `<span class="tag"></span><span class="nm">${name}</span><span class="viewers">-</span>`;
-        li.addEventListener('click', () => {
-          map.flyTo(marker.getLatLng(), Math.max(map.getZoom(), 15), { duration: 0.28, easeLinearity: 0.25 });
-          marker.fire('click');
-          listPanel.classList.remove('open');
-        });
-        listItems.appendChild(li);
-      }));
-    }
+    // 목록에는 라이브 캠(cams)만 표시한다. ITS/UTIC CCTV 레이어는 지도에서만 표시한다.
 
     if (!listItems.children.length) {
       listItems.innerHTML = '<li class="list-empty" style="cursor:default">검색 결과 없음</li>';
