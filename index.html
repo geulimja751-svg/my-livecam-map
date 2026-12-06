@@ -530,7 +530,7 @@
     </div>
     <div class="field">
       <label>영상 링크</label>
-      <input type="text" id="fUrl" placeholder="유튜브 또는 live-redirect">
+      <input type="text" id="fUrl" placeholder="유튜브 / live-redirect / .m3u8 직접 주소">
       <div class="err" id="fUrlErr">링크를 인식하지 못했어요.</div>
     </div>
     <div class="field">
@@ -1367,6 +1367,16 @@
     document.getElementById('videoWrap').innerHTML = '';
   }
 
+  // 직접 HLS 스트림(.m3u8)은 YouTube/live-redirect 해석 대상에서 제외한다.
+  function isDirectHlsUrl(value) {
+    try {
+      const u = new URL(String(value || '').trim(), location.href);
+      return /^https?:$/.test(u.protocol) && /\\.m3u8$/i.test(u.pathname);
+    } catch (_) {
+      return false;
+    }
+  }
+
   function stripEmbed(u) {
     try {
       const url = new URL(u);
@@ -1432,6 +1442,77 @@
     panel.classList.add('open');
     requestAnimationFrame(() => { refreshMapSize(); setTimeout(refreshMapSize, 320); });
     hint.classList.add('hidden');
+
+    // .m3u8 직접 주소는 live-redirect/YouTube ID 해석 없이 HLS 플레이어로 재생한다.
+    const directHlsUrl = String(cam.externalUrl || '').trim();
+    if (isDirectHlsUrl(directHlsUrl)) {
+      const openYtBtn = document.getElementById('openYtBtn');
+      if (openYtBtn) openYtBtn.style.display = 'none';
+      refreshBtn.style.display = 'none'; // 직접 스트림에는 YouTube ID 갱신이 필요 없음
+      openTabBtn.href = directHlsUrl;
+      panelSrc.textContent = 'source: direct HLS (.m3u8)';
+      setPanelYtMeta(null);
+      setPanelViewers(null);
+      setPanelCacheInfo(null);
+
+      const showControls = document.getElementById('ctrlToggle')?.checked !== false;
+      videoWrap.innerHTML =
+        '<div class="video-state" id="directHlsState"><div class="spin"></div><div>HLS 영상 연결 중…</div></div>' +
+        '<video id="directHlsVideo" muted playsinline autoplay></video>';
+
+      const video = document.getElementById('directHlsVideo');
+      const state = document.getElementById('directHlsState');
+      video.controls = showControls;
+      video.muted = true;
+
+      const showPlaybackError = (message) => {
+        if (activeCamForPanel !== cam) return;
+        if (state) {
+          state.innerHTML = 'HLS 영상 재생 실패<br><small>' + String(message || '스트림 연결 또는 CORS 설정을 확인해 주세요.').replace(/[<>]/g, '') + '</small>';
+        }
+      };
+
+      if (window.Hls && Hls.isSupported()) {
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true,
+          backBufferLength: 30
+        });
+        activeHls = hls;
+        hls.loadSource(directHlsUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (activeCamForPanel !== cam) return;
+          state?.remove();
+          video.play().catch(() => {});
+        });
+        hls.on(Hls.Events.ERROR, (_, data) => {
+          if (!data.fatal || activeCamForPanel !== cam) return;
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            showPlaybackError(data.details || data.type || '알 수 없는 오류');
+            hls.destroy();
+            if (activeHls === hls) activeHls = null;
+          }
+        });
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        // Safari/iOS는 브라우저 내장 HLS 재생을 사용한다.
+        video.src = directHlsUrl;
+        video.addEventListener('loadedmetadata', () => {
+          state?.remove();
+          video.play().catch(() => {});
+        }, { once: true });
+        video.addEventListener('error', () => {
+          showPlaybackError('브라우저에서 스트림을 열지 못했습니다. 주소와 서버 CORS/접근 권한을 확인해 주세요.');
+        }, { once: true });
+      } else {
+        showPlaybackError('이 브라우저는 HLS 재생을 지원하지 않습니다.');
+      }
+      return;
+    }
 
     let videoId = getStoredVideoId(cam);
 
@@ -2440,7 +2521,7 @@
 
   /** 자동 갱신이 필요한 캠인가 (미해석 / 만료 / 종료된 ID / 재확인 주기가 지난 오프라인) */
   function needsResolve(c) {
-    if (!c.externalUrl || c.videoId) return false;
+    if (!c.externalUrl || c.videoId || isDirectHlsUrl(c.externalUrl)) return false;
     const status = getResolveStatus(c);
     if (status) {
       if (status.status === 'quota') return false;
