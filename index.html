@@ -108,10 +108,19 @@
     width:12px; height:12px; border-radius:50%; background:var(--cctv-color); border:1.5px solid #0a0e14;
     box-shadow:0 0 0 3px rgba(255,176,32,0.35); cursor:pointer;
   }
-  .cctv-marker.active{ background:#ff4d5e; }
-  /* UTIC: 저장된 영상 URL이 없는 CCTV는 빨간색으로 구분 */
-  .cctv-marker.utic-no-url,
+  /* 선택된 CCTV는 영상 미확보 빨간색과 구분되도록 청록색 + 흰색 외곽선 */
+  .cctv-marker.active,
   .cctv-marker.utic-no-url.active{
+    background:#22e0b5 !important;
+    border:2px solid #fff !important;
+    outline:2px solid rgba(34,224,181,.9);
+    outline-offset:2px;
+    box-shadow:0 0 0 5px rgba(34,224,181,.32), 0 0 16px rgba(34,224,181,.85) !important;
+    transform:scale(1.35);
+    z-index:1000 !important;
+  }
+  /* UTIC: 저장된 영상 URL이 없는 CCTV는 선택되지 않았을 때 빨간색으로 구분 */
+  .cctv-marker.utic-no-url{
     background:#ff3548; border-color:#fff;
     box-shadow:0 0 0 3px rgba(255,53,72,0.42), 0 0 10px rgba(255,53,72,0.48);
   }
@@ -2040,7 +2049,8 @@
   // 데이터 소스마다 별도 클러스터를 만들면 전국 축척에서 서로 다른 중심점에
   // 버블이 겹쳐 보이고, 확대 후에야 정렬되는 것처럼 보일 수 있다.
   const cctvClusterOptions = {
-    maxClusterRadius: 38,
+    // 클러스터 반경을 줄여 먼 카메라가 같은 버블로 묶이는 범위를 제한한다.
+    maxClusterRadius: 28,
     disableClusteringAtZoom: 14,
     // 대량 마커를 비동기 청크로 나눠 그리며 클러스터 중심이 단계적으로 바뀌는 현상을 방지
     chunkedLoading: false,
@@ -2051,6 +2061,26 @@
     showCoverageOnHover: false,
     iconCreateFunction: cluster => {
       const children = cluster.getAllChildMarkers();
+
+      // MarkerCluster 기본 중심점은 자식 카메라 좌표의 평균이라 해안/전국 축척에서
+      // 바다 쪽으로 치우칠 수 있다. 버블을 평균점에서 가장 가까운 실제 CCTV 위치에
+      // 고정해, 국내 카메라 클러스터가 일본·먼바다에 떠 있는 것처럼 보이지 않게 한다.
+      if (children.length) {
+        const center = cluster.getLatLng();
+        let nearest = null;
+        let nearestDistance = Infinity;
+        children.forEach(marker => {
+          const distance = map.distance(center, marker.getLatLng());
+          if (distance < nearestDistance) {
+            nearestDistance = distance;
+            nearest = marker;
+          }
+        });
+        if (nearest && nearestDistance > 0.5) {
+          cluster.setLatLng(nearest.getLatLng());
+        }
+      }
+
       const missing = children.reduce((count, marker) =>
         count + (marker.options && marker.options.uticNoUrl ? 1 : 0), 0
       );
@@ -2082,6 +2112,20 @@
     const lat = Number(source === 'UTIC' ? c.lat : (c.coordy ?? c.lat));
     const lng = Number(source === 'UTIC' ? c.lng : (c.coordx ?? c.lng));
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !lat || !lng) return null;
+
+    // 개인 추가 카메라는 일본 등 해외 좌표도 허용하지만, 국내 교통 CCTV(ITS/UTIC)는
+    // 대한민국 유효 범위 밖 좌표를 지도에 올리지 않는다. 축 순서 오류도 여기서 차단한다.
+    if ((source === 'ITS' || source === 'UTIC') &&
+        (lat < 33.0 || lat > 39.8 || lng < 124.0 || lng > 132.2)) {
+      console.warn('[CCTV] 대한민국 범위 밖 좌표 제외', {
+        source,
+        id: c.id ?? c.cctvname ?? c.name,
+        name: c.cctvname || c.name || '',
+        lat,
+        lng
+      });
+      return null;
+    }
 
     const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || c.name || 'ITS CCTV');
     const sourceUrl = String(source === 'UTIC' ? (c.url || c.cctvurl || '') : (c.cctvurl || c.url || '')).trim();
