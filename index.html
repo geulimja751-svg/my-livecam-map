@@ -477,6 +477,7 @@
         <input type="checkbox" id="ctrlToggle" checked>
         컨트롤러
       </label>
+      <button type="button" class="btn-refresh" id="itsAddressRefreshBtn" style="display:none">주소 갱신</button>
       <button type="button" class="btn-refresh" id="panelRefreshBtn" style="display:none">ID 갱신</button>
       <a id="openTabBtn" href="#" target="_blank" rel="noopener noreferrer">새 탭에서 열기 ↗</a>
       <a id="openYtBtn" href="#" target="_blank" rel="noopener noreferrer" style="display:none">YouTube로 열기 ↗</a>
@@ -1634,9 +1635,12 @@
     panel.classList.remove('open');
     stopVideo();
     document.getElementById('videoFooter').style.display = 'none';
+    const itsRefreshBtn = document.getElementById('itsAddressRefreshBtn');
+    if (itsRefreshBtn) itsRefreshBtn.style.display = 'none';
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = null;
     activeCamForPanel = null;
+    activeItsCameraForRefresh = null;
   }
   document.getElementById('panelClose').addEventListener('click', closeCam);
 
@@ -1981,11 +1985,12 @@
   let itsSupplementLoading = false;
 
   function makeCctvMarker(c, source) {
-    const lat = Number(source === 'UTIC' ? c.lat : c.coordy);
-    const lng = Number(source === 'UTIC' ? c.lng : c.coordx);
+    // ITS 원본 API는 coordy/coordx, Firestore 보완 데이터는 lat/lng를 사용한다.
+    const lat = Number(source === 'UTIC' ? c.lat : (c.coordy ?? c.lat));
+    const lng = Number(source === 'UTIC' ? c.lng : (c.coordx ?? c.lng));
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !lat || !lng) return null;
 
-    const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || 'ITS CCTV');
+    const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || c.name || 'ITS CCTV');
     const marker = L.marker([lat, lng], {
       icon: L.divIcon({ className: 'cctv-marker', iconSize: [12, 12] }),
       keyboard: false,
@@ -1996,8 +2001,11 @@
     marker.on('click', () => openCctv({
       cctvid: source === 'UTIC' ? String(c.id || '') : '',
       cctvname: name,
-      cctvurl: source === 'UTIC' ? (c.url || '') : (c.cctvurl || ''),
+      cctvurl: source === 'UTIC' ? (c.url || '') : (c.cctvurl || c.url || ''),
       roadsectionid: source === 'UTIC' ? '' : (c.roadsectionid || ''),
+      coordy: lat,
+      coordx: lng,
+      sourceRecord: source === 'ITS' ? c : null,
       source,
     }, marker));
     return marker;
@@ -2010,6 +2018,90 @@
       minY: bounds.getSouth(), maxY: bounds.getNorth(), getType: 'json',
     });
     return `${ITS_ENDPOINT}?${p}`;
+  }
+
+  function normalizeCctvName(value) {
+    return String(value || '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[^0-9a-z가-힣]/g, '');
+  }
+
+  function distanceMeters(lat1, lng1, lat2, lng2) {
+    const rad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * rad;
+    const dLng = (lng2 - lng1) * rad;
+    const a = Math.sin(dLat / 2) ** 2 +
+      Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
+    return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  // 재생 주소가 만료(401/403)되었을 때 ITS OpenAPI에서 동일 CCTV의 최신 cctvurl을 다시 받는다.
+  // 이름을 우선 일치시키고, 이름이 달라진 경우에는 좌표가 60m 이내인 경우만 허용한다.
+  async function refreshItsCctvAddress(camera, oldUrl = '') {
+    const lat = Number(camera.coordy ?? camera.sourceRecord?.coordy ?? camera.sourceRecord?.lat);
+    const lng = Number(camera.coordx ?? camera.sourceRecord?.coordx ?? camera.sourceRecord?.lng);
+    const name = normalizeCctvName(camera.cctvname || camera.sourceRecord?.cctvname || camera.sourceRecord?.name);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !lat || !lng) {
+      throw new Error('주소 갱신에 필요한 CCTV 좌표가 없습니다.');
+    }
+
+    // ±0.02도 범위만 다시 조회해 요청량을 줄인다. 브라우저 캐시를 사용하지 않는다.
+    const padLat = 0.02;
+    const padLng = 0.025;
+    const bounds = L.latLngBounds(
+      [lat - padLat, lng - padLng],
+      [lat + padLat, lng + padLng]
+    );
+
+    const response = await fetch(itsUrl(bounds), {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' }
+    });
+
+    if (!response.ok) throw new Error(`ITS 주소 재조회 실패 (HTTP ${response.status})`);
+
+    const data = await response.json();
+    const list = (data.response && data.response.data) || [];
+    if (!list.length) throw new Error('주변 ITS 조회 결과가 없습니다.');
+
+    const candidates = list.map(item => ({
+      item,
+      name: normalizeCctvName(item.cctvname),
+      distance: distanceMeters(lat, lng, Number(item.coordy), Number(item.coordx)),
+      url: String(item.cctvurl || '').trim()
+    })).filter(x => x.url && /^https?:\/\//i.test(x.url) &&
+      Number.isFinite(x.distance));
+
+    if (!candidates.length) throw new Error('주변 조회 결과에 영상 주소가 없습니다.');
+
+    const exactName = candidates.filter(x => name && x.name === name);
+    let chosen = null;
+
+    if (exactName.length) {
+      exactName.sort((a, b) => a.distance - b.distance);
+      chosen = exactName[0];
+    } else {
+      candidates.sort((a, b) => a.distance - b.distance);
+      if (candidates[0].distance <= 60) chosen = candidates[0];
+    }
+
+    if (!chosen) {
+      throw new Error('같은 CCTV를 안전하게 특정하지 못했습니다. 주소는 변경하지 않았습니다.');
+    }
+
+    if (oldUrl && chosen.url === oldUrl) {
+      throw new Error('ITS OpenAPI가 기존과 동일한 주소를 반환했습니다. 새 주소가 발급되지 않았습니다.');
+    }
+
+    return {
+      url: chosen.url,
+      name: chosen.item.cctvname || camera.cctvname,
+      distance: Math.round(chosen.distance),
+      record: chosen.item
+    };
   }
 
   function itsCellKey(x, y) { return `${x}:${y}`; }
@@ -2027,7 +2119,7 @@
     );
     const task = (async () => {
       try {
-        const res = await fetch(itsUrl(bounds));
+        const res = await fetch(itsUrl(bounds), { cache: 'no-store' });
         if (!res.ok) throw new Error('http ' + res.status);
         const data = await res.json();
         const list = (data.response && data.response.data) || [];
@@ -2214,6 +2306,8 @@
     return result.url;
   }
 
+  let activeItsCameraForRefresh = null;
+
   async function openCctv(c, marker) {
     const playSeq = ++cctvPlaybackSequence;
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
@@ -2221,9 +2315,20 @@
     marker.getElement()?.classList.add('active');
     stopVideo();
     activeCamForPanel = null;
+    activeItsCameraForRefresh = c.source === 'ITS' ? c : null;
     setLiveBadge(null);
     setPanelCacheInfo(null);
-    document.getElementById('videoFooter').style.display = 'none';
+    const videoFooter = document.getElementById('videoFooter');
+    const itsRefreshBtn = document.getElementById('itsAddressRefreshBtn');
+    const genericRefreshBtn = document.getElementById('panelRefreshBtn');
+    videoFooter.style.display = c.source === 'ITS' ? 'flex' : 'none';
+    if (itsRefreshBtn) {
+      itsRefreshBtn.style.display = c.source === 'ITS' ? 'inline-block' : 'none';
+      itsRefreshBtn.disabled = false;
+      itsRefreshBtn.textContent = '주소 갱신';
+    }
+    // 기존 YouTube ID 갱신 버튼과 혼동되지 않게 CCTV 재생 패널에서는 숨긴다.
+    if (genericRefreshBtn) genericRefreshBtn.style.display = 'none';
     document.getElementById('panelTitle').textContent = c.cctvname || 'CCTV';
     const delBtn = document.getElementById('panelDeleteBtn');
     if (delBtn) delBtn.style.display = 'none';
@@ -2258,23 +2363,82 @@
       videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>영상 연결 중…</div></div><video id="cctvVideo" muted playsinline controls></video>';
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
+      let addressRefreshAttempted = false;
+
+      async function refreshAndReplay(reason) {
+        if (addressRefreshAttempted || c.source !== 'ITS') return false;
+        addressRefreshAttempted = true;
+        if (state) state.textContent = '주소가 만료되어 최신 주소를 다시 가져오는 중…';
+        try {
+          const refreshed = await refreshItsCctvAddress(c, streamUrl);
+          if (playSeq !== cctvPlaybackSequence) return false;
+          streamUrl = refreshed.url;
+          c.cctvurl = refreshed.url;
+          if (c.sourceRecord) c.sourceRecord.cctvurl = refreshed.url;
+          document.getElementById('panelSrc').textContent =
+            `source: ITS · 주소 갱신 완료 (${refreshed.distance}m 매칭)`;
+          if (window.Hls && Hls.isSupported()) {
+            if (activeHls) { try { activeHls.destroy(); } catch (_) {} }
+            activeHls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
+            const renewedHls = activeHls;
+            renewedHls.loadSource(streamUrl);
+            renewedHls.attachMedia(video);
+            renewedHls.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (playSeq !== cctvPlaybackSequence || renewedHls !== activeHls) return;
+              state?.remove();
+              video.play().catch(() => {});
+            });
+            renewedHls.on(Hls.Events.ERROR, (_, d) => {
+              if (d.fatal && playSeq === cctvPlaybackSequence && renewedHls === activeHls) {
+                videoWrap.innerHTML = '<div class="video-state">새 주소로도 재생되지 않습니다. 주소 갱신 또는 원본 CCTV 상태를 확인해 주세요.</div>';
+              }
+            });
+          } else {
+            video.src = streamUrl;
+            video.load();
+            video.play().catch(() => {});
+          }
+          console.info('[ITS] 최신 주소로 갱신 완료', { name: c.cctvname, reason, distance: refreshed.distance });
+          return true;
+        } catch (error) {
+          console.warn('[ITS] 주소 자동 갱신 실패:', error);
+          if (state) state.textContent = `주소 갱신 실패: ${error.message || error}`;
+          return false;
+        }
+      }
+
       if (window.Hls && Hls.isSupported()) {
         activeHls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
-        activeHls.loadSource(streamUrl);
-        activeHls.attachMedia(video);
-        activeHls.on(Hls.Events.MANIFEST_PARSED, () => {
-          if (playSeq !== cctvPlaybackSequence) return;
+        const currentHls = activeHls;
+        currentHls.loadSource(streamUrl);
+        currentHls.attachMedia(video);
+        currentHls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (playSeq !== cctvPlaybackSequence || currentHls !== activeHls) return;
           state?.remove();
           video.play().catch(() => {});
         });
-        activeHls.on(Hls.Events.ERROR, (_, d) => {
-          if (d.fatal && playSeq === cctvPlaybackSequence) {
-            videoWrap.innerHTML = '<div class="video-state">영상 재생에 실패했습니다. 잠시 후 다시 시도해 주세요.</div>';
+        currentHls.on(Hls.Events.ERROR, (_, d) => {
+          if (playSeq !== cctvPlaybackSequence || currentHls !== activeHls) return;
+          const status = Number(
+            d.response?.code ||
+            d.networkDetails?.status ||
+            d.networkDetails?.statusCode ||
+            0
+          );
+          if (c.source === 'ITS' && (status === 401 || status === 403) && !addressRefreshAttempted) {
+            refreshAndReplay(`HTTP ${status}`);
+            return;
+          }
+          if (d.fatal) {
+            videoWrap.innerHTML = `<div class="video-state">영상 재생에 실패했습니다.${status ? `<br><small>HTTP ${status}</small>` : ''}</div>`;
           }
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = streamUrl;
         video.addEventListener('loadedmetadata', () => state?.remove(), { once: true });
+        video.addEventListener('error', () => {
+          if (video.error?.code === 2 && c.source === 'ITS') refreshAndReplay('native media network error');
+        }, { once: true });
         video.play().catch(() => {});
       } else {
         videoWrap.innerHTML = '<div class="video-state">브라우저가 HLS 재생을 지원하지 않습니다.</div>';
@@ -2286,6 +2450,35 @@
       videoWrap.innerHTML = `<div class="video-state">UTIC 영상 연결 실패<br><small>${msg}</small></div>`;
     }
   }
+
+  // 플레이어에서 수동으로도 최신 ITS 주소를 다시 요청할 수 있다.
+  document.getElementById('itsAddressRefreshBtn').addEventListener('click', async () => {
+    const camera = activeItsCameraForRefresh;
+    const marker = activeMarker;
+    const button = document.getElementById('itsAddressRefreshBtn');
+    if (!camera || camera.source !== 'ITS') return;
+
+    button.disabled = true;
+    button.textContent = '갱신 중…';
+    try {
+      const oldUrl = camera.cctvurl || '';
+      const refreshed = await refreshItsCctvAddress(camera, oldUrl);
+      camera.cctvurl = refreshed.url;
+      if (camera.sourceRecord) camera.sourceRecord.cctvurl = refreshed.url;
+      button.textContent = '갱신 완료';
+      console.info('[ITS] 수동 주소 갱신 완료', {
+        name: camera.cctvname, distance: refreshed.distance, url: refreshed.url
+      });
+      await openCctv(camera, marker);
+    } catch (error) {
+      console.warn('[ITS] 수동 주소 갱신 실패:', error);
+      button.textContent = '갱신 실패';
+      alert('ITS 주소 갱신 실패: ' + (error.message || error));
+    } finally {
+      button.disabled = false;
+      if (button.textContent === '갱신 중…') button.textContent = '주소 갱신';
+    }
+  });
 
   // UTIC 원본 데이터는 한 번만 읽고, 현재 화면 주변의 마커만 생성/표시한다.
   // 전체 1.4만 개를 한꺼번에 MarkerCluster에 넣지 않아 확대/축소 부담을 줄인다.
