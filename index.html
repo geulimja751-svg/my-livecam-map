@@ -1945,8 +1945,8 @@
   // 이동할 때마다 화면 전체를 지우고 다시 그리지 않고, 이미 조회한 구역은 캐시한다.
   const ITS_API_KEY = 'f9565bfc1f2b4a68a26c48120f5c27b3';
   const ITS_ENDPOINT = 'https://openapi.its.go.kr:9443/cctvInfo';
-  const ITS_MIN_ZOOM = 5;
-  const UTIC_MIN_ZOOM = 5;
+  const ITS_MIN_ZOOM = 7;
+  const UTIC_MIN_ZOOM = 7;
   const CCTV_GRID_DEG = 0.75;       // ITS 조회 캐시 셀 크기(위경도 도 단위)
   const CCTV_PREFETCH_CELLS = 0;    // 불필요한 주변 구역 선조회 방지
   let cctvOn = false;
@@ -1960,8 +1960,8 @@
 
   const cctvClusterOptions = {
     // 클러스터 재계산 및 DOM 작업을 줄이는 설정
-    maxClusterRadius: 10,           // 버블 분리 기준 작을수록 잘 벌어짐 - 마커 간격설정
-    disableClusteringAtZoom: 16,
+    maxClusterRadius: 68,           // 버블 분리 기준 작을수록 잘 벌어짐 - 마커 간격설정
+    disableClusteringAtZoom: 5,
     chunkedLoading: true,
     chunkInterval: 100,
     chunkDelay: 25,
