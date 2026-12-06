@@ -116,13 +116,26 @@
     box-shadow:0 0 0 3px rgba(255,53,72,0.42), 0 0 10px rgba(255,53,72,0.48);
   }
   .marker-cluster-custom{
-    background:rgba(255,176,32,0.25); border:1px solid rgba(255,176,32,0.6);
+    position:relative; background:rgba(255,176,32,0.25); border:1px solid rgba(255,176,32,0.6);
     border-radius:50%; display:flex; align-items:center; justify-content:center;
-    color:#0a0e14; font-weight:700; font-size:12px;
+    color:#0a0e14; font-weight:700; font-size:12px; box-sizing:border-box;
   }
   .marker-cluster-custom span{
     background:var(--cctv-color); width:100%; height:100%; border-radius:50%;
     display:flex; align-items:center; justify-content:center;
+  }
+  /* UTIC 클러스터 안에 미확보 CCTV가 포함되면 축소 상태에서도 빨간 경고 배지를 표시 */
+  .marker-cluster-custom.utic-cluster-has-missing{
+    border:2px solid #ff3548;
+    box-shadow:0 0 0 3px rgba(255,53,72,.22), 0 0 12px rgba(255,53,72,.38);
+  }
+  .marker-cluster-custom .cluster-missing-badge{
+    position:absolute; right:-9px; top:-7px; z-index:3;
+    display:flex; align-items:center; justify-content:center;
+    min-width:19px; height:19px; padding:0 4px; box-sizing:border-box;
+    border:1.5px solid #fff; border-radius:12px;
+    background:#ff3548; color:#fff; font-size:9px; font-weight:800; line-height:1;
+    white-space:nowrap; box-shadow:0 1px 5px rgba(0,0,0,.45);
   }
   .leaflet-tooltip.cam-tip{
     background:var(--panel); border:1px solid var(--line); color:var(--text);
@@ -2043,7 +2056,28 @@
     }),
   };
   const cctvLayer = L.markerClusterGroup(cctvClusterOptions);
-  const uticCctvLayer = L.markerClusterGroup(cctvClusterOptions);
+  // UTIC 전용 클러스터: 포함된 영상 미확보 카메라 수를 축소 상태에서도 배지로 표시
+  const uticClusterOptions = {
+    ...cctvClusterOptions,
+    iconCreateFunction: cluster => {
+      const children = cluster.getAllChildMarkers();
+      const missing = children.reduce((count, marker) =>
+        count + (marker.options && marker.options.uticNoUrl ? 1 : 0), 0
+      );
+      const total = cluster.getChildCount();
+      const badge = missing > 0
+        ? `<b class="cluster-missing-badge" title="영상 주소 미확보 ${missing}개 포함">!${missing}</b>`
+        : '';
+      const className = 'marker-cluster-custom' +
+        (missing > 0 ? ' utic-cluster-has-missing' : '');
+      return L.divIcon({
+        html: `<span>${total}</span>${badge}`,
+        className,
+        iconSize: [40, 40],
+      });
+    },
+  };
+  const uticCctvLayer = L.markerClusterGroup(uticClusterOptions);
 
   // 기존 ITS/UTIC 원본과 별도로, 611개 목록에서 중복 제거한 ITS 보완 CCTV.
   // 두 버튼 중 하나라도 켜져 있으면 공통 보완 레이어를 한 번만 표시한다.
@@ -2065,6 +2099,7 @@
     const marker = L.marker([lat, lng], {
       icon: L.divIcon({ className: 'cctv-marker' + (uticNoUrl ? ' utic-no-url' : ''), iconSize: [12, 12] }),
       keyboard: false,
+      uticNoUrl,
     });
     marker.bindTooltip(name + (uticNoUrl ? ' · 영상 주소 미확보' : ''), {
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
