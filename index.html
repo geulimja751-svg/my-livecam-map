@@ -1607,7 +1607,7 @@
         || (navigator.maxTouchPoints > 0 && window.innerWidth < 900)
         || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
-      const muteParam = 1;
+      const muteParam = isMobile ? 1 : 0;
       const showControls = document.getElementById('ctrlToggle')?.checked !== false ? 1 : 0;
 
       videoWrap.innerHTML =
