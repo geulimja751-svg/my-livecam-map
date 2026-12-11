@@ -1451,6 +1451,8 @@
 
     document.getElementById('panelTitle').textContent = displayCamName(cam.name);
     document.getElementById('panelDesc').textContent = cam.desc || '메모 없음';
+    const panelYtTitleEl = document.getElementById('panelYtTitle');
+    if (panelYtTitleEl) panelYtTitleEl.style.display = '';
     setPanelViewers(null);
     setPanelCacheInfo(null);
     setPanelYtMeta(null);
@@ -1487,6 +1489,7 @@
       openTabBtn.href = directHlsUrl;
       panelSrc.textContent = externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL'));
       setPanelYtMeta(null);
+      if (panelYtTitleEl) panelYtTitleEl.style.display = 'none';
       setPanelViewers(null);
       setPanelCacheInfo(null);
 
@@ -1633,7 +1636,8 @@
       const showControls = document.getElementById('ctrlToggle')?.checked !== false ? 1 : 0;
 
       videoWrap.innerHTML =
-        `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}"
+        `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}&origin=${encodeURIComponent(location.origin)}"
+          referrerpolicy="strict-origin-when-cross-origin"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowfullscreen></iframe>`;
 
@@ -2010,7 +2014,7 @@
     if (options.loadingPlaces) {
       html += '<div class="search-note">카카오 장소 검색 중…</div>';
     } else if (options.placeError) {
-      html += '<div class="search-note">장소 검색을 불러오지 못했습니다. 카카오 앱 설정을 확인해 주세요.</div>';
+      html += '<div class="search-note">카카오 장소 검색을 사용할 수 없습니다.<br>카카오맵 API 사용 ON 및 JavaScript 키의 SDK 도메인 등록을 확인해 주세요.</div>';
     } else if (!places.length) {
       html += '<div class="search-note">일치하는 장소가 없습니다.</div>';
     } else {
