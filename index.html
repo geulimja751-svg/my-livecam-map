@@ -2635,36 +2635,82 @@
 
     try {
       // UTIC는 utic_cctv Firestore 문서의 url 필드를 그대로 사용한다.
-      // makeCctvMarker()에서 c.url을 c.cctvurl로 전달한다.
+      // .m3u8은 HLS 플레이어, .mp4 등은 브라우저 기본 비디오 플레이어로 구분한다.
       let streamUrl = String(c.cctvurl || '').trim();
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
-      if (streamUrl.startsWith('http://')) streamUrl = 'https://' + streamUrl.slice(7);
       if (!streamUrl) {
         videoWrap.innerHTML = '<div class="video-state">등록된 스트림 URL이 없습니다</div>';
         return;
       }
 
-      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>영상 연결 중…</div></div><video id="cctvVideo" muted playsinline controls></video>';
+      const streamType = getExternalUrlType(streamUrl);
+      if (streamType === 'unsupported') {
+        videoWrap.innerHTML = '<div class="video-state">지원하지 않는 영상 주소입니다.<br><small>HTTP/HTTPS 방식의 .m3u8, .mp4 등의 주소를 사용해 주세요.</small></div>';
+        return;
+      }
+      if (streamType === 'page') {
+        videoWrap.innerHTML = '<iframe src="' + streamUrl.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" title="CCTV 영상" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen loading="eager" referrerpolicy="no-referrer"></iframe>';
+        return;
+      }
+
+      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline controls></video>';
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
+      video.controls = true;
+      video.muted = true;
+      video.playsInline = true;
+
+      if (streamType === 'video') {
+        // MP4/WebM 등 직접 파일은 HLS.js에 전달하지 않고 video.src로 재생한다.
+        video.src = streamUrl;
+        video.addEventListener('loadedmetadata', () => {
+          if (playSeq !== cctvPlaybackSequence) return;
+          state?.remove();
+          video.play().catch(() => {});
+        }, { once: true });
+        video.addEventListener('error', () => {
+          if (playSeq !== cctvPlaybackSequence) return;
+          const code = video.error?.code;
+          const reason = code === 2 ? '네트워크 오류' : code === 3 ? '영상 디코딩 오류' : code === 4 ? '지원하지 않는 형식 또는 서버 응답' : '영상 파일을 열 수 없습니다';
+          videoWrap.innerHTML = '<div class="video-state">' + reason + '<br><small>주소 직접 열기, 서버의 Content-Type 및 Range 요청 지원 여부를 확인해 주세요.</small></div>';
+        }, { once: true });
+        video.load();
+        return;
+      }
+
       if (window.Hls && Hls.isSupported()) {
-        activeHls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
-        activeHls.loadSource(streamUrl);
-        activeHls.attachMedia(video);
-        activeHls.on(Hls.Events.MANIFEST_PARSED, () => {
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
+        activeHls = hls;
+        hls.loadSource(streamUrl);
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (playSeq !== cctvPlaybackSequence) return;
           state?.remove();
           video.play().catch(() => {});
         });
-        activeHls.on(Hls.Events.ERROR, (_, d) => {
-          if (d.fatal && playSeq === cctvPlaybackSequence) {
-            videoWrap.innerHTML = '<div class="video-state">영상 재생에 실패했습니다. 잠시 후 다시 시도해 주세요.</div>';
+        hls.on(Hls.Events.ERROR, (_, d) => {
+          if (!d.fatal || playSeq !== cctvPlaybackSequence) return;
+          if (d.type === Hls.ErrorTypes.NETWORK_ERROR) {
+            hls.startLoad();
+          } else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            hls.recoverMediaError();
+          } else {
+            videoWrap.innerHTML = '<div class="video-state">HLS 영상 재생에 실패했습니다.<br><small>' + String(d.details || d.type || '알 수 없는 오류').replace(/[<>]/g, '') + '</small></div>';
+            hls.destroy();
+            if (activeHls === hls) activeHls = null;
           }
         });
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = streamUrl;
-        video.addEventListener('loadedmetadata', () => state?.remove(), { once: true });
-        video.play().catch(() => {});
+        video.addEventListener('loadedmetadata', () => {
+          if (playSeq !== cctvPlaybackSequence) return;
+          state?.remove();
+          video.play().catch(() => {});
+        }, { once: true });
+        video.addEventListener('error', () => {
+          if (playSeq !== cctvPlaybackSequence) return;
+          videoWrap.innerHTML = '<div class="video-state">HLS 스트림을 열지 못했습니다.<br><small>주소와 서버의 접근 권한/CORS 설정을 확인해 주세요.</small></div>';
+        }, { once: true });
       } else {
         videoWrap.innerHTML = '<div class="video-state">브라우저가 HLS 재생을 지원하지 않습니다.</div>';
       }
