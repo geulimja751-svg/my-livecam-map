@@ -496,6 +496,8 @@
     <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">LIVE</span></span>
     <div class="panel-title" id="panelTitle">-</div>
     <button type="button" class="btn-edit" id="panelEditBtn" title="이름·링크·메모 수정" style="display:none">수정</button>
+    <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 영상 주소·위치 수정" style="display:none">수정</button>
+    <button type="button" class="btn-delete" id="panelCctvDeleteBtn" title="UTIC 원본 데이터를 Firestore에서 영구 삭제" style="display:none">삭제</button>
     <button type="button" class="btn-delete" id="panelDeleteBtn" title="이 카메라를 목록과 Firebase에서 삭제" style="display:none">삭제</button>
     <button class="panel-close" id="panelClose">✕</button>
   </div>
@@ -574,6 +576,38 @@
     <div class="code-result" id="codeResult">
       <pre id="codeText"></pre>
       <button class="btn-copy" id="btnCopy">코드 복사</button>
+    </div>
+  </div>
+</div>
+
+
+<div class="modal-overlay" id="uticEditOverlay">
+  <div class="modal-box" style="max-width:460px">
+    <h3>UTIC 카메라 수정</h3>
+    <div class="coord" id="uticEditCamInfo">-</div>
+    <div class="field">
+      <label>영상 주소</label>
+      <textarea id="uticEditUrl" rows="3" placeholder="https://..."></textarea>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px">비워두면 영상 주소가 없는 카메라로 저장됩니다. 저장 즉시 Firestore 원본 청크에 반영됩니다.</div>
+    </div>
+    <div class="field">
+      <label>위도</label>
+      <input type="number" id="uticEditLat" step="0.000001" placeholder="예: 35.538123">
+    </div>
+    <div class="field">
+      <label>경도</label>
+      <input type="number" id="uticEditLng" step="0.000001" placeholder="예: 129.311234">
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px">좌표를 직접 입력하거나 지도에서 위치를 선택할 수 있습니다.</div>
+    </div>
+    <div class="modal-actions" style="margin-bottom:8px">
+      <button class="btn-cancel" id="uticEditPickMap" type="button">지도에서 위치 선택</button>
+      <button class="btn-cancel" id="uticEditRestoreUrl" type="button">원본 URL</button>
+      <button class="btn-cancel" id="uticEditRestoreLocation" type="button">원본 위치</button>
+    </div>
+    <div class="field"><div class="err" id="uticEditErr"></div></div>
+    <div class="modal-actions">
+      <button class="btn-cancel" id="uticEditCancel" type="button">취소</button>
+      <button class="btn-generate" id="uticEditSave" type="button">저장</button>
     </div>
   </div>
 </div>
@@ -1448,6 +1482,11 @@
 
     stopVideo();
     activeCamForPanel = cam;
+    activeCctvForPanel = null;
+    const uticEditBtnOnNormalCam = document.getElementById('panelCctvEditBtn');
+    const uticDeleteBtnOnNormalCam = document.getElementById('panelCctvDeleteBtn');
+    if (uticEditBtnOnNormalCam) uticEditBtnOnNormalCam.style.display = 'none';
+    if (uticDeleteBtnOnNormalCam) uticDeleteBtnOnNormalCam.style.display = 'none';
 
     document.getElementById('panelTitle').textContent = displayCamName(cam.name);
     document.getElementById('panelDesc').textContent = cam.desc || '메모 없음';
@@ -1465,7 +1504,11 @@
     const refreshBtn = document.getElementById('panelRefreshBtn');
     const deleteBtn = document.getElementById('panelDeleteBtn');
     const editBtn = document.getElementById('panelEditBtn');
+    const uticEditBtn = document.getElementById('panelCctvEditBtn');
+    const uticDeleteBtn = document.getElementById('panelCctvDeleteBtn');
     const openYtBtnEarly = document.getElementById('openYtBtn');
+    if (uticEditBtn) uticEditBtn.style.display = 'none';
+    if (uticDeleteBtn) uticDeleteBtn.style.display = 'none';
     if (deleteBtn) deleteBtn.style.display = '';
     if (editBtn) editBtn.style.display = '';
     if (openYtBtnEarly) openYtBtnEarly.style.display = 'none';
@@ -1782,6 +1825,7 @@
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = null;
     activeCamForPanel = null;
+    activeCctvForPanel = null;
   }
   document.getElementById('panelClose').addEventListener('click', closeCam);
 
@@ -2228,6 +2272,47 @@
   let itsSupplementLoaded = false;
   let itsSupplementLoading = false;
 
+  // UTIC 카메라는 원본 Firestore 청크 문서 안의 items 배열을 직접 수정한다.
+  function getUticStableId(c) {
+    return String(c?.__sourceId || c?.id || `${c?.name || ''}:${c?.lat ?? ''}:${c?.lng ?? ''}`);
+  }
+
+  function getRawUticStableId(c) {
+    const explicitId = c?.id;
+    return explicitId !== undefined && explicitId !== null && String(explicitId).trim() !== ''
+      ? String(explicitId)
+      : `${c?.name || ''}:${c?.lat ?? ''}:${c?.lng ?? ''}`;
+  }
+
+  async function updateUticChunkItem(cam, updater) {
+    const id = String(cam?.cctvid || '');
+    const chunkId = String(cam?.uticDataItem?.__chunkDocId || '');
+    if (!id) throw new Error('UTIC 카메라 ID가 없습니다.');
+    if (!chunkId) throw new Error('원본 Firestore 청크 위치를 확인할 수 없습니다. UTIC를 새로고침한 뒤 다시 시도해 주세요.');
+
+    const ref = db.collection('utic_cctv').doc(chunkId);
+    return db.runTransaction(async transaction => {
+      const snap = await transaction.get(ref);
+      if (!snap.exists) throw new Error(`원본 청크 문서(${chunkId})가 없습니다.`);
+
+      const data = snap.data() || {};
+      const items = Array.isArray(data.items) ? data.items.slice() : [];
+      const index = items.findIndex(item => getRawUticStableId(item) === id);
+      if (index < 0) throw new Error('원본 청크에서 해당 카메라를 찾지 못했습니다. 데이터가 다른 곳에서 변경됐을 수 있습니다.');
+
+      const current = items[index];
+      const next = updater({ ...current }, id);
+      if (next === null) {
+        items.splice(index, 1);
+      } else {
+        items[index] = next;
+      }
+
+      transaction.update(ref, { items });
+      return { deleted: next === null, item: next, chunkId };
+    });
+  }
+
   function makeCctvMarker(c, source) {
     // UTIC 원본은 lat/lng, ITS 원본은 coordy/coordx,
     // ITS 보완 Firestore 데이터는 lat/lng 형식을 사용한다.
@@ -2246,9 +2331,15 @@
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
     });
     marker.on('click', () => openCctv({
-      cctvid: source === 'UTIC' ? String(c.id || '') : '',
+      cctvid: source === 'UTIC' ? getUticStableId(c) : '',
       cctvname: name,
       cctvurl: source === 'UTIC' ? (c.url || '') : (c.cctvurl || ''),
+      originalUrl: source === 'UTIC' ? (c.originalUrl ?? c.url ?? '') : '',
+      lat: Number(c.lat ?? c.coordy),
+      lng: Number(c.lng ?? c.coordx),
+      originalLat: source === 'UTIC' ? Number(c.originalLat ?? c.lat) : null,
+      originalLng: source === 'UTIC' ? Number(c.originalLng ?? c.lng) : null,
+      uticDataItem: source === 'UTIC' ? c : null,
       roadsectionid: source === 'UTIC' ? '' : (c.roadsectionid || ''),
       source,
     }, marker));
@@ -2441,6 +2532,7 @@
   }
 
   let cctvPlaybackSequence = 0;
+  let activeCctvForPanel = null;
 
   async function openCctv(c, marker) {
     const playSeq = ++cctvPlaybackSequence;
@@ -2449,6 +2541,7 @@
     marker.getElement()?.classList.add('active');
     stopVideo();
     activeCamForPanel = null;
+    activeCctvForPanel = c;
     setLiveBadge(null);
     setPanelCacheInfo(null);
     document.getElementById('videoFooter').style.display = 'none';
@@ -2457,6 +2550,10 @@
     if (delBtn) delBtn.style.display = 'none';
     const editBtnCctv = document.getElementById('panelEditBtn');
     if (editBtnCctv) editBtnCctv.style.display = 'none';
+    const uticEditBtn = document.getElementById('panelCctvEditBtn');
+    const uticDeleteBtn = document.getElementById('panelCctvDeleteBtn');
+    if (uticEditBtn) uticEditBtn.style.display = c.source === 'UTIC' ? '' : 'none';
+    if (uticDeleteBtn) uticDeleteBtn.style.display = c.source === 'UTIC' ? '' : 'none';
     document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : `${c.source || 'ITS'} CCTV`;
     document.getElementById('panelSrc').textContent = `source: ${c.source || 'ITS'}`;
     // UTIC/ITS CCTV는 YouTube 영상 제목 대신 실제 카메라 이름을 표시한다.
@@ -2538,11 +2635,22 @@
         if (!snap.exists) return;
         const items = (snap.data() || {}).items || [];
         items.forEach(c => {
-          const id = String(c.id || `${c.name}:${c.lat}:${c.lng}`);
+          const id = getRawUticStableId(c);
           if (seen.has(id)) return;
           seen.add(id);
-          const lat = Number(c.lat), lng = Number(c.lng);
-          if (Number.isFinite(lat) && Number.isFinite(lng) && lat && lng) itemsAll.push(c);
+
+          // 편집 화면에서 원본 복원을 제공할 수 있도록 최초 값을 함께 보관한다.
+          // __chunkDocId / __sourceId는 브라우저 메모리에서만 쓰며 Firestore에는 기록하지 않는다.
+          const item = {
+            ...c,
+            originalUrl: String(c.originalUrl ?? c.url ?? ''),
+            originalLat: Number(c.originalLat ?? c.lat),
+            originalLng: Number(c.originalLng ?? c.lng),
+            __chunkDocId: snap.id,
+            __sourceId: id
+          };
+          const lat = Number(item.lat), lng = Number(item.lng);
+          if (Number.isFinite(lat) && Number.isFinite(lng) && lat && lng) itemsAll.push(item);
         });
       });
       uticData = itemsAll;
@@ -2594,6 +2702,231 @@
     if (add.length) uticCctvLayer.addLayers(add);
     updateCount();
   }
+
+  // ===== UTIC 영상 주소 / 위치 수정 및 삭제 =====
+  const uticEditOverlay = document.getElementById('uticEditOverlay');
+  const uticEditInfo = document.getElementById('uticEditCamInfo');
+  const uticEditUrl = document.getElementById('uticEditUrl');
+  const uticEditLat = document.getElementById('uticEditLat');
+  const uticEditLng = document.getElementById('uticEditLng');
+  const uticEditErr = document.getElementById('uticEditErr');
+  const uticEditSaveBtn = document.getElementById('uticEditSave');
+  let editingUticCam = null;
+  let savingUticEdit = false;
+  let uticEditPickMode = false;
+
+  function showUticEditError(message) {
+    uticEditErr.textContent = message;
+    uticEditErr.classList.add('show');
+  }
+
+  function openUticEditModal(cam) {
+    if (!cam || cam.source !== 'UTIC' || !cam.cctvid) return;
+    editingUticCam = cam;
+    uticEditInfo.textContent = `${cam.cctvname || 'UTIC CCTV'} · ID ${cam.cctvid}`;
+    uticEditUrl.value = String(cam.cctvurl || '');
+    uticEditLat.value = Number(cam.lat).toFixed(6);
+    uticEditLng.value = Number(cam.lng).toFixed(6);
+    uticEditErr.textContent = '';
+    uticEditErr.classList.remove('show');
+    uticEditSaveBtn.disabled = false;
+    uticEditSaveBtn.textContent = '저장';
+    uticEditOverlay.classList.add('show');
+  }
+
+  function closeUticEditModal() {
+    uticEditOverlay.classList.remove('show');
+    editingUticCam = null;
+    uticEditPickMode = false;
+    document.getElementById('pickHint').classList.remove('show');
+    document.getElementById('map').classList.remove('picking');
+  }
+
+  document.getElementById('panelCctvEditBtn')?.addEventListener('click', () => {
+    if (activeCctvForPanel?.source === 'UTIC') openUticEditModal(activeCctvForPanel);
+  });
+
+  document.getElementById('uticEditCancel')?.addEventListener('click', closeUticEditModal);
+  uticEditOverlay?.addEventListener('click', e => {
+    if (e.target === uticEditOverlay) closeUticEditModal();
+  });
+
+  document.getElementById('uticEditRestoreUrl')?.addEventListener('click', () => {
+    if (!editingUticCam) return;
+    uticEditUrl.value = String(editingUticCam.originalUrl ?? '');
+    uticEditErr.textContent = '원본 영상 주소로 복원할 준비가 됐습니다. 저장을 눌러 적용하세요.';
+    uticEditErr.classList.add('show');
+  });
+
+  document.getElementById('uticEditRestoreLocation')?.addEventListener('click', () => {
+    if (!editingUticCam) return;
+    uticEditLat.value = Number(editingUticCam.originalLat).toFixed(6);
+    uticEditLng.value = Number(editingUticCam.originalLng).toFixed(6);
+    uticEditErr.textContent = '원본 위치로 복원할 준비가 됐습니다. 저장을 눌러 적용하세요.';
+    uticEditErr.classList.add('show');
+  });
+
+  document.getElementById('uticEditPickMap')?.addEventListener('click', () => {
+    if (!editingUticCam) return;
+    uticEditPickMode = true;
+    uticEditOverlay.classList.remove('show');
+    const hint = document.getElementById('pickHint');
+    hint.textContent = '지도에서 새 UTIC 카메라 위치를 클릭하세요';
+    hint.classList.add('show');
+    document.getElementById('map').classList.add('picking');
+  });
+
+  // 기존 지도 클릭 이벤트(카메라 추가 모드)와 별도로 UTIC 위치 지정 클릭을 처리한다.
+  map.on('click', e => {
+    if (!uticEditPickMode || !editingUticCam) return;
+    uticEditLat.value = e.latlng.lat.toFixed(6);
+    uticEditLng.value = e.latlng.lng.toFixed(6);
+    uticEditPickMode = false;
+    document.getElementById('pickHint').textContent = '지도를 클릭해 카메라 위치를 선택하세요';
+    document.getElementById('pickHint').classList.remove('show');
+    document.getElementById('map').classList.remove('picking');
+    uticEditOverlay.classList.add('show');
+  });
+
+  uticEditSaveBtn?.addEventListener('click', async () => {
+    if (savingUticEdit || !editingUticCam) return;
+    const cam = editingUticCam;
+    const id = String(cam.cctvid || '');
+    const newUrl = uticEditUrl.value.trim();
+    const lat = Number(uticEditLat.value);
+    const lng = Number(uticEditLng.value);
+
+    if (!id) return showUticEditError('카메라 고유 ID가 없어 저장할 수 없습니다.');
+    if (newUrl) {
+      let parsed;
+      try { parsed = new URL(newUrl); } catch (_) { return showUticEditError('영상 주소 형식이 올바르지 않습니다.'); }
+      if (!['http:', 'https:'].includes(parsed.protocol)) return showUticEditError('http 또는 https 주소만 저장할 수 있습니다.');
+    }
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) return showUticEditError('위도는 -90부터 90 사이의 숫자여야 합니다.');
+    if (!Number.isFinite(lng) || lng < -180 || lng > 180) return showUticEditError('경도는 -180부터 180 사이의 숫자여야 합니다.');
+
+    savingUticEdit = true;
+    uticEditSaveBtn.disabled = true;
+    uticEditSaveBtn.textContent = 'Firestore 저장 중…';
+    uticEditErr.classList.remove('show');
+
+    try {
+      const result = await updateUticChunkItem(cam, (current, stableId) => {
+        // 원본 URL/좌표는 최초 편집 시 한 번만 저장해 복원 버튼에서 사용한다.
+        const originalUrl = current.originalUrl ?? String(current.url || '');
+        const originalLat = current.originalLat ?? Number(current.lat);
+        const originalLng = current.originalLng ?? Number(current.lng);
+
+        return {
+          ...current,
+          // 원본 레코드에 ID가 없었던 경우에도 편집 후 ID가 변하지 않도록 고정한다.
+          id: current.id !== undefined && current.id !== null && String(current.id).trim() !== ''
+            ? current.id : stableId,
+          url: newUrl,
+          lat,
+          lng,
+          originalUrl,
+          originalLat,
+          originalLng
+        };
+      });
+
+      const row = cam.uticDataItem || uticData.find(item => getUticStableId(item) === id);
+      if (row) {
+        row.id = row.id !== undefined && row.id !== null && String(row.id).trim() !== ''
+          ? row.id : id;
+        row.url = newUrl;
+        row.lat = lat;
+        row.lng = lng;
+        row.originalUrl = result.item.originalUrl;
+        row.originalLat = Number(result.item.originalLat);
+        row.originalLng = Number(result.item.originalLng);
+        row.__sourceId = id;
+        row.__chunkDocId = result.chunkId;
+      }
+
+      cam.cctvurl = newUrl;
+      cam.lat = lat;
+      cam.lng = lng;
+      cam.originalUrl = result.item.originalUrl;
+      cam.originalLat = Number(result.item.originalLat);
+      cam.originalLng = Number(result.item.originalLng);
+
+      // Leaflet 마커 클러스터에 좌표 변경을 반영한다.
+      const marker = activeMarker;
+      if (marker) {
+        const wasOnLayer = uticCctvLayer.hasLayer(marker);
+        if (wasOnLayer) uticCctvLayer.removeLayer(marker);
+        marker.setLatLng([lat, lng]);
+        marker.setIcon(L.divIcon({
+          className: newUrl ? 'cctv-marker' : 'cctv-marker unavailable',
+          iconSize: [12, 12]
+        }));
+        if (wasOnLayer) uticCctvLayer.addLayer(marker);
+      }
+
+      closeUticEditModal();
+      map.flyTo([lat, lng], Math.max(map.getZoom(), 15), { duration: 0.45 });
+      openCctv(cam, marker);
+    } catch (e) {
+      console.error('[UTIC 수정] Firestore 원본 저장 실패:', e);
+      const detail = e?.code === 'permission-denied'
+        ? 'Firestore 원본 청크 문서에 쓰기 권한이 없습니다. 보안 규칙에서 관리자만 utic_cctv 청크를 수정할 수 있도록 설정해야 합니다.'
+        : `원본 데이터 저장 실패: ${e?.message || e}`;
+      showUticEditError(detail);
+    } finally {
+      savingUticEdit = false;
+      if (uticEditSaveBtn) {
+        uticEditSaveBtn.disabled = false;
+        uticEditSaveBtn.textContent = '저장';
+      }
+    }
+  });
+
+  async function deleteUticCamera(cam) {
+    if (!cam || cam.source !== 'UTIC' || !cam.cctvid) return;
+    const name = cam.cctvname || 'UTIC CCTV';
+    const confirmed = confirm(
+      `"${name}" 카메라를 Firestore 원본 데이터에서 영구 삭제할까요?\n\n` +
+      '삭제하면 utic_cctv 청크 문서의 items 배열에서도 제거되며 되돌릴 수 없습니다.'
+    );
+    if (!confirmed) return;
+
+    const id = String(cam.cctvid);
+    const marker = activeMarker;
+    const deleteBtn = document.getElementById('panelCctvDeleteBtn');
+    if (deleteBtn) {
+      deleteBtn.disabled = true;
+      deleteBtn.textContent = '삭제 중…';
+    }
+
+    try {
+      await updateUticChunkItem(cam, () => null);
+
+      // Firestore 삭제가 성공한 경우에만 현재 화면 데이터와 마커를 제거한다.
+      uticData = uticData.filter(item => getUticStableId(item) !== id);
+      if (marker) {
+        uticCctvLayer.removeLayer(marker);
+        uticMarkerById.delete(id);
+      }
+      closeCam();
+      updateCount();
+    } catch (e) {
+      console.error('[UTIC 삭제] Firestore 원본 삭제 실패:', e);
+      alert(e?.code === 'permission-denied'
+        ? 'Firestore 원본 청크 문서 삭제 권한이 없습니다. 관리자 쓰기 권한을 확인해 주세요.'
+        : `원본 데이터 삭제 실패: ${e?.message || e}`);
+    } finally {
+      if (deleteBtn) {
+        deleteBtn.disabled = false;
+        deleteBtn.textContent = '삭제';
+      }
+    }
+  }
+
+  document.getElementById('panelCctvDeleteBtn')?.addEventListener('click', () => {
+    if (activeCctvForPanel?.source === 'UTIC') deleteUticCamera(activeCctvForPanel);
+  });
 
   document.getElementById('cctvBtn').addEventListener('click', () => {
     cctvOn = !cctvOn;
@@ -3362,6 +3695,8 @@
 
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
+    if (uticEditOverlay?.classList.contains('show')) { closeUticEditModal(); return; }
+    if (uticEditPickMode) { closeUticEditModal(); return; }
     if (modalOverlay.classList.contains('show')) { closeModal(); return; }
     if (panel.classList.contains('open')) { closeCam(); return; }
     if (listPanel.classList.contains('open')) listPanel.classList.remove('open');
