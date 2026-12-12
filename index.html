@@ -125,14 +125,28 @@
   }
   .cam-marker:hover{ transform:scale(1.25); }
   .cam-marker.active{ background:#ffb020; box-shadow:0 0 0 5px rgba(255,176,32,0.5), 0 0 18px rgba(255,176,32,0.6); }
+  /* KBS 재난 포털 스트림을 일반 추가 카메라(블루)와 구분: 로즈 핑크 */
+  .cam-marker.kbs-disaster,
+  .cam-marker.kbs-disaster.active{
+    background:#F472B6 !important; border:2px solid #831843 !important;
+    box-shadow:0 0 0 4px rgba(244,114,182,0.38), 0 0 15px rgba(244,114,182,0.72);
+  }
+  .cam-marker.kbs-disaster.active{
+    border-color:#FCE7F3 !important;
+    box-shadow:0 0 0 5px rgba(244,114,182,0.58), 0 0 19px rgba(244,114,182,0.9);
+  }
   .cctv-marker{
     width:12px; height:12px; border-radius:50%; background:var(--cctv-color); border:1.5px solid #0a0e14;
     box-shadow:0 0 0 3px rgba(255,176,32,0.35); cursor:pointer;
   }
-  /* 낙동강홍수통제소 CCTV는 일반 UTIC(주황색)와 확실히 구분되는 보라색 */
+  /* 낙동강홍수통제소 CCTV: 시안. 일반 UTIC/ITS 및 선택 상태의 초록색과 구분 */
   .cctv-marker.flood-control{
-    background:#d946ef !important; border:2px solid #581c87 !important;
-    box-shadow:0 0 0 4px rgba(217,70,239,0.58), 0 0 16px rgba(217,70,239,0.82);
+    background:#22D3EE !important; border:2px solid #164E63 !important;
+    box-shadow:0 0 0 4px rgba(34,211,238,0.42), 0 0 14px rgba(34,211,238,0.72);
+  }
+  .cctv-marker.flood-control.active{
+    background:#22D3EE !important; border:2px solid #E0F2FE !important;
+    box-shadow:0 0 0 5px rgba(34,211,238,0.58), 0 0 18px rgba(34,211,238,0.88);
   }
   /* 스트림 URL이 없는 마커는 빨간색으로 구분 */
   .cctv-marker.unavailable{
@@ -1883,7 +1897,9 @@
   }
 
   function addCamMarker(cam) {
-    const icon = L.divIcon({ className: 'cam-marker', iconSize: [20, 20] });
+    const camUrl = cam?.externalUrl || cam?.url || cam?.streamUrl || cam?.videoUrl || '';
+    const markerClass = isKbsDisasterCctvUrl(camUrl) ? 'cam-marker kbs-disaster' : 'cam-marker';
+    const icon = L.divIcon({ className: markerClass, iconSize: [20, 20] });
     const marker = L.marker([cam.lat, cam.lng], { icon }).addTo(map);
     marker.bindTooltip(displayCamName(cam.name), { direction: 'top', offset: [0, -12], className: 'cam-tip', opacity: 1 });
     marker.on('click', () => openCam(cam, marker));
@@ -2323,14 +2339,27 @@
     });
   }
 
-  // 낙동강홍수통제소 CCTV는 실제 주소가 URL 문자열 안에 포함되어 있는지 넓게 판별한다.
-  // UTIC 원본의 URL 필드명 차이, URL 인코딩, 프록시/리다이렉트 문자열도 함께 고려한다.
+  // 낙동강홍수통제소 CCTV 주소 판별 (URL 인코딩/필드명 차이 대응)
   function isFloodControlCctvUrl(url) {
     let value = String(url || '').trim();
     if (!value) return false;
     try { value = decodeURIComponent(value); } catch (_) {}
     value = value.replace(/&amp;/gi, '&').toLowerCase();
     return value.includes('nakdongriver.go.kr') || value.includes('cctvlo.nakdongriver');
+  }
+
+  // KBS 재난 포털에서 사용하는 두 가지 주소 패턴을 판별한다.
+  // 1) kbscctv.loomex.net:12903/meteorological/.../playlist.m3u8
+  // 2) kakaocctv-cache.loomex.net/lowStream/.../playlist.m3u8
+  // 예전 원본 호스트(kbscctv-cache.loomex.net)도 같은 KBS 계열로 처리한다.
+  function isKbsDisasterCctvUrl(url) {
+    let value = String(url || '').trim();
+    if (!value) return false;
+    try { value = decodeURIComponent(value); } catch (_) {}
+    value = value.replace(/&amp;/gi, '&').toLowerCase();
+    return value.includes('kbscctv.loomex.net')
+      || value.includes('kbscctv-cache.loomex.net')
+      || value.includes('kakaocctv-cache.loomex.net');
   }
 
   function getCctvMarkerClass(url, source, camera) {
@@ -2344,8 +2373,9 @@
       camera?.videoUrl,
       camera?.originalUrl
     ];
-    const isFloodControl = String(source || '').toUpperCase() === 'UTIC'
-      && urls.some(isFloodControlCctvUrl);
+    const isUtic = String(source || '').toUpperCase() === 'UTIC';
+    const isFloodControl = isUtic && urls.some(isFloodControlCctvUrl);
+    // 홍수통제소만 UTIC 내부의 별도 유형으로 표시한다. KBS는 사용자가 추가하는 일반 카메라다.
     if (isFloodControl) classes.push('flood-control');
     if (!String(url || '').trim()) classes.push('unavailable');
     return classes.join(' ');
@@ -2696,10 +2726,9 @@
       uticData = itemsAll;
       uticLoaded = true;
       renderUticMarkersInView();
-      const floodControlCount = uticData.filter(c =>
-        [c.url, c.cctvurl, c.streamUrl, c.stream_url, c.videoUrl, c.originalUrl].some(isFloodControlCctvUrl)
-      ).length;
-      console.log(`[UTIC] 원본 ${uticData.length.toLocaleString()}개 CCTV 로드 완료 / 홍수통제소 주소 ${floodControlCount}개 감지`);
+      const urlFields = c => [c.url, c.cctvurl, c.streamUrl, c.stream_url, c.videoUrl, c.originalUrl];
+      const floodControlCount = uticData.filter(c => urlFields(c).some(isFloodControlCctvUrl)).length;
+      console.log(`[UTIC] 원본 ${uticData.length.toLocaleString()}개 CCTV 로드 완료 / 홍수통제소 ${floodControlCount}개`);
     } catch (e) {
       console.warn('[UTIC] 로드 실패:', e.message);
       alert(`UTIC CCTV를 불러오지 못했습니다.\n${e.message}`);
@@ -2910,12 +2939,14 @@
       cam.lng = lng;
       cam.originalName = result.item.originalName;
       cam.originalUrl = result.item.originalUrl;
-      if (marker) marker.setTooltipContent(newName);
       cam.originalLat = Number(result.item.originalLat);
       cam.originalLng = Number(result.item.originalLng);
 
-      // Leaflet 마커 클러스터에 좌표 변경을 반영한다.
+      // 현재 선택된 마커를 먼저 가져온 뒤 툴팁과 위치를 갱신한다.
       const marker = activeMarker;
+      if (marker) marker.setTooltipContent(newName);
+
+      // Leaflet 마커 클러스터에 좌표 변경을 반영한다.
       if (marker) {
         const wasOnLayer = uticCctvLayer.hasLayer(marker);
         if (wasOnLayer) uticCctvLayer.removeLayer(marker);
