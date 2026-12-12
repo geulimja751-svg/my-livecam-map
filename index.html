@@ -1463,6 +1463,26 @@
     document.getElementById('videoWrap').innerHTML = '';
   }
 
+  // 218.148.169.194:1935 CCTV 원본 주소는 Worker HTTPS 경로로 자동 변환한다.
+  // Firestore에는 사용자가 입력한 원본 주소를 그대로 보존하고, 재생 요청에만 변환 URL을 사용한다.
+  const SPECIAL_TCP_HLS_WORKER_ORIGIN = 'https://utic-cctv-proxy.soop-proxy.workers.dev';
+  const SPECIAL_TCP_HLS_ALLOWED_IDS = new Set(['64', '68']);
+
+  function getCctvPlaybackUrl(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return raw;
+    try {
+      const u = new URL(raw, location.href);
+      if (u.hostname === '218.148.169.194' && u.port === '1935') {
+        const m = u.pathname.match(/^\/live\/(\d+)\.stream\/chunklist_[^/]+\.m3u8$/i);
+        if (m && SPECIAL_TCP_HLS_ALLOWED_IDS.has(m[1])) {
+          return `${SPECIAL_TCP_HLS_WORKER_ORIGIN}/special-cctv/${m[1]}.m3u8`;
+        }
+      }
+    } catch (_) {}
+    return raw;
+  }
+
   // URL 종류 판별: HLS와 일반 동영상 파일은 video로, 일반 웹페이지는 iframe으로 표시한다.
   function getExternalUrlType(value) {
     try {
@@ -1563,7 +1583,8 @@
     hint.classList.add('hidden');
 
     // .m3u8 직접 주소는 live-redirect/YouTube ID 해석 없이 HLS 플레이어로 재생한다.
-    const directHlsUrl = String(cam.externalUrl || '').trim();
+    const originalDirectUrl = String(cam.externalUrl || '').trim();
+    const directHlsUrl = getCctvPlaybackUrl(originalDirectUrl);
     const externalType = getExternalUrlType(directHlsUrl);
     if (directHlsUrl && !isResolverUrl(directHlsUrl)) {
       const openYtBtn = document.getElementById('openYtBtn');
@@ -2655,9 +2676,10 @@
     hint.classList.add('hidden');
 
     try {
-      // UTIC는 utic_cctv Firestore 문서의 url 필드를 그대로 사용한다.
+      // Firestore에는 원본 URL을 유지하고, 재생 시 1935 CCTV 주소만 Worker HTTPS로 자동 변환한다.
       // .m3u8은 HLS 플레이어, .mp4 등은 브라우저 기본 비디오 플레이어로 구분한다.
-      let streamUrl = String(c.cctvurl || '').trim();
+      const originalStreamUrl = String(c.cctvurl || '').trim();
+      let streamUrl = getCctvPlaybackUrl(originalStreamUrl);
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
       if (!streamUrl) {
         videoWrap.innerHTML = '<div class="video-state">등록된 스트림 URL이 없습니다</div>';
