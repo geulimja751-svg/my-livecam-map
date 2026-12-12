@@ -400,6 +400,22 @@
   .list-items li:hover{ background:var(--line); }
   .list-items li .tag{ width:7px; height:7px; border-radius:50%; flex-shrink:0; background:var(--accent); }
   .list-items li.is-cctv .tag{ background:var(--cctv-color); }
+  /* KBS 재난 포털 카메라: 지도 마커와 동일한 로즈 핑크로 목록 아이콘 통일 */
+  .list-items li.kbs-disaster .tag{
+    background:#F472B6 !important;
+    box-shadow:0 0 0 2px rgba(244,114,182,0.18), 0 0 7px rgba(244,114,182,0.55);
+  }
+  .list-items li.list-section-divider{
+    display:flex; align-items:center; gap:9px;
+    padding:12px 8px 7px; margin-top:4px;
+    color:#F9A8D4; font-size:10px; font-weight:700; letter-spacing:.05em;
+    cursor:default; pointer-events:none; border-radius:0;
+  }
+  .list-items li.list-section-divider::before,
+  .list-items li.list-section-divider::after{
+    content:''; height:1px; flex:1; background:rgba(244,114,182,0.42);
+  }
+  .list-items li.list-section-divider:hover{ background:transparent; }
   .list-items li .nm{
     flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;
     font-family: inherit, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
@@ -1897,8 +1913,7 @@
   }
 
   function addCamMarker(cam) {
-    const camUrl = cam?.externalUrl || cam?.url || cam?.streamUrl || cam?.videoUrl || '';
-    const markerClass = isKbsDisasterCctvUrl(camUrl) ? 'cam-marker kbs-disaster' : 'cam-marker';
+    const markerClass = isKbsDisasterCam(cam) ? 'cam-marker kbs-disaster' : 'cam-marker';
     const icon = L.divIcon({ className: markerClass, iconSize: [20, 20] });
     const marker = L.marker([cam.lat, cam.lng], { icon }).addTo(map);
     marker.bindTooltip(displayCamName(cam.name), { direction: 'top', offset: [0, -12], className: 'cam-tip', opacity: 1 });
@@ -2360,6 +2375,12 @@
     return value.includes('kbscctv.loomex.net')
       || value.includes('kbscctv-cache.loomex.net')
       || value.includes('kakaocctv-cache.loomex.net');
+  }
+
+  // 사용자가 일반 카메라 추가 기능으로 등록한 KBS 재난 포털 캠만 판별한다.
+  function isKbsDisasterCam(cam) {
+    const url = cam?.externalUrl || cam?.url || cam?.streamUrl || cam?.videoUrl || '';
+    return isKbsDisasterCctvUrl(url);
   }
 
   function getCctvMarkerClass(url, source, camera) {
@@ -3466,8 +3487,24 @@
       return vb - va;
     });
 
-    for (const c of sorted) {
+    // 일반 카메라와 KBS 재난 포털 캠을 별도 구역으로 묶되, 각 구역의 기존 정렬은 유지한다.
+    const regularSorted = sorted.filter(c => !isKbsDisasterCam(c));
+    const kbsSorted = sorted.filter(c => isKbsDisasterCam(c));
+    const displaySorted = [...regularSorted, ...kbsSorted];
+    let kbsDividerAdded = false;
+
+    for (const c of displaySorted) {
+      const isKbsCam = isKbsDisasterCam(c);
+      if (isKbsCam && !kbsDividerAdded) {
+        const divider = document.createElement('li');
+        divider.className = 'list-section-divider';
+        divider.setAttribute('aria-label', 'KBS 재난 포털 카메라 구역');
+        divider.innerHTML = '<span>KBS 재난 포털</span>';
+        listItems.appendChild(divider);
+        kbsDividerAdded = true;
+      }
       const li = document.createElement('li');
+      if (isKbsCam) li.classList.add('kbs-disaster');
       const vid = getStoredVideoId(c);
       const resolveStatus = vid ? null : getResolveStatus(c);
       const liveState = vid ? getLiveState(vid) : null;
