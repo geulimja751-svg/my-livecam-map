@@ -129,6 +129,11 @@
     width:12px; height:12px; border-radius:50%; background:var(--cctv-color); border:1.5px solid #0a0e14;
     box-shadow:0 0 0 3px rgba(255,176,32,0.35); cursor:pointer;
   }
+  /* 낙동강홍수통제소 스트림은 일반 UTIC CCTV와 청록색으로 구분 */
+  .cctv-marker.flood-control{
+    background:#38bdf8; border-color:#082f49;
+    box-shadow:0 0 0 3px rgba(56,189,248,0.42), 0 0 11px rgba(56,189,248,0.5);
+  }
   /* 스트림 URL이 없는 마커는 빨간색으로 구분 */
   .cctv-marker.unavailable{
     background:#ff4d5e; border-color:#3a1017;
@@ -496,7 +501,7 @@
     <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">LIVE</span></span>
     <div class="panel-title" id="panelTitle">-</div>
     <button type="button" class="btn-edit" id="panelEditBtn" title="이름·링크·메모 수정" style="display:none">수정</button>
-    <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 영상 주소·위치 수정" style="display:none">수정</button>
+    <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 이름·영상 주소·위치 수정" style="display:none">수정</button>
     <button type="button" class="btn-delete" id="panelCctvDeleteBtn" title="UTIC 원본 데이터를 Firestore에서 영구 삭제" style="display:none">삭제</button>
     <button type="button" class="btn-delete" id="panelDeleteBtn" title="이 카메라를 목록과 Firebase에서 삭제" style="display:none">삭제</button>
     <button class="panel-close" id="panelClose">✕</button>
@@ -586,6 +591,10 @@
     <h3>UTIC 카메라 수정</h3>
     <div class="coord" id="uticEditCamInfo">-</div>
     <div class="field">
+      <label>카메라 이름</label>
+      <input type="text" id="uticEditName" placeholder="카메라 이름">
+    </div>
+    <div class="field">
       <label>영상 주소</label>
       <textarea id="uticEditUrl" rows="3" placeholder="https://..."></textarea>
       <div style="font-size:11px;color:var(--text-dim);margin-top:4px">비워두면 영상 주소가 없는 카메라로 저장됩니다. 저장 즉시 Firestore 원본 청크에 반영됩니다.</div>
@@ -601,6 +610,7 @@
     </div>
     <div class="modal-actions" style="margin-bottom:8px">
       <button class="btn-cancel" id="uticEditPickMap" type="button">지도에서 위치 선택</button>
+      <button class="btn-cancel" id="uticEditRestoreName" type="button">원본 이름</button>
       <button class="btn-cancel" id="uticEditRestoreUrl" type="button">원본 URL</button>
       <button class="btn-cancel" id="uticEditRestoreLocation" type="button">원본 위치</button>
     </div>
@@ -2313,6 +2323,26 @@
     });
   }
 
+  // 낙동강홍수통제소 CCTV는 스트림 호스트(nakdongriver.go.kr)로 판별한다.
+  // URL이 수정되면 같은 판별 함수를 사용해 마커 색상도 함께 갱신한다.
+  function isFloodControlCctvUrl(url) {
+    const value = String(url || '').trim();
+    if (!value) return false;
+    try {
+      const host = new URL(value).hostname.toLowerCase();
+      return host === 'nakdongriver.go.kr' || host.endsWith('.nakdongriver.go.kr');
+    } catch (_) {
+      return /(?:^|\/\/)[^/]*\.?(?:nakdongriver\.go\.kr)(?:[:/]|$)/i.test(value);
+    }
+  }
+
+  function getCctvMarkerClass(url, source) {
+    const classes = ['cctv-marker'];
+    if (source === 'UTIC' && isFloodControlCctvUrl(url)) classes.push('flood-control');
+    if (!String(url || '').trim()) classes.push('unavailable');
+    return classes.join(' ');
+  }
+
   function makeCctvMarker(c, source) {
     // UTIC 원본은 lat/lng, ITS 원본은 coordy/coordx,
     // ITS 보완 Firestore 데이터는 lat/lng 형식을 사용한다.
@@ -2322,7 +2352,7 @@
 
     const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || 'ITS CCTV');
     const streamUrl = String(source === 'UTIC' ? (c.url || '') : (c.cctvurl || '')).trim();
-    const markerClass = streamUrl ? 'cctv-marker' : 'cctv-marker unavailable';
+    const markerClass = getCctvMarkerClass(streamUrl, source);
     const marker = L.marker([lat, lng], {
       icon: L.divIcon({ className: markerClass, iconSize: [12, 12] }),
       keyboard: false,
@@ -2334,6 +2364,7 @@
       cctvid: source === 'UTIC' ? getUticStableId(c) : '',
       cctvname: name,
       cctvurl: source === 'UTIC' ? (c.url || '') : (c.cctvurl || ''),
+      originalName: source === 'UTIC' ? (c.originalName ?? c.name ?? 'UTIC CCTV') : '',
       originalUrl: source === 'UTIC' ? (c.originalUrl ?? c.url ?? '') : '',
       lat: Number(c.lat ?? c.coordy),
       lng: Number(c.lng ?? c.coordx),
@@ -2643,6 +2674,7 @@
           // __chunkDocId / __sourceId는 브라우저 메모리에서만 쓰며 Firestore에는 기록하지 않는다.
           const item = {
             ...c,
+            originalName: String(c.originalName ?? c.name ?? 'UTIC CCTV'),
             originalUrl: String(c.originalUrl ?? c.url ?? ''),
             originalLat: Number(c.originalLat ?? c.lat),
             originalLng: Number(c.originalLng ?? c.lng),
@@ -2706,6 +2738,7 @@
   // ===== UTIC 영상 주소 / 위치 수정 및 삭제 =====
   const uticEditOverlay = document.getElementById('uticEditOverlay');
   const uticEditInfo = document.getElementById('uticEditCamInfo');
+  const uticEditName = document.getElementById('uticEditName');
   const uticEditUrl = document.getElementById('uticEditUrl');
   const uticEditLat = document.getElementById('uticEditLat');
   const uticEditLng = document.getElementById('uticEditLng');
@@ -2724,6 +2757,7 @@
     if (!cam || cam.source !== 'UTIC' || !cam.cctvid) return;
     editingUticCam = cam;
     uticEditInfo.textContent = `${cam.cctvname || 'UTIC CCTV'} · ID ${cam.cctvid}`;
+    uticEditName.value = String(cam.cctvname || 'UTIC CCTV');
     uticEditUrl.value = String(cam.cctvurl || '');
     uticEditLat.value = Number(cam.lat).toFixed(6);
     uticEditLng.value = Number(cam.lng).toFixed(6);
@@ -2749,6 +2783,13 @@
   document.getElementById('uticEditCancel')?.addEventListener('click', closeUticEditModal);
   uticEditOverlay?.addEventListener('click', e => {
     if (e.target === uticEditOverlay) closeUticEditModal();
+  });
+
+  document.getElementById('uticEditRestoreName')?.addEventListener('click', () => {
+    if (!editingUticCam) return;
+    uticEditName.value = String(editingUticCam.originalName ?? editingUticCam.cctvname ?? 'UTIC CCTV');
+    uticEditErr.textContent = '원본 카메라 이름으로 복원할 준비가 됐습니다. 저장을 눌러 적용하세요.';
+    uticEditErr.classList.add('show');
   });
 
   document.getElementById('uticEditRestoreUrl')?.addEventListener('click', () => {
@@ -2792,11 +2833,13 @@
     if (savingUticEdit || !editingUticCam) return;
     const cam = editingUticCam;
     const id = String(cam.cctvid || '');
+    const newName = uticEditName.value.trim();
     const newUrl = uticEditUrl.value.trim();
     const lat = Number(uticEditLat.value);
     const lng = Number(uticEditLng.value);
 
     if (!id) return showUticEditError('카메라 고유 ID가 없어 저장할 수 없습니다.');
+    if (!newName) return showUticEditError('카메라 이름을 입력해 주세요.');
     if (newUrl) {
       let parsed;
       try { parsed = new URL(newUrl); } catch (_) { return showUticEditError('영상 주소 형식이 올바르지 않습니다.'); }
@@ -2813,12 +2856,15 @@
     try {
       const result = await updateUticChunkItem(cam, (current, stableId) => {
         // 원본 URL/좌표는 최초 편집 시 한 번만 저장해 복원 버튼에서 사용한다.
+        const originalName = current.originalName ?? String(current.name || 'UTIC CCTV');
         const originalUrl = current.originalUrl ?? String(current.url || '');
         const originalLat = current.originalLat ?? Number(current.lat);
         const originalLng = current.originalLng ?? Number(current.lng);
 
         return {
           ...current,
+          name: newName,
+          originalName,
           // 원본 레코드에 ID가 없었던 경우에도 편집 후 ID가 변하지 않도록 고정한다.
           id: current.id !== undefined && current.id !== null && String(current.id).trim() !== ''
             ? current.id : stableId,
@@ -2835,9 +2881,11 @@
       if (row) {
         row.id = row.id !== undefined && row.id !== null && String(row.id).trim() !== ''
           ? row.id : id;
+        row.name = newName;
         row.url = newUrl;
         row.lat = lat;
         row.lng = lng;
+        row.originalName = result.item.originalName;
         row.originalUrl = result.item.originalUrl;
         row.originalLat = Number(result.item.originalLat);
         row.originalLng = Number(result.item.originalLng);
@@ -2845,10 +2893,13 @@
         row.__chunkDocId = result.chunkId;
       }
 
+      cam.cctvname = newName;
       cam.cctvurl = newUrl;
       cam.lat = lat;
       cam.lng = lng;
+      cam.originalName = result.item.originalName;
       cam.originalUrl = result.item.originalUrl;
+      if (marker) marker.setTooltipContent(newName);
       cam.originalLat = Number(result.item.originalLat);
       cam.originalLng = Number(result.item.originalLng);
 
@@ -2859,7 +2910,7 @@
         if (wasOnLayer) uticCctvLayer.removeLayer(marker);
         marker.setLatLng([lat, lng]);
         marker.setIcon(L.divIcon({
-          className: newUrl ? 'cctv-marker' : 'cctv-marker unavailable',
+          className: getCctvMarkerClass(newUrl, 'UTIC'),
           iconSize: [12, 12]
         }));
         if (wasOnLayer) uticCctvLayer.addLayer(marker);
