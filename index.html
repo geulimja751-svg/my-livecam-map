@@ -129,10 +129,10 @@
     width:12px; height:12px; border-radius:50%; background:var(--cctv-color); border:1.5px solid #0a0e14;
     box-shadow:0 0 0 3px rgba(255,176,32,0.35); cursor:pointer;
   }
-  /* 낙동강홍수통제소 스트림은 일반 UTIC CCTV와 청록색으로 구분 */
+  /* 낙동강홍수통제소 CCTV는 일반 UTIC(주황색)와 확실히 구분되는 보라색 */
   .cctv-marker.flood-control{
-    background:#38bdf8; border-color:#082f49;
-    box-shadow:0 0 0 3px rgba(56,189,248,0.42), 0 0 11px rgba(56,189,248,0.5);
+    background:#d946ef !important; border:2px solid #581c87 !important;
+    box-shadow:0 0 0 4px rgba(217,70,239,0.58), 0 0 16px rgba(217,70,239,0.82);
   }
   /* 스트림 URL이 없는 마커는 빨간색으로 구분 */
   .cctv-marker.unavailable{
@@ -2323,22 +2323,30 @@
     });
   }
 
-  // 낙동강홍수통제소 CCTV는 스트림 호스트(nakdongriver.go.kr)로 판별한다.
-  // URL이 수정되면 같은 판별 함수를 사용해 마커 색상도 함께 갱신한다.
+  // 낙동강홍수통제소 CCTV는 실제 주소가 URL 문자열 안에 포함되어 있는지 넓게 판별한다.
+  // UTIC 원본의 URL 필드명 차이, URL 인코딩, 프록시/리다이렉트 문자열도 함께 고려한다.
   function isFloodControlCctvUrl(url) {
-    const value = String(url || '').trim();
+    let value = String(url || '').trim();
     if (!value) return false;
-    try {
-      const host = new URL(value).hostname.toLowerCase();
-      return host === 'nakdongriver.go.kr' || host.endsWith('.nakdongriver.go.kr');
-    } catch (_) {
-      return /(?:^|\/\/)[^/]*\.?(?:nakdongriver\.go\.kr)(?:[:/]|$)/i.test(value);
-    }
+    try { value = decodeURIComponent(value); } catch (_) {}
+    value = value.replace(/&amp;/gi, '&').toLowerCase();
+    return value.includes('nakdongriver.go.kr') || value.includes('cctvlo.nakdongriver');
   }
 
-  function getCctvMarkerClass(url, source) {
+  function getCctvMarkerClass(url, source, camera) {
     const classes = ['cctv-marker'];
-    if (source === 'UTIC' && isFloodControlCctvUrl(url)) classes.push('flood-control');
+    const urls = [
+      url,
+      camera?.url,
+      camera?.cctvurl,
+      camera?.streamUrl,
+      camera?.stream_url,
+      camera?.videoUrl,
+      camera?.originalUrl
+    ];
+    const isFloodControl = String(source || '').toUpperCase() === 'UTIC'
+      && urls.some(isFloodControlCctvUrl);
+    if (isFloodControl) classes.push('flood-control');
     if (!String(url || '').trim()) classes.push('unavailable');
     return classes.join(' ');
   }
@@ -2352,7 +2360,7 @@
 
     const name = source === 'UTIC' ? (c.name || 'UTIC CCTV') : (c.cctvname || 'ITS CCTV');
     const streamUrl = String(source === 'UTIC' ? (c.url || '') : (c.cctvurl || '')).trim();
-    const markerClass = getCctvMarkerClass(streamUrl, source);
+    const markerClass = getCctvMarkerClass(streamUrl, source, c);
     const marker = L.marker([lat, lng], {
       icon: L.divIcon({ className: markerClass, iconSize: [12, 12] }),
       keyboard: false,
@@ -2688,7 +2696,10 @@
       uticData = itemsAll;
       uticLoaded = true;
       renderUticMarkersInView();
-      console.log(`[UTIC] 원본 ${uticData.length.toLocaleString()}개 CCTV 데이터 로드 완료`);
+      const floodControlCount = uticData.filter(c =>
+        [c.url, c.cctvurl, c.streamUrl, c.stream_url, c.videoUrl, c.originalUrl].some(isFloodControlCctvUrl)
+      ).length;
+      console.log(`[UTIC] 원본 ${uticData.length.toLocaleString()}개 CCTV 로드 완료 / 홍수통제소 주소 ${floodControlCount}개 감지`);
     } catch (e) {
       console.warn('[UTIC] 로드 실패:', e.message);
       alert(`UTIC CCTV를 불러오지 못했습니다.\n${e.message}`);
@@ -2910,7 +2921,7 @@
         if (wasOnLayer) uticCctvLayer.removeLayer(marker);
         marker.setLatLng([lat, lng]);
         marker.setIcon(L.divIcon({
-          className: getCctvMarkerClass(newUrl, 'UTIC'),
+          className: getCctvMarkerClass(newUrl, 'UTIC', row || cam.uticDataItem || cam),
           iconSize: [12, 12]
         }));
         if (wasOnLayer) uticCctvLayer.addLayer(marker);
