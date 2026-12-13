@@ -403,19 +403,44 @@
   /* KBS 재난 포털 카메라: 지도 마커와 동일한 로즈 핑크로 목록 아이콘 통일 */
   .list-items li.kbs-disaster .tag{
     background:#F472B6 !important;
-    box-shadow:0 0 0 2px rgba(244,114,182,0.18), 0 0 7px rgba(244,114,182,0.55);
+    box-shadow:none !important;
+  }
+  .list-items li.seafog .tag{
+    background:#67D7E8 !important;
+    box-shadow:none !important;
   }
   .list-items li.list-section-divider{
     display:flex; align-items:center; gap:9px;
     padding:12px 8px 7px; margin-top:4px;
-    color:#F9A8D4; font-size:10px; font-weight:700; letter-spacing:.05em;
+    color:var(--text-dim); font-size:10px; font-weight:700; letter-spacing:.05em;
     cursor:default; pointer-events:none; border-radius:0;
   }
   .list-items li.list-section-divider::before,
   .list-items li.list-section-divider::after{
-    content:''; height:1px; flex:1; background:rgba(244,114,182,0.42);
+    content:''; height:1px; flex:1; background:var(--line);
   }
+  .list-items li.list-section-divider.kbs{ color:#F9A8D4; }
+  .list-items li.list-section-divider.kbs::before,
+  .list-items li.list-section-divider.kbs::after{ background:rgba(244,114,182,0.42); }
+  .list-items li.list-section-divider.seafog{ color:#67D7E8; }
+  .list-items li.list-section-divider.seafog::before,
+  .list-items li.list-section-divider.seafog::after{ background:rgba(103,215,232,0.42); }
   .list-items li.list-section-divider:hover{ background:transparent; }
+
+  .list-category-title{
+    padding:1px 2px 5px; color:var(--text-dim); font-size:10px;
+    font-weight:700; letter-spacing:.04em;
+  }
+  .list-category-filters{ display:flex; flex-wrap:wrap; gap:6px; padding:0 2px 5px; }
+  .list-category-filters button{
+    appearance:none; border:1px solid var(--line); background:transparent;
+    color:var(--text-dim); font-size:11px; font-weight:600;
+    padding:5px 10px; border-radius:14px; cursor:pointer; font-family:inherit;
+  }
+  .list-category-filters button:hover{ border-color:var(--accent); color:var(--text); }
+  .list-category-filters button.active{ background:rgba(79,179,255,0.14); border-color:rgba(79,179,255,0.5); color:var(--accent); }
+  .list-category-filters button[data-category="kbs"].active{ background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.5); color:#F9A8D4; }
+  .list-category-filters button[data-category="seafog"].active{ background:rgba(103,215,232,0.14); border-color:rgba(103,215,232,0.5); color:#67D7E8; }
   .list-items li .nm{
     flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;
     font-family: inherit, 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji',
@@ -507,6 +532,13 @@
       <input type="text" id="listSearch" placeholder="카메라 이름 검색">
       <button class="panel-close" id="listClose">✕</button>
     </div>
+    <div class="list-category-title">카테고리</div>
+    <div class="list-category-filters" id="categoryFilters">
+      <button type="button" data-category="all" class="active">전체</button>
+      <button type="button" data-category="general">일반 카메라</button>
+      <button type="button" data-category="kbs">KBS 재난포털</button>
+      <button type="button" data-category="seafog">해무관측소</button>
+    </div>
     <div class="list-filters" id="listFilters">
       <button type="button" data-filter="all" class="active">전체</button>
       <button type="button" data-filter="없음">없음</button>
@@ -587,8 +619,18 @@
       <div style="font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4">목록 상단 지역 필터에 걸립니다. 비우면 이름 키워드로만 매칭됩니다.</div>
     </div>
     <div class="field">
+      <label>카메라 카테고리</label>
+      <select id="fCategory">
+        <option value="auto">주소에서 자동 감지</option>
+        <option value="general">일반 카메라</option>
+        <option value="kbs">KBS 재난포털</option>
+        <option value="seafog">해무관측소</option>
+      </select>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.4">KBS·해무관측소 주소는 자동 분류됩니다. 필요하면 카테고리를 직접 지정할 수 있습니다.</div>
+    </div>
+    <div class="field">
       <label>영상 링크</label>
-      <input type="text" id="fUrl" placeholder="유튜브 / live-redirect / .m3u8 직접 주소">
+      <input type="text" id="fUrl" placeholder="유튜브 / live-redirect / HLS·MP4 / KBS cctvRequest 주소">
       <div class="err" id="fUrlErr">링크를 인식하지 못했어요.</div>
     </div>
     <div class="field">
@@ -1463,26 +1505,6 @@
     document.getElementById('videoWrap').innerHTML = '';
   }
 
-  // 218.148.169.194:1935 CCTV 원본 주소는 Worker HTTPS 경로로 자동 변환한다.
-  // Firestore에는 사용자가 입력한 원본 주소를 그대로 보존하고, 재생 요청에만 변환 URL을 사용한다.
-  const SPECIAL_TCP_HLS_WORKER_ORIGIN = 'https://utic-cctv-proxy.soop-proxy.workers.dev';
-  const SPECIAL_TCP_HLS_ALLOWED_IDS = new Set(['64', '68']);
-
-  function getCctvPlaybackUrl(value) {
-    const raw = String(value || '').trim();
-    if (!raw) return raw;
-    try {
-      const u = new URL(raw, location.href);
-      if (u.hostname === '218.148.169.194' && u.port === '1935') {
-        const m = u.pathname.match(/^\/live\/(\d+)\.stream\/chunklist_[^/]+\.m3u8$/i);
-        if (m && SPECIAL_TCP_HLS_ALLOWED_IDS.has(m[1])) {
-          return `${SPECIAL_TCP_HLS_WORKER_ORIGIN}/special-cctv/${m[1]}.m3u8`;
-        }
-      }
-    } catch (_) {}
-    return raw;
-  }
-
   // URL 종류 판별: HLS와 일반 동영상 파일은 video로, 일반 웹페이지는 iframe으로 표시한다.
   function getExternalUrlType(value) {
     try {
@@ -1583,15 +1605,16 @@
     hint.classList.add('hidden');
 
     // .m3u8 직접 주소는 live-redirect/YouTube ID 해석 없이 HLS 플레이어로 재생한다.
-    const originalDirectUrl = String(cam.externalUrl || '').trim();
-    const directHlsUrl = getCctvPlaybackUrl(originalDirectUrl);
+    const storedDirectUrl = String(cam.externalUrl || '').trim();
+    const workerPlaybackUrl = getAutoWorkerPlaybackUrl(storedDirectUrl);
+    const directHlsUrl = workerPlaybackUrl || storedDirectUrl;
     const externalType = getExternalUrlType(directHlsUrl);
     if (directHlsUrl && !isResolverUrl(directHlsUrl)) {
       const openYtBtn = document.getElementById('openYtBtn');
       if (openYtBtn) openYtBtn.style.display = 'none';
       refreshBtn.style.display = 'none'; // 직접 스트림에는 YouTube ID 갱신이 필요 없음
       openTabBtn.href = directHlsUrl;
-      panelSrc.textContent = externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL'));
+      panelSrc.textContent = workerPlaybackUrl ? 'source: auto-detected stream (Cloudflare Worker)' : (externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL')));
       setPanelYtMeta(null);
       if (panelYtTitleEl) panelYtTitleEl.style.display = 'none';
       setPanelViewers(null);
@@ -2384,6 +2407,44 @@
     return value.includes('nakdongriver.go.kr') || value.includes('cctvlo.nakdongriver');
   }
 
+  // 공통 자동 주소 판별기:
+  // - KBS cctvRequest URL: 카메라별 API URL을 Worker에 전달해 매일 바뀌는 토큰 자동 갱신
+  // - KBS 토큰 포함 HLS URL: 9991은 자동 갱신, 그 외 ID는 현재 토큰으로 Worker 프록시
+  // - 218.148.169.194:1935 chunklist HLS: ID/파일명이 달라도 Worker TCP 프록시로 자동 연결
+  const KBS_AUTO_WORKER_ORIGIN = 'https://utic-cctv-proxy.soop-proxy.workers.dev';
+  function getAutoWorkerPlaybackUrl(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    try {
+      const u = new URL(raw, location.href);
+      const host = u.hostname.toLowerCase();
+
+      if (host === 'kbsapi.loomex.net') {
+        const m = u.pathname.match(/^\/v1\/api\/cctvRequest\/(\d+)\//i);
+        if (!m) return '';
+        const id = m[1];
+        return `${KBS_AUTO_WORKER_ORIGIN}/kbs/${id}.m3u8?api=${encodeURIComponent(u.toString())}`;
+      }
+
+      if (host === 'kbscctv-cache.loomex.net' || host === 'kakaocctv-cache.loomex.net') {
+        const m = u.pathname.match(/\/_definst_\/(\d+)_low\.stream\/playlist\.m3u8$/i);
+        if (!m) return '';
+        const id = m[1];
+        if (id === '9991') return `${KBS_AUTO_WORKER_ORIGIN}/kbs/9991.m3u8`;
+        return `${KBS_AUTO_WORKER_ORIGIN}/kbs/direct.m3u8?u=${encodeURIComponent(u.toString())}`;
+      }
+
+      if (host === '218.148.169.194' && u.protocol === 'http:' && u.port === '1935' &&
+          /^\/live\/\d+\.stream\/chunklist_[A-Za-z0-9_-]+\.m3u8$/i.test(u.pathname)) {
+        return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(u.toString())}`;
+      }
+
+      return '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   // KBS 재난 포털에서 사용하는 두 가지 주소 패턴을 판별한다.
   // 1) kbscctv.loomex.net:12903/meteorological/.../playlist.m3u8
   // 2) kakaocctv-cache.loomex.net/lowStream/.../playlist.m3u8
@@ -2395,13 +2456,49 @@
     value = value.replace(/&amp;/gi, '&').toLowerCase();
     return value.includes('kbscctv.loomex.net')
       || value.includes('kbscctv-cache.loomex.net')
-      || value.includes('kakaocctv-cache.loomex.net');
+      || value.includes('kakaocctv-cache.loomex.net')
+      || value.includes('kbsapi.loomex.net')
+      || /utic-cctv-proxy\.soop-proxy\.workers\.dev\/kbs\/\d+\.m3u8/i.test(value);
+  }
+
+  // 해무관측소(KHOA) 직접 HLS 주소 자동 판별.
+  function isSeaFogCctvUrl(url) {
+    let value = String(url || '').trim();
+    if (!value) return false;
+    try { value = decodeURIComponent(value); } catch (_) {}
+    value = value.replace(/&amp;/gi, '&').toLowerCase();
+    return value.includes('khoa.go.kr/seafog/') || value.includes('/seafog/');
+  }
+
+  // 카메라 URL 및 사용자가 지정한 카테고리로 목록 분류.
+  function getCamCategory(cam) {
+    const selected = String(cam?.category || '').toLowerCase();
+    if (['general', 'kbs', 'seafog'].includes(selected)) return selected;
+    const url = cam?.externalUrl || cam?.url || cam?.streamUrl || cam?.videoUrl || '';
+    if (isKbsDisasterCctvUrl(url)) return 'kbs';
+    if (isSeaFogCctvUrl(url)) return 'seafog';
+    return 'general';
   }
 
   // 사용자가 일반 카메라 추가 기능으로 등록한 KBS 재난 포털 캠만 판별한다.
   function isKbsDisasterCam(cam) {
-    const url = cam?.externalUrl || cam?.url || cam?.streamUrl || cam?.videoUrl || '';
-    return isKbsDisasterCctvUrl(url);
+    return getCamCategory(cam) === 'kbs';
+  }
+
+  function isSeaFogCam(cam) {
+    return getCamCategory(cam) === 'seafog';
+  }
+
+  const CAM_CATEGORY_META = Object.freeze({
+    general: { title: '일반 카메라', className: 'general' },
+    kbs: { title: 'KBS 재난포털', className: 'kbs' },
+    seafog: { title: '해무관측소', className: 'seafog' },
+  });
+
+  function inferCamCategoryFromUrl(url) {
+    if (isKbsDisasterCctvUrl(url)) return 'kbs';
+    if (isSeaFogCctvUrl(url)) return 'seafog';
+    return 'general';
   }
 
   function getCctvMarkerClass(url, source, camera) {
@@ -2676,10 +2773,9 @@
     hint.classList.add('hidden');
 
     try {
-      // Firestore에는 원본 URL을 유지하고, 재생 시 1935 CCTV 주소만 Worker HTTPS로 자동 변환한다.
+      // UTIC는 utic_cctv Firestore 문서의 url 필드를 그대로 사용한다.
       // .m3u8은 HLS 플레이어, .mp4 등은 브라우저 기본 비디오 플레이어로 구분한다.
-      const originalStreamUrl = String(c.cctvurl || '').trim();
-      let streamUrl = getCctvPlaybackUrl(originalStreamUrl);
+      let streamUrl = String(c.cctvurl || '').trim();
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
       if (!streamUrl) {
         videoWrap.innerHTML = '<div class="video-state">등록된 스트림 URL이 없습니다</div>';
@@ -3396,6 +3492,7 @@
   }
 
   let activeListFilters = new Set();
+  let activeCategoryFilter = 'all';
 
   const LIST_FILTERS = {
     '없음': (c) => !c.region && !c.city,
@@ -3455,6 +3552,17 @@
     return false;
   }
 
+  function matchCategoryFilter(c) {
+    return activeCategoryFilter === 'all' || getCamCategory(c) === activeCategoryFilter;
+  }
+
+  function syncCategoryChips() {
+    document.querySelectorAll('#categoryFilters button').forEach(button => {
+      button.classList.toggle('active', (button.dataset.category || 'all') === activeCategoryFilter);
+    });
+  }
+  syncCategoryChips();
+
   function syncFilterChips() {
     const isAll = activeListFilters.size === 0;
     document.querySelectorAll('#listFilters button').forEach(b => {
@@ -3469,7 +3577,7 @@
     closeListHoverPreview();
     listItems.innerHTML = '';
     const filtered = cams.filter(c => {
-      if (!matchListFilter(c)) return false;
+      if (!matchListFilter(c) || !matchCategoryFilter(c)) return false;
       if (!q) return true;
       return c.name.toLowerCase().includes(q) || (c.region || '').toLowerCase().includes(q);
     });
@@ -3509,24 +3617,25 @@
       return vb - va;
     });
 
-    // 일반 카메라와 KBS 재난 포털 캠을 별도 구역으로 묶되, 각 구역의 기존 정렬은 유지한다.
-    const regularSorted = sorted.filter(c => !isKbsDisasterCam(c));
-    const kbsSorted = sorted.filter(c => isKbsDisasterCam(c));
-    const displaySorted = [...regularSorted, ...kbsSorted];
-    let kbsDividerAdded = false;
+    // 카테고리별로 구역을 나누고, 각 구역 안에서는 기존 시청자 수/오프라인 정렬을 유지한다.
+    const categoryOrder = ['general', 'kbs', 'seafog'];
+    const displaySorted = categoryOrder.flatMap(category => sorted.filter(c => getCamCategory(c) === category));
+    let lastCategory = null;
 
     for (const c of displaySorted) {
-      const isKbsCam = isKbsDisasterCam(c);
-      if (isKbsCam && !kbsDividerAdded) {
+      const category = getCamCategory(c);
+      const categoryMeta = CAM_CATEGORY_META[category] || CAM_CATEGORY_META.general;
+      if (category !== lastCategory) {
         const divider = document.createElement('li');
-        divider.className = 'list-section-divider';
-        divider.setAttribute('aria-label', 'KBS 재난 포털 카메라 구역');
-        divider.innerHTML = '<span>KBS 재난 포털</span>';
+        divider.className = `list-section-divider ${categoryMeta.className}`;
+        divider.setAttribute('aria-label', `${categoryMeta.title} 카메라 구역`);
+        divider.innerHTML = `<span>${categoryMeta.title}</span>`;
         listItems.appendChild(divider);
-        kbsDividerAdded = true;
+        lastCategory = category;
       }
       const li = document.createElement('li');
-      if (isKbsCam) li.classList.add('kbs-disaster');
+      if (category === 'kbs') li.classList.add('kbs-disaster');
+      if (category === 'seafog') li.classList.add('seafog');
       const vid = getStoredVideoId(c);
       const resolveStatus = vid ? null : getResolveStatus(c);
       const liveState = vid ? getLiveState(vid) : null;
@@ -3620,6 +3729,14 @@
     if (missing.length) runResolveQueue(missing);
   }
 
+  document.getElementById('categoryFilters').addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-category]');
+    if (!button) return;
+    activeCategoryFilter = button.dataset.category || 'all';
+    syncCategoryChips();
+    renderList(listSearch.value);
+  });
+
   document.getElementById('listFilters').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-filter]');
     if (!btn) return;
@@ -3681,6 +3798,7 @@
     document.getElementById('fName').value = '';
     document.getElementById('fRegion').value = '';
     document.getElementById('fCity').value = '';
+    document.getElementById('fCategory').value = 'auto';
     document.getElementById('fUrl').value = '';
     document.getElementById('fForceVideoId').value = '';
     document.getElementById('fDaily').checked = false;
@@ -3722,6 +3840,7 @@
     document.getElementById('fName').value = cam.name || '';
     document.getElementById('fRegion').value = inferRegion(cam) || '';
     document.getElementById('fCity').value = inferCity(cam) || '';
+    document.getElementById('fCategory').value = cam.category || 'auto';
     document.getElementById('fUrl').value = cam.externalUrl || '';
     document.getElementById('fForceVideoId').value = cam.videoId || '';
     document.getElementById('fDaily').checked = !!cam.daily;
@@ -3764,6 +3883,8 @@
     }
 
     let camData = { name, lat, lng, desc };
+    const chosenCategory = document.getElementById('fCategory')?.value || 'auto';
+    camData.category = chosenCategory === 'auto' ? inferCamCategoryFromUrl(urlRaw) : chosenCategory;
     if (/^https?:\/\//i.test(urlRaw)) {
       camData.externalUrl = urlRaw;
     } else if (urlRaw && !vidFromUrl && !forceId) {
@@ -3831,6 +3952,7 @@
         target.lat = camData.lat;
         target.lng = camData.lng;
         target.desc = camData.desc;
+        target.category = camData.category || 'general';
         if (camData.region) target.region = camData.region;
         else delete target.region;
         if (camData.city) target.city = camData.city;
