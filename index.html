@@ -572,9 +572,13 @@
   <div class="video-footer" id="videoFooter">
     <span class="viewers-label" id="panelViewers"></span>
     <div class="footer-actions">
-      <label class="ctrl-label">
-        <input type="checkbox" id="ctrlToggle" checked>
-        컨트롤러
+      <label class="ctrl-label" id="directCtrlLabel" style="display:none">
+        <input type="checkbox" id="directCtrlToggle">
+        직접 영상
+      </label>
+      <label class="ctrl-label" id="youtubeCtrlLabel" style="display:none">
+        <input type="checkbox" id="youtubeCtrlToggle" checked>
+        YouTube
       </label>
       <button type="button" class="btn-refresh" id="panelRefreshBtn" style="display:none">ID 갱신</button>
       <a id="openTabBtn" href="#" target="_blank" rel="noopener noreferrer">새 탭에서 열기 ↗</a>
@@ -1543,6 +1547,7 @@
   }
 
   function renderOfflineUI(cam) {
+    setControllerToggleMode('none');
     const videoWrap = document.getElementById('videoWrap');
     const panelSrc = document.getElementById('panelSrc');
     const st = getResolveStatus(cam);
@@ -1562,15 +1567,29 @@
     setPanelCacheInfo(cam);
   }
 
-  // 모바일에서는 HLS 재생에 한해 브라우저 기본 컨트롤러를 숨긴다.
-  // MP4/WebM 및 YouTube 등 다른 재생 유형은 기존 컨트롤 표시 설정을 유지한다.
+  // 모바일 UTIC HLS 등 기존 스트림은 컨트롤러를 계속 숨긴다.
+  // 직접 추가한 외부 URL은 별도 허용 옵션을 주어 체크박스로 컨트롤 표시를 전환한다.
   function isMobilePlaybackViewport() {
     return !!(window.matchMedia && window.matchMedia('(max-width: 719px), (pointer: coarse)').matches);
   }
-  function shouldShowNativeControls(streamType, userPreference = true) {
-    if (streamType === 'hls' && isMobilePlaybackViewport()) return false;
+  function shouldShowNativeControls(streamType, userPreference = true, allowMobileHlsControls = false) {
+    if (streamType === 'hls' && isMobilePlaybackViewport() && !allowMobileHlsControls) return false;
     return userPreference !== false;
   }
+
+  // 직접 입력한 영상과 YouTube는 서로 다른 컨트롤러 설정을 사용한다.
+  function setControllerToggleMode(mode) {
+    const directLabel = document.getElementById('directCtrlLabel');
+    const youtubeLabel = document.getElementById('youtubeCtrlLabel');
+    if (directLabel) directLabel.style.display = mode === 'direct' ? 'flex' : 'none';
+    if (youtubeLabel) youtubeLabel.style.display = mode === 'youtube' ? 'flex' : 'none';
+  }
+
+  // 직접 영상 컨트롤러는 페이지 첫 진입 시 모바일에서 기본 해제,
+  // 데스크톱에서는 기존 기본값(표시)을 유지한다. 사용자가 바꾼 값은
+  // 카메라를 바꿔도 현재 페이지 세션 동안 유지한다.
+  const directCtrlToggle = document.getElementById('directCtrlToggle');
+  if (directCtrlToggle) directCtrlToggle.checked = !isMobilePlaybackViewport();
 
   const FAST_LIVE_HLS_CONFIG = {
     enableWorker: true,
@@ -1587,6 +1606,7 @@
   };
 
   async function openCam(cam, marker) {
+    setControllerToggleMode('none');
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
     marker?.getElement()?.classList.add('active');
@@ -1650,7 +1670,12 @@
       setPanelViewers(null);
       setPanelCacheInfo(null);
 
-      const showControls = document.getElementById('ctrlToggle')?.checked !== false;
+      if (externalType === 'hls' || externalType === 'video') {
+        setControllerToggleMode('direct');
+      } else {
+        setControllerToggleMode('none');
+      }
+      const showControls = document.getElementById('directCtrlToggle')?.checked === true;
       if (externalType === 'unsupported') {
         videoWrap.innerHTML = '<div class="video-state"><div>지원하지 않는 주소 형식</div><small>브라우저에서 접근 가능한 HTTP 또는 HTTPS 주소를 입력해 주세요. RTSP 등은 별도 변환/중계 서버가 필요합니다.</small></div>';
         return;
@@ -1666,7 +1691,9 @@
 
       const video = document.getElementById('directHlsVideo');
       const state = document.getElementById('directHlsState');
-      video.controls = shouldShowNativeControls(externalType, showControls);
+      // 직접 추가한 HLS/MP4 주소는 모바일에서도 체크박스로 컨트롤을 켜고 끌 수 있다.
+      video.dataset.directAddressControls = 'true';
+      video.controls = shouldShowNativeControls(externalType, showControls, true);
       video.muted = true;
 
       const showPlaybackError = (message) => {
@@ -1759,7 +1786,8 @@
         || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 
       const muteParam = isMobile ? 1 : 0;
-      const showControls = document.getElementById('ctrlToggle')?.checked !== false ? 1 : 0;
+      setControllerToggleMode('youtube');
+      const showControls = document.getElementById('youtubeCtrlToggle')?.checked !== false ? 1 : 0;
 
       videoWrap.innerHTML =
         `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}&origin=${encodeURIComponent(location.origin)}"
@@ -1824,6 +1852,7 @@
         // 강제 videoId 캠은 영상은 그대로 두고 라벨만 표시
       });
     } else {
+      setControllerToggleMode('none');
       videoWrap.innerHTML = '<div class="video-state">재생 정보 없음</div>';
       videoFooter.style.display = 'none';
       panelSrc.textContent = '';
@@ -1832,10 +1861,27 @@
     }
   }
 
-  document.getElementById('ctrlToggle')?.addEventListener('change', () => {
-    if (activeCamForPanel) {
-      const marker = camMarkers.get(activeCamForPanel);
-      openCam(activeCamForPanel, marker);
+  // 직접 영상 컨트롤러: 현재 직접 추가된 video 요소에만 즉시 반영하며 재생을 재시작하지 않는다.
+  document.getElementById('directCtrlToggle')?.addEventListener('change', (event) => {
+    const directVideo = document.querySelector('#videoWrap video[data-direct-address-controls="true"]');
+    if (directVideo) {
+      directVideo.controls = !!event.currentTarget.checked;
+    }
+  });
+
+  // YouTube 컨트롤러: YouTube iframe의 controls 매개변수만 변경한다.
+  // 직접 추가 영상의 video 요소나 체크 상태에는 손대지 않는다.
+  document.getElementById('youtubeCtrlToggle')?.addEventListener('change', (event) => {
+    const iframe = document.querySelector('#videoWrap iframe');
+    if (!iframe) return;
+
+    try {
+      const iframeUrl = new URL(iframe.src, location.href);
+      if (!/(^|\.)youtube\.com$/i.test(iframeUrl.hostname) || !iframeUrl.pathname.startsWith('/embed/')) return;
+      iframeUrl.searchParams.set('controls', event.currentTarget.checked ? '1' : '0');
+      iframe.src = iframeUrl.toString();
+    } catch (error) {
+      console.warn('[YouTube controls] 컨트롤 설정을 변경하지 못했습니다:', error);
     }
   });
 
@@ -3007,6 +3053,7 @@
     setLiveBadge(null);
     setPanelCacheInfo(null);
     document.getElementById('videoFooter').style.display = 'none';
+    setControllerToggleMode('none');
     document.getElementById('panelTitle').textContent = c.cctvname || 'CCTV';
     const delBtn = document.getElementById('panelDeleteBtn');
     if (delBtn) delBtn.style.display = 'none';
