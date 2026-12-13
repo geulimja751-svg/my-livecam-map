@@ -1644,7 +1644,7 @@
       if (openYtBtn) openYtBtn.style.display = 'none';
       refreshBtn.style.display = 'none'; // 직접 스트림에는 YouTube ID 갱신이 필요 없음
       openTabBtn.href = directHlsUrl;
-      panelSrc.textContent = workerPlaybackUrl ? 'source: provider-specific Cloudflare proxy' : (isKbsMeteorologicalDirectUrl(storedDirectUrl) ? 'source: direct KBS meteorological HLS (no Worker)' : (corsFallbackUrl ? 'source: direct HLS (KHOA fallback proxy enabled)' : (externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL')))));
+      panelSrc.textContent = workerPlaybackUrl ? 'source: provider-specific Cloudflare proxy' : (isKbsMeteorologicalDirectUrl(storedDirectUrl) ? 'source: direct KBS meteorological HLS (Worker fallback enabled)' : (corsFallbackUrl ? 'source: direct HLS (KHOA fallback proxy enabled)' : (externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL')))));
       setPanelYtMeta(null);
       if (panelYtTitleEl) panelYtTitleEl.style.display = 'none';
       setPanelViewers(null);
@@ -2406,8 +2406,8 @@
     return value.includes('nakdongriver.go.kr') || value.includes('cctvlo.nakdongriver');
   }
 
-  // KBS 기상관측 CCTV(:12903)는 원본 서버 직접 연결 대상이다.
-  // 이 주소는 Worker 프록시로 보내지 않고, 원본 HLS 서버에 직접 요청한다.
+  // KBS 기상관측 CCTV(:12903)는 원본 서버 직접 연결을 먼저 시도한다.
+  // 직접 재생이 반복 실패하면 getHlsCorsFallbackUrl()이 돌려주는 Worker 경로로 한 번 전환한다.
   function isKbsMeteorologicalDirectUrl(value) {
     try {
       const u = new URL(String(value || '').trim(), location.href);
@@ -2432,7 +2432,7 @@
       const u = new URL(raw, location.href);
       const host = u.hostname.toLowerCase();
 
-      // kbscctv.loomex.net:12903/meteorological 주소는 무조건 원본 직접 연결.
+      // kbscctv.loomex.net:12903/meteorological 주소는 원본 직접 연결을 먼저 시도한다.
       if (isKbsMeteorologicalDirectUrl(raw)) return '';
 
       if (host === 'kbsapi.loomex.net') {
@@ -2501,25 +2501,26 @@
     }
   }
 
-  // KHOA 해무관측소는 기본적으로 원본 주소를 직접 재생한다.
-  // 브라우저 CORS/네트워크 오류가 날 때만 이 URL로 한 번 재시도한다.
+  // 직접 재생이 실패할 때만 쓰는 Worker 폴백 주소.
+  // - KHOA 해무관측소: CORS/네트워크 오류 시
+  // - KBS 기상 CCTV(:12903): 직접 재생이 반복 실패할 때
   function getHlsCorsFallbackUrl(value) {
     const raw = String(value || '').trim();
     if (!raw) return '';
     try {
       const u = new URL(raw, location.href);
-  
+
       // KHOA 해무관측소: 직접 실패 시에만 Worker 경유
       if (u.hostname.toLowerCase() === 'www.khoa.go.kr' && u.protocol === 'https:' &&
           /^\/SEAFOG\/[A-Za-z0-9_-]{8,128}\/hls\/khoa\/SeaFog_[A-Za-z0-9_-]{2,64}\/s\.m3u8$/i.test(u.pathname)) {
         return `${KBS_AUTO_WORKER_ORIGIN}/khoa-seafog.m3u8?u=${encodeURIComponent(u.toString())}`;
       }
-  
+
       // KBS 기상 CCTV(:12903): 직접 재생이 반복 실패할 때만 Worker 경유
       if (isKbsMeteorologicalDirectUrl(raw)) {
         return `${KBS_AUTO_WORKER_ORIGIN}/kbs-weather.m3u8?u=${encodeURIComponent(u.toString())}`;
       }
-  
+
       return '';
     } catch (_) {
       return '';
@@ -2527,7 +2528,7 @@
   }
 
   // HLS 재생 순서: Safari/iOS는 네이티브 HLS 우선, Chrome/Whale 등은 HLS.js.
-  // KBS :12903 기상 CCTV는 원본 직접 연결을 유지하고 별도 안정화 설정/재시도를 사용한다.
+  // KBS :12903 기상 CCTV는 원본 직접 연결 → 반복 실패 시 Worker 폴백.
   // KHOA 해무관측소는 원본을 먼저 시도하고 실패할 때만 Worker로 한 번 전환한다.
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
@@ -2536,7 +2537,7 @@
       state?.remove();
       video.play().catch(() => {});
     };
-  
+
     // Native HLS를 지원하는 Safari/iOS에서는 HLS.js를 사용하지 않는다.
     if (video.canPlayType('application/vnd.apple.mpegurl')) {
       let fallbackUsedNative = false;
@@ -2556,12 +2557,12 @@
       video.load();
       return;
     }
-  
+
     if (!(window.Hls && Hls.isSupported())) {
       onFailure('이 브라우저는 HLS 재생을 지원하지 않습니다.');
       return;
     }
-  
+
     const directKbsWeather = isKbsMeteorologicalDirectUrl(primaryUrl);
     let fallbackUsed = false;
     let onFallback = false;        // 현재 Worker 폴백 주소를 재생 중인지
@@ -2569,7 +2570,7 @@
     let fallbackRecoveries = 0;    // KBS 폴백 구간 재시도 횟수
     let mediaRecoveries = 0;
     let retryTimer = null;
-  
+
     // KBS :12903 서버는 playlist 재요청 때 gzip 본문 일부만 206으로 돌려주는 경우가 있다.
     // (ERR_CONTENT_DECODING_FAILED) → playlist 요청마다 URL을 바꿔 브라우저 캐시 이어받기를 피한다.
     const BaseLoader = window.Hls && Hls.DefaultConfig && Hls.DefaultConfig.loader;
@@ -2583,7 +2584,7 @@
         super.load(context, config, callbacks);
       }
     } : null;
-  
+
     // KBS :12903 기상 CCTV는 일반 10초 HLS이므로 공격적인 저지연 설정을 쓰지 않는다.
     const directKbsConfig = {
       enableWorker: true,
@@ -2609,18 +2610,18 @@
       levelLoadingRetryDelay: 1000,
       levelLoadingMaxRetryTimeout: 8000
     };
-  
+
     const buildConfig = () => {
       if (!directKbsWeather) return FAST_LIVE_HLS_CONFIG;
       if (onFallback || !NoCachePlaylistLoader) return directKbsConfig;
       return { ...directKbsConfig, pLoader: NoCachePlaylistLoader };
     };
-  
+
     const destroyHls = (hls) => {
       try { hls.destroy(); } catch (_) {}
       if (activeHls === hls) activeHls = null;
     };
-  
+
     const start = (sourceUrl) => {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
       const hls = new Hls(buildConfig());
@@ -2628,17 +2629,17 @@
       hls.loadSource(sourceUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, onReady);
-  
+
       const switchToFallback = () => {
         fallbackUsed = true;
         onFallback = true;
         destroyHls(hls);
         start(fallbackUrl);
       };
-  
+
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal || !isCurrentSafe() || activeHls !== hls) return;
-  
+
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           // 1) KBS 기상 CCTV 직접 연결: 먼저 재시작, 그래도 안 되면 Worker 폴백
           if (directKbsWeather && !onFallback) {
@@ -2661,7 +2662,7 @@
             destroyHls(hls);
             return;
           }
-  
+
           // 2) KBS 폴백(Worker) 구간: 제한된 횟수만 재시도
           if (directKbsWeather && onFallback) {
             if (fallbackRecoveries < 5) {
@@ -2673,8 +2674,8 @@
             }
             return;
           }
-  
-          // 3) 그 외(KHOA 등): 기존 동작 유지 — 직접 실패 시 폴백 한 번, 이후 재시도
+
+          // 3) 그 외(KHOA 등): 직접 실패 시 폴백 한 번, 이후 재시도
           if (!fallbackUsed && fallbackUrl && fallbackUrl !== primaryUrl) {
             switchToFallback();
             return;
@@ -2694,99 +2695,7 @@
         }
       });
     };
-  
-    start(primaryUrl);
-  }
 
-    if (!(window.Hls && Hls.isSupported())) {
-      onFailure('이 브라우저는 HLS 재생을 지원하지 않습니다.');
-      return;
-    }
-
-    let fallbackUsed = false;
-    const directKbsWeather = isKbsMeteorologicalDirectUrl(primaryUrl);
-    // KBS :12903 기상 CCTV는 일반 10초 HLS이므로 공격적인 저지연 설정을 적용하지 않는다.
-    // 이전 공통 FAST 설정(liveSyncDurationCount=1, prefetch, 8초 버퍼)이 이 서버의
-    // 간헐적인 206 응답과 맞물려 재생 시작 실패를 키울 수 있어 해당 소스에만 보수 설정을 사용한다.
-    const hlsConfig = directKbsWeather ? {
-      enableWorker: true,
-      lowLatencyMode: false,
-      liveSyncDurationCount: 2,
-      liveMaxLatencyDurationCount: 6,
-      initialLiveManifestSize: 1,
-      startFragPrefetch: false,
-      maxBufferLength: 20,
-      maxMaxBufferLength: 40,
-      backBufferLength: 30,
-      maxBufferHole: 0.5,
-      manifestLoadingTimeOut: 18000,
-      manifestLoadingMaxRetry: 6,
-      manifestLoadingRetryDelay: 1000,
-      manifestLoadingMaxRetryTimeout: 8000,
-      fragLoadingTimeOut: 20000,
-      fragLoadingMaxRetry: 6,
-      fragLoadingRetryDelay: 1000,
-      fragLoadingMaxRetryTimeout: 8000,
-      levelLoadingTimeOut: 18000,
-      levelLoadingMaxRetry: 5,
-      levelLoadingRetryDelay: 1000,
-      levelLoadingMaxRetryTimeout: 8000
-    } : FAST_LIVE_HLS_CONFIG;
-    let networkRecoveries = 0;
-    let mediaRecoveries = 0;
-    let retryTimer = null;
-    const start = (sourceUrl) => {
-      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
-      const hls = new Hls(hlsConfig);
-      activeHls = hls;
-      hls.loadSource(sourceUrl);
-      hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, onReady);
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (!data.fatal || !isCurrentSafe() || activeHls !== hls) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-          if (!fallbackUsed && fallbackUrl && fallbackUrl !== primaryUrl) {
-            fallbackUsed = true;
-            try { hls.destroy(); } catch (_) {}
-            if (activeHls === hls) activeHls = null;
-            start(fallbackUrl);
-            return;
-          }
-          // KBS 기상 CCTV는 원본 직접 연결을 유지하되, 치명적 네트워크 오류 때
-          // HLS 인스턴스를 재시작해 manifest 요청을 새로 만든다. 다른 스트림은 기존 재시도 유지.
-          if (directKbsWeather && networkRecoveries < 3) {
-            networkRecoveries++;
-            try { hls.destroy(); } catch (_) {}
-            if (activeHls === hls) activeHls = null;
-            const retryUrl = new URL(primaryUrl);
-            retryUrl.searchParams.set('_livecam_retry', String(Date.now()));
-            retryTimer = window.__liveCamHlsRetryTimer = setTimeout(() => {
-              window.__liveCamHlsRetryTimer = null;
-              if (isCurrentSafe() && !activeHls) start(retryUrl.toString());
-            }, 700 * networkRecoveries);
-          } else if (directKbsWeather) {
-            onFailure('KBS 기상 CCTV 원본 연결이 반복 실패했습니다. 잠시 후 다시 열어 주세요.');
-            try { hls.destroy(); } catch (_) {}
-            if (activeHls === hls) activeHls = null;
-          } else {
-            hls.startLoad();
-          }
-        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          if (directKbsWeather && mediaRecoveries >= 2) {
-            onFailure('KBS 기상 CCTV 영상 디코딩이 반복 실패했습니다. 다시 열어 주세요.');
-            try { hls.destroy(); } catch (_) {}
-            if (activeHls === hls) activeHls = null;
-          } else {
-            mediaRecoveries++;
-            hls.recoverMediaError();
-          }
-        } else {
-          onFailure(data.details || data.type || '알 수 없는 HLS 오류');
-          try { hls.destroy(); } catch (_) {}
-          if (activeHls === hls) activeHls = null;
-        }
-      });
-    };
     start(primaryUrl);
   }
 
