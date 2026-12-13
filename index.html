@@ -1557,6 +1557,30 @@
     setPanelCacheInfo(cam);
   }
 
+  // 모바일에서는 HLS 재생에 한해 브라우저 기본 컨트롤러를 숨긴다.
+  // MP4/WebM 및 YouTube 등 다른 재생 유형은 기존 컨트롤 표시 설정을 유지한다.
+  function isMobilePlaybackViewport() {
+    return !!(window.matchMedia && window.matchMedia('(max-width: 719px), (pointer: coarse)').matches);
+  }
+  function shouldShowNativeControls(streamType, userPreference = true) {
+    if (streamType === 'hls' && isMobilePlaybackViewport()) return false;
+    return userPreference !== false;
+  }
+
+  const FAST_LIVE_HLS_CONFIG = {
+    enableWorker: true,
+    lowLatencyMode: true,
+    // 10~12초짜리 HLS 조각에서 기본 3조각 대기 대신 1조각 뒤부터 시작해 초기 지연을 줄인다.
+    liveSyncDurationCount: 1,
+    liveMaxLatencyDurationCount: 4,
+    initialLiveManifestSize: 1,
+    startFragPrefetch: true,
+    maxBufferLength: 8,
+    maxMaxBufferLength: 20,
+    backBufferLength: 15,
+    maxBufferHole: 0.3
+  };
+
   async function openCam(cam, marker) {
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
@@ -1636,7 +1660,7 @@
 
       const video = document.getElementById('directHlsVideo');
       const state = document.getElementById('directHlsState');
-      video.controls = showControls;
+      video.controls = shouldShowNativeControls(externalType, showControls);
       video.muted = true;
 
       const showPlaybackError = (message) => {
@@ -1654,11 +1678,7 @@
       }
 
       if (window.Hls && Hls.isSupported()) {
-        const hls = new Hls({
-          enableWorker: true,
-          lowLatencyMode: true,
-          backBufferLength: 30
-        });
+        const hls = new Hls(FAST_LIVE_HLS_CONFIG);
         activeHls = hls;
         hls.loadSource(directHlsUrl);
         hls.attachMedia(video);
@@ -2427,11 +2447,45 @@
       }
 
       if (host === 'kbscctv-cache.loomex.net' || host === 'kakaocctv-cache.loomex.net') {
-        const m = u.pathname.match(/\/_definst_\/(\d+)_low\.stream\/playlist\.m3u8$/i);
-        if (!m) return '';
-        const id = m[1];
-        if (id === '9991') return `${KBS_AUTO_WORKER_ORIGIN}/kbs/9991.m3u8`;
-        return `${KBS_AUTO_WORKER_ORIGIN}/kbs/direct.m3u8?u=${encodeURIComponent(u.toString())}`;
+        // 표준 KBS playlist.m3u8 주소
+        const playlistMatch = u.pathname.match(/^\/lowStream\/_definst_\/(\d+)_low\.stream\/playlist\.m3u8$/i);
+        if (playlistMatch) {
+          const id = playlistMatch[1];
+          if (id === '9991') return `${KBS_AUTO_WORKER_ORIGIN}/kbs/9991.m3u8`;
+          return `${KBS_AUTO_WORKER_ORIGIN}/kbs/direct.m3u8?u=${encodeURIComponent(u.toString())}`;
+        }
+
+        // KBS 포털에서 전달하는 chunklist_tk<Base64>.m3u8 형식도 지원한다.
+        // tk 뒤의 Base64에는 wowzatokenendtime/starttime/hash 쿼리 문자열이 들어 있다.
+        const chunkMatch = u.pathname.match(/^\/lowStream\/_definst_\/(\d+)_low\.stream\/chunklist_tk([A-Za-z0-9+/_=-]+)\.m3u8$/i);
+        if (chunkMatch) {
+          const id = chunkMatch[1];
+          let encodedToken = chunkMatch[2];
+          try {
+            encodedToken = decodeURIComponent(encodedToken)
+              .replace(/-/g, '+')
+              .replace(/_/g, '/');
+            encodedToken += '='.repeat((4 - encodedToken.length % 4) % 4);
+            const decodedToken = atob(encodedToken);
+            const tokenParams = new URLSearchParams(decodedToken);
+            const endTime = tokenParams.get('wowzatokenendtime');
+            const startTime = tokenParams.get('wowzatokenstarttime');
+            const tokenHash = tokenParams.get('wowzatokenhash');
+            if (!endTime || !startTime || !tokenHash) return '';
+
+            // 직접 프록시용 표준 playlist 주소로 정규화한다.
+            // Worker가 kbscctv-cache를 kakaocctv-cache로 전환하고 하위 TS도 프록시한다.
+            const normalized = new URL(`https://kakaocctv-cache.loomex.net/lowStream/_definst_/${id}_low.stream/playlist.m3u8`);
+            normalized.searchParams.set('wowzatokenendtime', endTime);
+            normalized.searchParams.set('wowzatokenstarttime', startTime);
+            normalized.searchParams.set('wowzatokenhash', tokenHash);
+            if (id === '9991') return `${KBS_AUTO_WORKER_ORIGIN}/kbs/9991.m3u8`;
+            return `${KBS_AUTO_WORKER_ORIGIN}/kbs/direct.m3u8?u=${encodeURIComponent(normalized.toString())}`;
+          } catch (_) {
+            return '';
+          }
+        }
+        return '';
       }
 
       if (host === '218.148.169.194' && u.protocol === 'http:' && u.port === '1935' &&
@@ -2792,10 +2846,10 @@
         return;
       }
 
-      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline controls></video>';
+      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline></video>';
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
-      video.controls = true;
+      video.controls = shouldShowNativeControls(streamType, true);
       video.muted = true;
       video.playsInline = true;
 
@@ -2818,7 +2872,7 @@
       }
 
       if (window.Hls && Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true, lowLatencyMode: true, backBufferLength: 30 });
+        const hls = new Hls(FAST_LIVE_HLS_CONFIG);
         activeHls = hls;
         hls.loadSource(streamUrl);
         hls.attachMedia(video);
