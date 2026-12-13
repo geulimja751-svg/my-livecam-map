@@ -1639,7 +1639,7 @@
       if (openYtBtn) openYtBtn.style.display = 'none';
       refreshBtn.style.display = 'none'; // 직접 스트림에는 YouTube ID 갱신이 필요 없음
       openTabBtn.href = directHlsUrl;
-      panelSrc.textContent = workerPlaybackUrl ? 'source: provider-specific Cloudflare proxy' : (corsFallbackUrl ? 'source: direct HLS (KHOA fallback proxy enabled)' : (externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL'))));
+      panelSrc.textContent = workerPlaybackUrl ? 'source: provider-specific Cloudflare proxy' : (isKbsMeteorologicalDirectUrl(storedDirectUrl) ? 'source: direct KBS meteorological HLS (no Worker)' : (corsFallbackUrl ? 'source: direct HLS (KHOA fallback proxy enabled)' : (externalType === 'hls' ? 'source: direct HLS (.m3u8)' : (externalType === 'video' ? 'source: direct video' : (externalType === 'page' ? 'source: embedded webpage' : 'source: unsupported URL')))));
       setPanelYtMeta(null);
       if (panelYtTitleEl) panelYtTitleEl.style.display = 'none';
       setPanelViewers(null);
@@ -2401,6 +2401,20 @@
     return value.includes('nakdongriver.go.kr') || value.includes('cctvlo.nakdongriver');
   }
 
+  // KBS 기상관측 CCTV(:12903)는 원본 서버 직접 연결 대상이다.
+  // 이 주소는 Worker 프록시로 보내지 않고, 원본 HLS 서버에 직접 요청한다.
+  function isKbsMeteorologicalDirectUrl(value) {
+    try {
+      const u = new URL(String(value || '').trim(), location.href);
+      return u.protocol === 'https:' &&
+        u.hostname.toLowerCase() === 'kbscctv.loomex.net' &&
+        u.port === '12903' &&
+        /^\/meteorological\/_definst_\/\d+_\d+\.stream\/playlist\.m3u8$/i.test(u.pathname);
+    } catch (_) {
+      return false;
+    }
+  }
+
   // 공통 자동 주소 판별기:
   // - KBS cctvRequest URL: 카메라별 API URL을 Worker에 전달해 매일 바뀌는 토큰 자동 갱신
   // - KBS 토큰 포함 HLS URL: 9991은 자동 갱신, 그 외 ID는 현재 토큰으로 Worker 프록시
@@ -2412,6 +2426,9 @@
     try {
       const u = new URL(raw, location.href);
       const host = u.hostname.toLowerCase();
+
+      // kbscctv.loomex.net:12903/meteorological 주소는 무조건 원본 직접 연결.
+      if (isKbsMeteorologicalDirectUrl(raw)) return '';
 
       if (host === 'kbsapi.loomex.net') {
         const m = u.pathname.match(/^\/v1\/api\/cctvRequest\/(\d+)\//i);
@@ -2530,8 +2547,21 @@
     }
 
     let fallbackUsed = false;
+    const directKbsWeather = isKbsMeteorologicalDirectUrl(primaryUrl);
+    const hlsConfig = directKbsWeather ? {
+      ...FAST_LIVE_HLS_CONFIG,
+      // 원본 :12903 서버가 간헐적으로 206 Partial Content / 디코딩 오류를 내므로
+      // 프록시로 우회하지 않고 manifest 요청을 제한적으로 재시도한다.
+      manifestLoadingTimeOut: 12000,
+      manifestLoadingMaxRetry: 4,
+      manifestLoadingRetryDelay: 800,
+      manifestLoadingMaxRetryTimeout: 6000,
+      fragLoadingMaxRetry: 4,
+      fragLoadingRetryDelay: 700,
+      fragLoadingMaxRetryTimeout: 6000
+    } : FAST_LIVE_HLS_CONFIG;
     const start = (sourceUrl) => {
-      const hls = new Hls(FAST_LIVE_HLS_CONFIG);
+      const hls = new Hls(hlsConfig);
       activeHls = hls;
       hls.loadSource(sourceUrl);
       hls.attachMedia(video);
