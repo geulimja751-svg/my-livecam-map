@@ -2539,7 +2539,7 @@
     };
 
     // Native HLS를 지원하는 Safari/iOS에서는 HLS.js를 사용하지 않는다.
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    if (!(window.Hls && Hls.isSupported()) && video.canPlayType('application/vnd.apple.mpegurl')) {
       let fallbackUsedNative = false;
       const onNativeError = () => {
         if (!isCurrentSafe()) return;
