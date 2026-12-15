@@ -1585,11 +1585,47 @@
     if (youtubeLabel) youtubeLabel.style.display = mode === 'youtube' ? 'flex' : 'none';
   }
 
-  // 직접 영상 컨트롤러는 페이지 첫 진입 시 모바일에서 기본 해제,
-  // 데스크톱에서는 기존 기본값(표시)을 유지한다. 사용자가 바꾼 값은
-  // 카메라를 바꿔도 현재 페이지 세션 동안 유지한다.
+  // 직접 영상과 YouTube 컨트롤러 설정은 서로 다른 키로 저장한다.
+  // 브라우저/기기별 localStorage에 저장되며, 다음 방문에도 마지막 설정을 복원한다.
+  const DIRECT_CTRL_STORAGE_KEY = 'livecam-direct-controller-enabled-v1';
+  const YOUTUBE_CTRL_STORAGE_KEY = 'livecam-youtube-controller-enabled-v1';
+
+  function readControllerSetting(key, fallback) {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch (error) {
+      console.warn('[Controller settings] 설정 읽기 실패:', error?.message || error);
+    }
+    return fallback;
+  }
+
+  function saveControllerSetting(key, enabled) {
+    try {
+      localStorage.setItem(key, enabled ? '1' : '0');
+    } catch (error) {
+      console.warn('[Controller settings] 설정 저장 실패:', error?.message || error);
+    }
+  }
+
+  // 저장된 값이 없을 때만 기본값을 적용한다.
+  // 직접 영상: 모바일 기본 해제, 데스크톱 기본 표시.
+  // YouTube: 기존 기본값(체크)을 유지한다.
   const directCtrlToggle = document.getElementById('directCtrlToggle');
-  if (directCtrlToggle) directCtrlToggle.checked = !isMobilePlaybackViewport();
+  const youtubeCtrlToggle = document.getElementById('youtubeCtrlToggle');
+  if (directCtrlToggle) {
+    directCtrlToggle.checked = readControllerSetting(
+      DIRECT_CTRL_STORAGE_KEY,
+      !isMobilePlaybackViewport()
+    );
+  }
+  if (youtubeCtrlToggle) {
+    youtubeCtrlToggle.checked = readControllerSetting(
+      YOUTUBE_CTRL_STORAGE_KEY,
+      youtubeCtrlToggle.checked
+    );
+  }
 
   const FAST_LIVE_HLS_CONFIG = {
     enableWorker: true,
@@ -1861,24 +1897,29 @@
     }
   }
 
-  // 직접 영상 컨트롤러: 현재 직접 추가된 video 요소에만 즉시 반영하며 재생을 재시작하지 않는다.
+  // 직접 영상 컨트롤러: 직접 추가한 video 요소에만 반영하고 설정을 별도 저장한다.
+  // controls 속성만 바꾸므로 HLS.js 및 현재 재생 위치는 유지된다.
   document.getElementById('directCtrlToggle')?.addEventListener('change', (event) => {
+    const enabled = !!event.currentTarget.checked;
+    saveControllerSetting(DIRECT_CTRL_STORAGE_KEY, enabled);
+
     const directVideo = document.querySelector('#videoWrap video[data-direct-address-controls="true"]');
-    if (directVideo) {
-      directVideo.controls = !!event.currentTarget.checked;
-    }
+    if (directVideo) directVideo.controls = enabled;
   });
 
-  // YouTube 컨트롤러: YouTube iframe의 controls 매개변수만 변경한다.
+  // YouTube 컨트롤러: YouTube iframe의 controls 매개변수와 설정만 별도로 변경한다.
   // 직접 추가 영상의 video 요소나 체크 상태에는 손대지 않는다.
   document.getElementById('youtubeCtrlToggle')?.addEventListener('change', (event) => {
+    const enabled = !!event.currentTarget.checked;
+    saveControllerSetting(YOUTUBE_CTRL_STORAGE_KEY, enabled);
+
     const iframe = document.querySelector('#videoWrap iframe');
     if (!iframe) return;
 
     try {
       const iframeUrl = new URL(iframe.src, location.href);
       if (!/(^|\.)youtube\.com$/i.test(iframeUrl.hostname) || !iframeUrl.pathname.startsWith('/embed/')) return;
-      iframeUrl.searchParams.set('controls', event.currentTarget.checked ? '1' : '0');
+      iframeUrl.searchParams.set('controls', enabled ? '1' : '0');
       iframe.src = iframeUrl.toString();
     } catch (error) {
       console.warn('[YouTube controls] 컨트롤 설정을 변경하지 못했습니다:', error);
