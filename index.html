@@ -634,7 +634,7 @@
     </div>
     <div class="field">
       <label>영상 링크</label>
-      <input type="text" id="fUrl" placeholder="유튜브 / live-redirect / HLS·MP4 / KBS cctvRequest 주소">
+      <input type="text" id="fUrl" placeholder="유튜브 / live-redirect / HLS·MP4 / KBS cctvRequest·playlist 주소">
       <div class="err" id="fUrlErr">링크를 인식하지 못했어요.</div>
     </div>
     <div class="field">
@@ -2494,8 +2494,8 @@
   }
 
   // 공통 자동 주소 판별기:
-  // - KBS cctvRequest URL: 카메라 ID만 추출하고 Worker가 KBS 팝업에서 최신 인증 주소를 자동 발급받음
-  // - KBS 토큰 포함 HLS URL: 9991은 자동 갱신, 그 외 ID는 현재 토큰으로 Worker 프록시
+  // - KBS cctvRequest URL: 카메라 ID만 추출해 Worker가 최신 인증 주소를 자동 발급받음
+  // - KBS playlist.m3u8 / chunklist_tk*.m3u8: 현재 토큰은 사용하지 않고 ID만 추출해 동일 자동 갱신 경로 사용
   // - 218.148.169.194:1935 chunklist HLS: ID/파일명이 달라도 Worker TCP 프록시로 자동 연결
   const KBS_AUTO_WORKER_ORIGIN = 'https://utic-cctv-proxy.soop-proxy.workers.dev';
   function getAutoWorkerPlaybackUrl(value) {
@@ -2516,43 +2516,21 @@
       }
 
       if (host === 'kbscctv-cache.loomex.net' || host === 'kakaocctv-cache.loomex.net') {
-        // 표준 KBS playlist.m3u8 주소
+        // 표준 KBS playlist.m3u8 주소:
+        // 기존 wowzatoken 값은 만료될 수 있으므로 재사용하지 않고 카메라 ID만 Worker에 전달한다.
+        // Worker가 KBS cctvPopup에서 새 cctvRequest 키를 확보한 뒤 최신 HLS 토큰으로 재생한다.
         const playlistMatch = u.pathname.match(/^\/lowStream\/_definst_\/(\d+)_low\.stream\/playlist\.m3u8$/i);
         if (playlistMatch) {
           const id = playlistMatch[1];
-          if (id === '9991') return `${KBS_AUTO_WORKER_ORIGIN}/kbs/9991.m3u8`;
-          return `${KBS_AUTO_WORKER_ORIGIN}/kbs/direct.m3u8?u=${encodeURIComponent(u.toString())}`;
+          return `${KBS_AUTO_WORKER_ORIGIN}/kbs/${id}.m3u8`;
         }
 
-        // KBS 포털에서 전달하는 chunklist_tk<Base64>.m3u8 형식도 지원한다.
-        // tk 뒤의 Base64에는 wowzatokenendtime/starttime/hash 쿼리 문자열이 들어 있다.
-        const chunkMatch = u.pathname.match(/^\/lowStream\/_definst_\/(\d+)_low\.stream\/chunklist_tk([A-Za-z0-9+/_=-]+)\.m3u8$/i);
+        // KBS chunklist_tk<Base64>.m3u8 주소도 동일하게 카메라 ID 기반 자동 갱신 처리한다.
+        // 경로 안의 기존 Base64 토큰은 만료될 수 있으므로 새 인증 주소를 발급받는 데 사용하지 않는다.
+        const chunkMatch = u.pathname.match(/^\/lowStream\/_definst_\/(\d+)_low\.stream\/chunklist_tk[A-Za-z0-9+/_=%-]+\.m3u8$/i);
         if (chunkMatch) {
           const id = chunkMatch[1];
-          let encodedToken = chunkMatch[2];
-          try {
-            encodedToken = decodeURIComponent(encodedToken)
-              .replace(/-/g, '+')
-              .replace(/_/g, '/');
-            encodedToken += '='.repeat((4 - encodedToken.length % 4) % 4);
-            const decodedToken = atob(encodedToken);
-            const tokenParams = new URLSearchParams(decodedToken);
-            const endTime = tokenParams.get('wowzatokenendtime');
-            const startTime = tokenParams.get('wowzatokenstarttime');
-            const tokenHash = tokenParams.get('wowzatokenhash');
-            if (!endTime || !startTime || !tokenHash) return '';
-
-            // 직접 프록시용 표준 playlist 주소로 정규화한다.
-            // Worker가 kbscctv-cache를 kakaocctv-cache로 전환하고 하위 TS도 프록시한다.
-            const normalized = new URL(`https://kakaocctv-cache.loomex.net/lowStream/_definst_/${id}_low.stream/playlist.m3u8`);
-            normalized.searchParams.set('wowzatokenendtime', endTime);
-            normalized.searchParams.set('wowzatokenstarttime', startTime);
-            normalized.searchParams.set('wowzatokenhash', tokenHash);
-            if (id === '9991') return `${KBS_AUTO_WORKER_ORIGIN}/kbs/9991.m3u8`;
-            return `${KBS_AUTO_WORKER_ORIGIN}/kbs/direct.m3u8?u=${encodeURIComponent(normalized.toString())}`;
-          } catch (_) {
-            return '';
-          }
+          return `${KBS_AUTO_WORKER_ORIGIN}/kbs/${id}.m3u8`;
         }
         return '';
       }
