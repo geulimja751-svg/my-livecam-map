@@ -1,4 +1,4 @@
-# Cloudflare Worker 설정 (GitHub Actions가 이 폴더를 배포한다)
+# Cloudflare Worker 설정 (Cloudflare 대시보드의 Git 연결이 이 폴더를 배포한다)
 # 대시보드에 이미 만들어 둔 Worker 이름과 같아야 한다.
 name = "utic-cctv-proxy"
 main = "worker.js"
