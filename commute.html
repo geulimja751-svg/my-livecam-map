@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>출퇴근 CCTV</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <style>
 :root{--bg:#f3f4f6;--fg:#111827;--card:#fff;--mut:#6b7280;--acc:#0b6bcb;--line:#d1d5db}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e5e7eb;--card:#181b21;--mut:#9ca3af;--acc:#60a5fa;--line:#2d333d}}
@@ -224,12 +227,16 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 .nvcard,.nvset{border-radius:16px;background:rgba(255,255,255,.02)}
 .empty{padding:30px 0}
 .btn-danger{color:var(--bad)}
+.sync-dot{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.18);display:inline-block}
+.sync-dot.on{background:var(--good);box-shadow:0 0 8px var(--good)}
+.sync-dot.err{background:var(--bad);box-shadow:0 0 8px var(--bad)}
+.menu #bSync{line-height:1.4;white-space:normal}
 </style>
 </head>
 <body>
 <header>
   <div class="topbar">
-    <h1>출퇴근</h1><span class="clock" id="clock"></span><span class="sp"></span>
+    <h1>출퇴근</h1><span class="clock" id="clock"></span><i class="sync-dot" id="syncDot"></i><span class="sp"></span>
     <div class="seg" id="segDir"><button data-dir="go">출근</button><button data-dir="back">퇴근</button></div>
     <button type="button" class="icon" id="bMenu" aria-label="메뉴">⋯</button>
   </div>
@@ -243,6 +250,7 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
     <button id="bIts">CCTV 주소 갱신 (ITS)</button>
     <hr>
     <button id="bNav">소요시간 상세 · 경로·키 설정</button>
+    <button id="bSync">☁︎ 구글 로그인 · 설정과 키를 Firebase에 저장</button>
     <button id="bBackup">백업 / 복원</button>
     <a href="./" class="back">← 라이브캠 지도</a>
   </div>
@@ -1153,7 +1161,9 @@ function parseCoord(str){
   if (lat > 90) [lat, lng] = [lng, lat];
   return {lat, lng};
 }
-async function xfetch(url, opts){
+async function xfetch(url, opts, mustRelay){
+  // 네이버 길찾기는 브라우저 직접 호출을 막아 두어서(CORS) 항상 워커를 거쳐야 한다.
+  if (mustRelay && !nav.proxy) throw new Error("네이버는 브라우저에서 바로 부를 수 없어요. ⋯ 메뉴 → 소요시간 상세 · 경로·키 설정 → 중계 주소에 워커 주소를 넣어 주세요");
   const u = nav.proxy ? nav.proxy.replace(/\/+$/, "") + "/?url=" + encodeURIComponent(url) : url;
   let r;
   const ac = new AbortController();
@@ -1216,8 +1226,8 @@ async function qNaver(o, d, vias){
   const mk = opt => "https://maps.apigw.ntruss.com/map-direction/v1/driving?start=" + o.lng + "," + o.lat + "&goal=" + d.lng + "," + d.lat
     + "&option=" + opt + (vias.length ? "&waypoints=" + encodeURIComponent(vias.map(v => v.lng + "," + v.lat).join("|")) : "");
   let j;
-  try { j = await xfetch(mk("trafast:traoptimal"), {headers}); }
-  catch(e){ if (/CORS|연결/.test(e.message)) throw e; j = await xfetch(mk("trafast"), {headers}); }
+  try { j = await xfetch(mk("trafast:traoptimal"), {headers}, true); }
+  catch(e){ if (/CORS|연결|워커|중계/.test(e.message)) throw e; j = await xfetch(mk("trafast"), {headers}, true); }
   if (!j || j.code !== 0) throw new Error((j && j.message) || "경로를 받지 못했어요");
   let best = null;
   Object.values(j.route || {}).forEach(arr => {
@@ -1230,7 +1240,7 @@ async function qNaver(o, d, vias){
 }
 async function qKakao(o, d, vias){
   if (!nav.keys.kakao) throw new Error("카카오 키가 없어요");
-  const url = "https://apis-navi.kakaomobility.com/v1/directions?priority=TIME&road_details=false&summary=false&origin=" + o.lng + "," + o.lat + "&destination=" + d.lng + "," + d.lat
+  const url = "https://apis-navi.kakaomobility.com/v1/directions?priority=TIME&origin=" + o.lng + "," + o.lat + "&destination=" + d.lng + "," + d.lat
     + (vias.length ? "&waypoints=" + encodeURIComponent(vias.map(v => v.lng + "," + v.lat).join("|")) : "");
   const j = await xfetch(url, {headers:{Authorization:"KakaoAK " + nav.keys.kakao}});
   const r = j && j.routes && j.routes[0];
@@ -1332,7 +1342,7 @@ function renderNavSettings(){
   const kNI = mk("네이버 Client ID (API Key ID)", nav.keys.naverId, "password");
   const kNK = mk("네이버 Client Secret (API Key)", nav.keys.naverKey, "password");
   const kK = mk("카카오 REST API 키", nav.keys.kakao, "password");
-  const kP = mk("중계 주소 (선택: 브라우저에서 막힐 때만)", nav.proxy, "url", "https://내워커.workers.dev");
+  const kP = mk("중계 주소 = 워커 주소 (네이버를 쓰려면 필수)", nav.proxy, "url", "https://내워커.workers.dev");
   const fields = {};
   state.routes.forEach(rt => {
     const cfg = nav.routes[rt.id] || {};
@@ -1904,6 +1914,174 @@ function dashOnSetChange(){
   const d = dash[state.dir];
   if (hasNavKey() && state.routes.some(rt => routePlan(rt.id, state.dir)) && (!d || Date.now() - d.at > DASH_STALE_MS)) runDash();
 }
+
+/* ═══════════════════════════════════════════════════════════
+ *  구글 로그인 + Firebase 동기화
+ *  - API 키·경로 설정(nav), 카메라 목록(state), 소요시간 기록(hist)을
+ *    users/{내 uid}/private/commute 문서 하나에 저장한다.
+ *  - 보안 규칙으로 로그인한 본인만 읽고 쓸 수 있게 한다(키가 남에게 보이지 않게).
+ *  - 브라우저 저장(localStorage)은 그대로 두고 빠른 캐시로 쓴다. 초기화되면 로그인만 다시 하면 복구된다.
+ * ═══════════════════════════════════════════════════════════ */
+const SYNC_META = "cctvMultiview.sync.v1";
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCAFEyCv7sOXTt1A98Q1tezWNfrnvBJ2K4",
+  authDomain: "livecamdb.firebaseapp.com",
+  projectId: "livecamdb",
+  storageBucket: "livecamdb.firebasestorage.app",
+  messagingSenderId: "898695223064",
+  appId: "1:898695223064:web:eb2f1e3cb388aa4fa2b06d",
+};
+const sync = { ok:false, user:null, db:null, ref:null, timer:null, busy:false, status:"" };
+
+function syncMeta(){ try { return JSON.parse(localStorage.getItem(SYNC_META)) || {at:0}; } catch(e){ return {at:0}; } }
+function setSyncMeta(m){ try { localStorage.setItem(SYNC_META, JSON.stringify(m)); } catch(e){} }
+function markLocalChange(){
+  setSyncMeta({...syncMeta(), at: Date.now()});
+  if (sync.user) { clearTimeout(sync.timer); sync.timer = setTimeout(pushSync, 2500); }
+}
+
+// 기존 저장 함수에 "바뀌었음" 표시를 덧붙인다(호출하는 쪽 코드는 그대로).
+const _persist = persist, _saveNav = saveNav, _saveHist = saveHist;
+persist = function(){ _persist(); markLocalChange(); };
+saveNav = function(){ _saveNav(); markLocalChange(); };
+saveHist = function(h){ _saveHist(h); markLocalChange(); };
+
+function mergeHist(a, b){
+  const seen = new Set(), out = [];
+  [...(a || []), ...(b || [])].forEach(x => {
+    if (!x || !x.t) return;
+    const k = x.t + "|" + x.r + "|" + x.d;
+    if (seen.has(k)) return;
+    seen.add(k); out.push(x);
+  });
+  return out.sort((x, y) => x.t - y.t).slice(-HIST_MAX);
+}
+
+function renderSyncUi(){
+  const b = $("bSync"), dot = $("syncDot");
+  if (!b) return;
+  if (!sync.ok) { b.textContent = "동기화 사용 불가 (Firebase를 불러오지 못함)"; b.disabled = true; dot.className = "sync-dot"; return; }
+  if (sync.user) {
+    b.textContent = `☁︎ 동기화 켜짐 · ${sync.user.email || "구글 계정"} — 로그아웃`;
+    dot.className = "sync-dot on" + (sync.status === "err" ? " err" : "");
+    dot.title = sync.status === "err" ? "동기화 오류 — ⋯ 메뉴를 확인하세요" : "Firebase에 저장 중";
+  } else {
+    b.textContent = "☁︎ 구글 로그인 · 설정과 키를 Firebase에 저장";
+    dot.className = "sync-dot";
+    dot.title = "로그인하면 휴대폰·PC 설정이 함께 저장돼요";
+  }
+}
+
+function explainFirebaseError(e){
+  const c = (e && e.code) || "";
+  if (c === "auth/unauthorized-domain") return "Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 " + location.hostname + " 을(를) 추가해 주세요.";
+  if (c === "auth/operation-not-allowed") return "Firebase 콘솔 → Authentication → 로그인 방법에서 Google을 사용 설정해 주세요.";
+  if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "";
+  if (c === "permission-denied") return "Firestore 보안 규칙에 users/{uid} 규칙이 없어 저장이 거부됐어요. 안내드린 규칙을 추가해 주세요.";
+  return (e && e.message) || String(e);
+}
+
+async function pushSync(){
+  if (!sync.user || !sync.ref || sync.busy) return;
+  sync.busy = true;
+  try {
+    const at = syncMeta().at || Date.now();
+    await sync.ref.set({
+      state: JSON.stringify(state),
+      nav: JSON.stringify(nav),
+      hist: JSON.stringify(hist.slice(-HIST_MAX)),
+      updatedAt: at,
+      device: /iPhone|Android/i.test(navigator.userAgent) ? "mobile" : "desktop",
+    });
+    sync.status = "";
+  } catch(e){
+    sync.status = "err";
+    console.warn("[동기화] 저장 실패", e);
+    const msg = explainFirebaseError(e);
+    if (msg && !sync.warned) { sync.warned = true; alert("Firebase 저장 실패: " + msg); }
+  } finally {
+    sync.busy = false;
+    renderSyncUi();
+  }
+}
+
+// 서버가 더 최신이면 받아서 적용(새로고침), 아니면 지금 기기 내용을 올린다. 기록(hist)은 양쪽을 합친다.
+async function pullSync(){
+  if (!sync.user || !sync.ref) return;
+  let snap;
+  try { snap = await sync.ref.get(); }
+  catch(e){
+    sync.status = "err"; renderSyncUi();
+    const msg = explainFirebaseError(e);
+    if (msg) alert("Firebase 불러오기 실패: " + msg);
+    return;
+  }
+  const local = syncMeta();
+  if (!snap.exists) { await pushSync(); return; }
+  const r = snap.data() || {};
+  let remoteHist = [];
+  try { remoteHist = JSON.parse(r.hist || "[]"); } catch(e){}
+  const merged = mergeHist(hist, remoteHist);
+  const histChanged = merged.length !== hist.length;
+  if ((r.updatedAt || 0) > (local.at || 0)) {
+    try {
+      if (r.state) localStorage.setItem(KEY, r.state);
+      if (r.nav) localStorage.setItem(NAV_KEY, r.nav);
+      localStorage.setItem(HIST_KEY, JSON.stringify(merged));
+      setSyncMeta({at: r.updatedAt});
+    } catch(e){}
+    // 다른 기기에서 바꾼 설정을 화면 전체에 반영하려면 한 번 새로 여는 게 가장 확실하다.
+    if (!sessionStorage.getItem("syncReloaded") && (r.state !== JSON.stringify(state) || r.nav !== JSON.stringify(nav))) {
+      sessionStorage.setItem("syncReloaded", "1");
+      location.reload();
+      return;
+    }
+    hist = merged;
+  } else {
+    if (histChanged) { hist = merged; _saveHist(hist); }
+    if ((local.at || 0) > (r.updatedAt || 0) || histChanged) await pushSync();
+  }
+  sessionStorage.removeItem("syncReloaded");
+  sync.status = ""; renderSyncUi();
+}
+
+function initSync(){
+  if (typeof firebase === "undefined" || !firebase.auth || !firebase.firestore) { sync.ok = false; renderSyncUi(); return; }
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+    sync.db = firebase.firestore();
+    sync.ok = true;
+  } catch(e){ console.warn("[동기화] 초기화 실패", e); sync.ok = false; renderSyncUi(); return; }
+
+  firebase.auth().onAuthStateChanged(async user => {
+    sync.user = user || null;
+    sync.ref = user ? sync.db.collection("users").doc(user.uid).collection("private").doc("commute") : null;
+    renderSyncUi();
+    if (user) await pullSync();
+  });
+  // 다른 기기에서 바꿨을 수 있으니 화면으로 돌아올 때 확인한다.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && sync.user) pullSync(); });
+
+  $("bSync").onclick = async () => {
+    const auth = firebase.auth();
+    if (sync.user) {
+      if (confirm("로그아웃할까요? 이 기기의 설정은 그대로 남아요.")) await auth.signOut();
+      return;
+    }
+    const provider = new firebase.auth.GoogleAuthProvider();
+    try {
+      await auth.signInWithPopup(provider);
+    } catch(e){
+      if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) {
+        try { await auth.signInWithRedirect(provider); return; } catch(e2){ e = e2; }
+      }
+      const msg = explainFirebaseError(e);
+      if (msg) alert("구글 로그인 실패: " + msg);
+    }
+  };
+  renderSyncUi();
+}
+initSync();
 
 /* ---------- 시작 ---------- */
 $("bSave").classList.toggle("on", !!state.saver);

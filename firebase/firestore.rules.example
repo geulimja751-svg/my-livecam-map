@@ -1,0 +1,8 @@
+// Firestore 보안 규칙에 "추가"할 부분입니다. 기존 규칙은 지우지 마세요.
+// Firebase 콘솔 → Firestore Database → 규칙 탭에서
+// 기존 `match /databases/{database}/documents {` 블록 안쪽에 아래 match 블록을 붙여 넣고 "게시"를 누르세요.
+
+    // 출퇴근 페이지 설정·API 키·기록: 로그인한 본인만 읽고 쓸 수 있다.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
