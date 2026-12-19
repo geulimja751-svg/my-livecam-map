@@ -7,7 +7,6 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" />
-<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.3.0/dist/maplibre-gl.css" rel="stylesheet" />
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <style>
@@ -213,6 +212,10 @@
     .pick-hint{ top:110px; font-size:11px; max-width:92vw; text-align:center; }
     .style-switch{ left:10px; bottom:16px; padding:2px; }
     .style-switch button{ padding:6px 10px; font-size:11px; }
+    /* 모바일에서 안내 문구가 지도 스타일 버튼 뒤에 가려지던 문제: 버튼 위로 올린다 */
+    #hint{ bottom:64px; white-space:nowrap; } /* 뒤쪽 .hint 규칙보다 우선하도록 id 선택자 사용 */
+    /* 검색창이 좁아 placeholder가 잘리던 문제 */
+    .search-box{ max-width:none; }
   }
   .panel-resize{ position:absolute; left:0; top:0; bottom:0; width:8px; cursor:ew-resize; z-index:20; }
   .panel-resize::after{
@@ -701,10 +704,62 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.3.0/dist/maplibre-gl.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet/leaflet-maplibre-gl.js"></script>
-<script src="https://dapi.kakao.com/v2/maps/sdk.js?appkey=712fedb503e805688adcb0269b45595d&libraries=services"></script>
+<!-- MapLibre(약 1MB)와 카카오 SDK는 필요할 때만 불러온다: loadScriptOnce() 참고 -->
 <script>
+  // ===== 공통 유틸 =====
+  // 외부 데이터(ITS/UTIC 이름, Firestore에 저장된 카메라 이름 등)를 HTML에 넣을 때 반드시 거친다.
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  // 무거운 라이브러리는 처음 쓰는 순간 한 번만 불러온다.
+  const scriptLoads = new Map();
+  function loadScriptOnce(src) {
+    if (scriptLoads.has(src)) return scriptLoads.get(src);
+    const p = new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.async = true;
+      el.onload = () => resolve();
+      el.onerror = () => { scriptLoads.delete(src); reject(new Error('스크립트 로드 실패: ' + src)); };
+      document.head.appendChild(el);
+    });
+    scriptLoads.set(src, p);
+    return p;
+  }
+  function loadStyleOnce(href) {
+    if (document.querySelector(`link[data-lazy="${href}"]`)) return;
+    const el = document.createElement('link');
+    el.rel = 'stylesheet';
+    el.href = href;
+    el.dataset.lazy = href;
+    document.head.appendChild(el);
+  }
+
+  const MAPLIBRE_JS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.3.0/dist/maplibre-gl.js';
+  const MAPLIBRE_CSS = 'https://cdn.jsdelivr.net/npm/maplibre-gl@5.3.0/dist/maplibre-gl.css';
+  const MAPLIBRE_LEAFLET_JS = 'https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js';
+  async function ensureMaplibre() {
+    if (typeof L.maplibreGL === 'function') return;
+    loadStyleOnce(MAPLIBRE_CSS);
+    await loadScriptOnce(MAPLIBRE_JS);
+    await loadScriptOnce(MAPLIBRE_LEAFLET_JS);
+  }
+
+  const KAKAO_SDK = 'https://dapi.kakao.com/v2/maps/sdk.js?appkey=712fedb503e805688adcb0269b45595d&libraries=services&autoload=false';
+  let kakaoReady = null;
+  function ensureKakao() {
+    if (window.kakao?.maps?.services) return Promise.resolve();
+    if (!kakaoReady) {
+      kakaoReady = loadScriptOnce(KAKAO_SDK)
+        .then(() => new Promise(resolve => window.kakao.maps.load(resolve)))
+        .catch(e => { kakaoReady = null; throw e; });
+    }
+    return kakaoReady;
+  }
+
   // ===== Firebase 설정 =====
   const firebaseConfig = {
     apiKey: "AIzaSyCAFEyCv7sOXTt1A98Q1tezWNfrnvBJ2K4",
@@ -1476,8 +1531,14 @@
   let tileLayer = createStyleLayer('satellite').addTo(map);
   let currentStyle = 'satellite';
   map.setMaxZoom(styles.satellite.mapMaxZoom);
-  function switchStyle(name) {
+  let styleSwitchSeq = 0;
+  async function switchStyle(name) {
     if (name === currentStyle) return;
+    const seq = ++styleSwitchSeq;
+    if (styles[name]?.type === 'maptiler-raster' && MAPTILER_KEY) {
+      try { await ensureMaplibre(); } catch (e) { console.warn('[MapLibre]', e.message); }
+      if (seq !== styleSwitchSeq) return; // 그 사이 다른 스타일을 눌렀으면 무시
+    }
     document.querySelectorAll('#styleSwitch button').forEach(b =>
       b.classList.toggle('active', b.dataset.style === name)
     );
@@ -1560,7 +1621,7 @@
     } else {
       videoWrap.innerHTML =
         '<div class="video-state"><div>현재 라이브 진행중이지 않음</div>' +
-        '<small>' + (st && st.message ? st.message + ' · ' : '') +
+        '<small>' + (st && st.message ? escapeHtml(st.message) + ' · ' : '') +
         (cam.daily ? '⟳ 매일 캠: 자동으로 다시 확인합니다.' : '하단 ID 갱신으로 새 라이브를 찾아볼 수 있습니다.') + '</small></div>';
       panelSrc.textContent = 'live-redirect: 현재 라이브 없음';
     }
@@ -2032,7 +2093,7 @@
     const markerClass = isKbsDisasterCam(cam) ? 'cam-marker kbs-disaster' : 'cam-marker';
     const icon = L.divIcon({ className: markerClass, iconSize: [20, 20] });
     const marker = L.marker([cam.lat, cam.lng], { icon }).addTo(map);
-    marker.bindTooltip(displayCamName(cam.name), { direction: 'top', offset: [0, -12], className: 'cam-tip', opacity: 1 });
+    marker.bindTooltip(escapeHtml(displayCamName(cam.name)), { direction: 'top', offset: [0, -12], className: 'cam-tip', opacity: 1 });
     marker.on('click', () => openCam(cam, marker));
     camMarkers.set(cam, marker);
     return marker;
@@ -2125,7 +2186,8 @@
     return kakao.maps.services;
   }
 
-  function searchKakaoPlaces(query) {
+  async function searchKakaoPlaces(query) {
+    await ensureKakao();
     return new Promise((resolve, reject) => {
       let services;
       try {
@@ -2258,7 +2320,7 @@
     searchMarker = L.marker([lat, lng], {
       icon: L.divIcon({ className: 'temp-marker', iconSize: [22, 22] })
     }).addTo(map);
-    if (label) searchMarker.bindTooltip(label, { permanent: false, direction: 'top', offset: [0, -12], className: 'cam-tip' });
+    if (label) searchMarker.bindTooltip(escapeHtml(label), { permanent: false, direction: 'top', offset: [0, -12], className: 'cam-tip' });
     setTimeout(() => {
       if (searchMarker) {
         try { map.removeLayer(searchMarker); } catch (_) {}
@@ -2620,6 +2682,8 @@
     let networkRecoveries = 0;     // KBS 직접 연결 재시작 횟수
     let fallbackRecoveries = 0;    // KBS 폴백 구간 재시도 횟수
     let mediaRecoveries = 0;
+    let genericRecoveries = 0;     // 일반 스트림 네트워크 재시도 횟수(무한 재시도 방지)
+    const GENERIC_MAX_RECOVERIES = 6;
     let retryTimer = null;
 
     // KBS :12903 서버는 playlist 재요청 때 gzip 본문 일부만 206으로 돌려주는 경우가 있다.
@@ -2680,6 +2744,8 @@
       hls.loadSource(sourceUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, onReady);
+      // 조각이 정상으로 받아지면 재시도 횟수를 초기화한다(일시적 끊김마다 한도가 줄지 않도록).
+      hls.on(Hls.Events.FRAG_LOADED, () => { genericRecoveries = 0; });
 
       const switchToFallback = () => {
         fallbackUsed = true;
@@ -2726,18 +2792,33 @@
             return;
           }
 
-          // 3) 그 외(KHOA 등): 직접 실패 시 폴백 한 번, 이후 재시도
+          // 3) 그 외(KHOA 등): 직접 실패 시 폴백 한 번, 이후 점점 간격을 늘려 제한 횟수만 재시도
+          //    (이전에는 무한 startLoad()로 카메라 서버가 죽어 있으면 요청이 끝없이 이어졌다)
           if (!fallbackUsed && fallbackUrl && fallbackUrl !== primaryUrl) {
             switchToFallback();
             return;
           }
-          hls.startLoad();
+          if (genericRecoveries >= GENERIC_MAX_RECOVERIES) {
+            onFailure('스트림 서버에 연결하지 못했습니다. 카메라가 꺼져 있거나 주소가 바뀌었을 수 있습니다.');
+            destroyHls(hls);
+            return;
+          }
+          genericRecoveries++;
+          const delay = Math.min(8000, 1000 * 2 ** (genericRecoveries - 1));
+          retryTimer = window.__liveCamHlsRetryTimer = setTimeout(() => {
+            window.__liveCamHlsRetryTimer = null;
+            if (isCurrentSafe() && activeHls === hls) hls.startLoad();
+          }, delay);
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          if (directKbsWeather && mediaRecoveries >= 2) {
-            onFailure('KBS 기상 CCTV 영상 디코딩이 반복 실패했습니다. 다시 열어 주세요.');
+          if (mediaRecoveries >= (directKbsWeather ? 2 : 3)) {
+            onFailure(directKbsWeather
+              ? 'KBS 기상 CCTV 영상 디코딩이 반복 실패했습니다. 다시 열어 주세요.'
+              : '영상 디코딩이 반복 실패했습니다. 다시 열어 주세요.');
             destroyHls(hls);
           } else {
             mediaRecoveries++;
+            // 두 번째 시도부터는 오디오 코덱 불일치 문제일 수 있어 코덱을 바꿔 본다.
+            if (mediaRecoveries === 2 && typeof hls.swapAudioCodec === 'function') hls.swapAudioCodec();
             hls.recoverMediaError();
           }
         } else {
@@ -2839,7 +2920,7 @@
       icon: L.divIcon({ className: markerClass, iconSize: [12, 12] }),
       keyboard: false,
     });
-    marker.bindTooltip(name, {
+    marker.bindTooltip(escapeHtml(name), {
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
     });
     marker.on('click', () => openCctv({
@@ -3658,6 +3739,9 @@
   let lastMaintain = 0;
   async function autoMaintain() {
     if (maintainRunning || resolveQueueRunning || !cams.length) return;
+    // 탭이 숨겨져 있으면 YouTube API 할당량과 배터리를 아끼기 위해 건너뛴다.
+    // 다시 보이면 visibilitychange 핸들러가 곧바로 점검한다.
+    if (document.visibilityState === 'hidden') return;
     maintainRunning = true;
     lastMaintain = Date.now();
     try {
@@ -3950,7 +4034,7 @@
       }
 
       li.innerHTML =
-        `<span class="tag"></span><span class="nm">${displayCamName(c.name)}</span>` +
+        `<span class="tag"></span><span class="nm">${escapeHtml(displayCamName(c.name))}</span>` +
         (c.daily ? `<span class="daily-tag" title="매일 재시작 라이브">⟳</span>` : '') +
         `<span class="viewers${has ? ' has-count' : ''}${statusText ? ' status-text' : ''}">${initial}</span>` +
         ((c.videoId || (c.externalUrl && isResolverUrl(c.externalUrl)))
