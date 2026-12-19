@@ -806,14 +806,22 @@
     /* 카메라 패널: 시트 전체가 스크롤되고 내용만큼 늘어난다(설명·날씨가 잘리지 않게) */
     .panel{ height:auto !important; max-height:88dvh; overflow-y:auto; overscroll-behavior:contain;
       -webkit-overflow-scrolling:touch; padding-top:14px; }
-    .panel::before{ content:''; position:absolute; top:6px; left:50%; width:36px; height:4px; margin-left:-18px;
-      border-radius:999px; background:rgba(255,255,255,.22); }
-    .panel-head{ padding-top:6px; }
+    .panel{ padding-top:0; }
+    /* 위아래로 끌어서 높이를 바꾸는 손잡이. 내용을 스크롤해도 맨 위에 붙어 있다. */
+    .panel .sheet-grip{ display:block; position:sticky; top:0; z-index:30; height:22px; flex:none; margin:0;
+      touch-action:none; cursor:ns-resize; background:linear-gradient(var(--panel-solid) 60%, rgba(14,18,26,0)); }
+    .sheet-grip::before{ content:''; position:absolute; top:8px; left:50%; width:40px; height:5px; margin-left:-20px;
+      border-radius:999px; background:rgba(255,255,255,.28); transition:background .15s, width .15s; }
+    .panel.sheet-drag .sheet-grip::before{ background:rgba(255,255,255,.6); width:52px; margin-left:-26px; }
+    .panel.sheet-drag{ transition:none; }
+    .panel.sheet-drag iframe, .panel.sheet-drag video{ pointer-events:none; }
+    .panel-head{ padding-top:4px; }
     .panel-body{ overflow:visible; flex:none; padding-bottom:calc(18px + env(safe-area-inset-bottom)); font-size:13px; }
     .video-wrap{ flex:none; }
   }
   body.ambient .panel{ overflow:hidden !important; max-height:none !important; padding-top:0 !important; }
-  body.ambient .panel::before{ display:none; }
+  body.ambient .panel::before, body.ambient .sheet-grip{ display:none !important; }
+  .sheet-grip{ display:none; }
 
   /* 패널 너비 조절: 드래그하는 동안 영상(YouTube iframe)이 마우스 움직임을 가로채지 않게 한다.
      (줄이는 방향으로 끌면 커서가 영상 위로 들어가 드래그가 멈추던 문제) */
@@ -891,6 +899,7 @@
   <ul class="list-items" id="listItems"></ul>
 </div>
 <div class="panel" id="panel">
+  <div class="sheet-grip" id="sheetGrip" aria-label="끌어서 패널 높이 조절" title="위아래로 끌어 높이 조절 · 두 번 누르면 크게/원래대로"></div>
   <div class="panel-resize" id="panelResize"></div>
   <div class="panel-head">
     <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">LIVE</span></span>
@@ -5348,6 +5357,77 @@
       try { localStorage.setItem('livecam-panel-width', 380); } catch (_) {}
       setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 50);
     });
+  })();
+
+  /* 휴대폰 카메라 패널: 손잡이를 위아래로 끌어 높이 조절, 아래로 끝까지 내리면 닫기 */
+  (function initMobileSheet(){
+    const panelEl = document.getElementById('panel');
+    const grip = document.getElementById('sheetGrip');
+    if (!panelEl || !grip) return;
+    const KEY = 'livecam-sheet-height';
+    const mq = window.matchMedia('(max-width:719px)');
+    const MIN_H = 220;
+    const maxH = () => Math.round(window.innerHeight * 0.94);
+    const clamp = h => Math.max(MIN_H, Math.min(maxH(), h));
+    function setH(h){
+      if (h) {
+        panelEl.style.setProperty('height', Math.round(h) + 'px', 'important');
+        panelEl.style.setProperty('max-height', 'none', 'important');
+      } else {
+        panelEl.style.removeProperty('height');
+        panelEl.style.removeProperty('max-height');
+      }
+    }
+    const saved = () => { const v = parseInt(localStorage.getItem(KEY) || '', 10); return Number.isFinite(v) ? v : 0; };
+    function restore(){ if (mq.matches && !document.body.classList.contains('ambient')) setH(saved() ? clamp(saved()) : 0); else setH(0); }
+    new MutationObserver(() => { if (panelEl.classList.contains('open')) restore(); })
+      .observe(panelEl, { attributes: true, attributeFilter: ['class'] });
+    mq.addEventListener?.('change', restore);
+    window.addEventListener('resize', () => { if (mq.matches && saved()) setH(clamp(saved())); });
+
+    let startY = 0, startH = 0, curH = 0, dragging = false, lastTap = 0;
+    function onStart(e){
+      if (!mq.matches) return;
+      const t = e.touches ? e.touches[0] : e;
+      startY = t.clientY; startH = panelEl.getBoundingClientRect().height; curH = startH;
+      dragging = true; panelEl.classList.add('sheet-drag');
+      if (e.cancelable) e.preventDefault();
+    }
+    function onMove(e){
+      if (!dragging) return;
+      const t = e.touches ? e.touches[0] : e;
+      curH = Math.min(maxH(), startH + (startY - t.clientY));
+      setH(Math.max(120, curH));
+      if (e.cancelable) e.preventDefault();
+    }
+    function onEnd(){
+      if (!dragging) return;
+      dragging = false; panelEl.classList.remove('sheet-drag');
+      const moved = Math.abs(curH - startH);
+      if (moved < 6) {                       // 그냥 누른 것: 두 번 누르면 크게 ↔ 원래대로
+        const now = Date.now();
+        if (now - lastTap < 350) {
+          const big = saved() >= maxH() - 4;
+          if (big) { localStorage.removeItem(KEY); setH(0); } else { localStorage.setItem(KEY, maxH()); setH(maxH()); }
+          lastTap = 0;
+        } else lastTap = now;
+        return;
+      }
+      if (curH < 170) {                      // 아래로 끝까지 내리면 닫기
+        setH(0);
+        if (typeof closeCam === 'function') closeCam();
+        return;
+      }
+      const h = clamp(curH);
+      localStorage.setItem(KEY, h); setH(h);
+    }
+    grip.addEventListener('touchstart', onStart, { passive: false });
+    document.addEventListener('touchmove', onMove, { passive: false });
+    document.addEventListener('touchend', onEnd);
+    document.addEventListener('touchcancel', onEnd);
+    grip.addEventListener('mousedown', onStart);
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onEnd);
   })();
 </script>
 </body>
