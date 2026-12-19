@@ -6,7 +6,6 @@
 <title>출퇴근 CCTV</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <style>
 :root{--bg:#f3f4f6;--fg:#111827;--card:#fff;--mut:#6b7280;--acc:#0b6bcb;--line:#d1d5db}
@@ -250,7 +249,7 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
     <button id="bIts">CCTV 주소 갱신 (ITS)</button>
     <hr>
     <button id="bNav">소요시간 상세 · 경로·키 설정</button>
-    <button id="bSync">☁︎ 구글 로그인 · 설정과 키를 Firebase에 저장</button>
+    <button id="bSync">☁︎ Firebase 자동 저장</button>
     <button id="bBackup">백업 / 복원</button>
     <a href="./" class="back">← 라이브캠 지도</a>
   </div>
@@ -1916,13 +1915,15 @@ function dashOnSetChange(){
 }
 
 /* ═══════════════════════════════════════════════════════════
- *  구글 로그인 + Firebase 동기화
+ *  Firebase 자동 저장 (로그인 없음)
  *  - API 키·경로 설정(nav), 카메라 목록(state), 소요시간 기록(hist)을
- *    users/{내 uid}/private/commute 문서 하나에 저장한다.
- *  - 보안 규칙으로 로그인한 본인만 읽고 쓸 수 있게 한다(키가 남에게 보이지 않게).
- *  - 브라우저 저장(localStorage)은 그대로 두고 빠른 캐시로 쓴다. 초기화되면 로그인만 다시 하면 복구된다.
+ *    Firestore의 private/{DOC_ID} 문서 하나에 저장한다.
+ *  - 페이지를 열 때와 화면으로 돌아올 때 불러오고, 바뀌면 2.5초 뒤 저장한다.
+ *  - 브라우저 저장(localStorage)은 빠른 캐시로 그대로 쓴다. 초기화돼도 페이지를 열면 Firebase에서 복구된다.
+ *  주의: 로그인이 없으므로 이 문서 주소를 아는 사람은 내용을 읽을 수 있다.
  * ═══════════════════════════════════════════════════════════ */
 const SYNC_META = "cctvMultiview.sync.v1";
+const SYNC_DOC = "commute_88c31baffac45fd214b2";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCAFEyCv7sOXTt1A98Q1tezWNfrnvBJ2K4",
   authDomain: "livecamdb.firebaseapp.com",
@@ -1931,13 +1932,13 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "898695223064",
   appId: "1:898695223064:web:eb2f1e3cb388aa4fa2b06d",
 };
-const sync = { ok:false, user:null, db:null, ref:null, timer:null, busy:false, status:"" };
+const sync = { ok:false, user:true, db:null, ref:null, timer:null, busy:false, status:"" };
 
 function syncMeta(){ try { return JSON.parse(localStorage.getItem(SYNC_META)) || {at:0}; } catch(e){ return {at:0}; } }
 function setSyncMeta(m){ try { localStorage.setItem(SYNC_META, JSON.stringify(m)); } catch(e){} }
 function markLocalChange(){
   setSyncMeta({...syncMeta(), at: Date.now()});
-  if (sync.user) { clearTimeout(sync.timer); sync.timer = setTimeout(pushSync, 2500); }
+  if (sync.ok) { clearTimeout(sync.timer); sync.timer = setTimeout(pushSync, 2500); }
 }
 
 // 기존 저장 함수에 "바뀌었음" 표시를 덧붙인다(호출하는 쪽 코드는 그대로).
@@ -1960,16 +1961,15 @@ function mergeHist(a, b){
 function renderSyncUi(){
   const b = $("bSync"), dot = $("syncDot");
   if (!b) return;
-  if (!sync.ok) { b.textContent = "동기화 사용 불가 (Firebase를 불러오지 못함)"; b.disabled = true; dot.className = "sync-dot"; return; }
-  if (sync.user) {
-    b.textContent = `☁︎ 동기화 켜짐 · ${sync.user.email || "구글 계정"} — 로그아웃`;
-    dot.className = "sync-dot on" + (sync.status === "err" ? " err" : "");
-    dot.title = sync.status === "err" ? "동기화 오류 — ⋯ 메뉴를 확인하세요" : "Firebase에 저장 중";
-  } else {
-    b.textContent = "☁︎ 구글 로그인 · 설정과 키를 Firebase에 저장";
-    dot.className = "sync-dot";
-    dot.title = "로그인하면 휴대폰·PC 설정이 함께 저장돼요";
+  if (!sync.ok) {
+    b.textContent = "☁︎ Firebase 저장 꺼짐 (불러오지 못함)";
+    dot.className = "sync-dot err"; dot.title = "Firebase를 불러오지 못해 이 기기에만 저장돼요";
+    return;
   }
+  const err = sync.status === "err";
+  b.textContent = err ? "☁︎ Firebase 저장 실패 — 눌러서 다시 시도" : "☁︎ Firebase 자동 저장 중 — 눌러서 지금 저장";
+  dot.className = "sync-dot on" + (err ? " err" : "");
+  dot.title = err ? "Firebase 저장 실패 — ⋯ 메뉴를 확인하세요" : "설정·키·기록이 Firebase에 자동 저장돼요";
 }
 
 function explainFirebaseError(e){
@@ -1977,12 +1977,12 @@ function explainFirebaseError(e){
   if (c === "auth/unauthorized-domain") return "Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 " + location.hostname + " 을(를) 추가해 주세요.";
   if (c === "auth/operation-not-allowed") return "Firebase 콘솔 → Authentication → 로그인 방법에서 Google을 사용 설정해 주세요.";
   if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "";
-  if (c === "permission-denied") return "Firestore 보안 규칙에 users/{uid} 규칙이 없어 저장이 거부됐어요. 안내드린 규칙을 추가해 주세요.";
+  if (c === "permission-denied") return "Firestore 보안 규칙이 private 문서 저장을 막고 있어요. (테스트 모드 규칙은 만든 지 30일이 지나면 자동으로 막혀요)";
   return (e && e.message) || String(e);
 }
 
 async function pushSync(){
-  if (!sync.user || !sync.ref || sync.busy) return;
+  if (!sync.ok || !sync.ref || sync.busy) return;
   sync.busy = true;
   try {
     const at = syncMeta().at || Date.now();
@@ -2007,7 +2007,7 @@ async function pushSync(){
 
 // 서버가 더 최신이면 받아서 적용(새로고침), 아니면 지금 기기 내용을 올린다. 기록(hist)은 양쪽을 합친다.
 async function pullSync(){
-  if (!sync.user || !sync.ref) return;
+  if (!sync.ok || !sync.ref) return;
   let snap;
   try { snap = await sync.ref.get(); }
   catch(e){
@@ -2046,40 +2046,18 @@ async function pullSync(){
 }
 
 function initSync(){
-  if (typeof firebase === "undefined" || !firebase.auth || !firebase.firestore) { sync.ok = false; renderSyncUi(); return; }
+  if (typeof firebase === "undefined" || !firebase.firestore) { sync.ok = false; renderSyncUi(); return; }
   try {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     sync.db = firebase.firestore();
+    sync.ref = sync.db.collection("private").doc(SYNC_DOC);
     sync.ok = true;
   } catch(e){ console.warn("[동기화] 초기화 실패", e); sync.ok = false; renderSyncUi(); return; }
-
-  firebase.auth().onAuthStateChanged(async user => {
-    sync.user = user || null;
-    sync.ref = user ? sync.db.collection("users").doc(user.uid).collection("private").doc("commute") : null;
-    renderSyncUi();
-    if (user) await pullSync();
-  });
-  // 다른 기기에서 바꿨을 수 있으니 화면으로 돌아올 때 확인한다.
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && sync.user) pullSync(); });
-
-  $("bSync").onclick = async () => {
-    const auth = firebase.auth();
-    if (sync.user) {
-      if (confirm("로그아웃할까요? 이 기기의 설정은 그대로 남아요.")) await auth.signOut();
-      return;
-    }
-    const provider = new firebase.auth.GoogleAuthProvider();
-    try {
-      await auth.signInWithPopup(provider);
-    } catch(e){
-      if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) {
-        try { await auth.signInWithRedirect(provider); return; } catch(e2){ e = e2; }
-      }
-      const msg = explainFirebaseError(e);
-      if (msg) alert("구글 로그인 실패: " + msg);
-    }
-  };
   renderSyncUi();
+  pullSync();
+  // 다른 기기에서 바꿨을 수 있으니 화면으로 돌아올 때 확인한다.
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pullSync(); });
+  $("bSync").onclick = () => { sync.warned = false; markLocalChange(); pushSync(); };
 }
 initSync();
 
