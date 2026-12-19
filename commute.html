@@ -1924,6 +1924,10 @@ function dashOnSetChange(){
  * ═══════════════════════════════════════════════════════════ */
 const SYNC_META = "cctvMultiview.sync.v1";
 const SYNC_DOC = "commute_88c31baffac45fd214b2";
+// 보안 규칙이 어느 위치를 열어 두었는지 모르므로, 메인 지도가 이미 쓰고 있는 위치부터 차례로 시도한다.
+// 처음으로 읽기·쓰기가 둘 다 되는 위치를 기억해 두고 다음부터는 그곳만 쓴다.
+const SYNC_COLLECTIONS = ["livecam", "utic_cctv", "its_supplement", "private"];
+const SYNC_PATH_KEY = "cctvMultiview.sync.path";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCAFEyCv7sOXTt1A98Q1tezWNfrnvBJ2K4",
   authDomain: "livecamdb.firebaseapp.com",
@@ -1977,9 +1981,22 @@ function explainFirebaseError(e){
   if (c === "auth/unauthorized-domain") return "Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 " + location.hostname + " 을(를) 추가해 주세요.";
   if (c === "auth/operation-not-allowed") return "Firebase 콘솔 → Authentication → 로그인 방법에서 Google을 사용 설정해 주세요.";
   if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "";
-  if (c === "permission-denied") return "Firestore 보안 규칙이 private 문서 저장을 막고 있어요. (테스트 모드 규칙은 만든 지 30일이 지나면 자동으로 막혀요)";
+  if (c === "permission-denied") return "Firestore 보안 규칙이 저장을 막고 있어요. 메인 지도가 쓰는 위치(livecam 등)도 모두 막혀 있어서, 규칙을 확인해야 해요.";
   return (e && e.message) || String(e);
 }
+
+function isDenied(e){ return e && (e.code === "permission-denied" || /permission/i.test(e.message || "")); }
+function useCollection(i){
+  sync.colIdx = i;
+  sync.ref = sync.db.collection(SYNC_COLLECTIONS[i]).doc(SYNC_DOC);
+}
+// 막힌 위치면 다음 위치로 넘어간다. 더 이상 없으면 false.
+function nextCollection(){
+  if (sync.colIdx + 1 >= SYNC_COLLECTIONS.length) return false;
+  useCollection(sync.colIdx + 1);
+  return true;
+}
+function rememberCollection(){ try { localStorage.setItem(SYNC_PATH_KEY, SYNC_COLLECTIONS[sync.colIdx]); } catch(e){} }
 
 async function pushSync(){
   if (!sync.ok || !sync.ref || sync.busy) return;
@@ -1994,7 +2011,9 @@ async function pushSync(){
       device: /iPhone|Android/i.test(navigator.userAgent) ? "mobile" : "desktop",
     });
     sync.status = "";
+    rememberCollection();
   } catch(e){
+    if (isDenied(e) && nextCollection()) { sync.busy = false; return pushSync(); }
     sync.status = "err";
     console.warn("[동기화] 저장 실패", e);
     const msg = explainFirebaseError(e);
@@ -2011,6 +2030,7 @@ async function pullSync(){
   let snap;
   try { snap = await sync.ref.get(); }
   catch(e){
+    if (isDenied(e) && nextCollection()) return pullSync();
     sync.status = "err"; renderSyncUi();
     const msg = explainFirebaseError(e);
     if (msg) alert("Firebase 불러오기 실패: " + msg);
@@ -2050,7 +2070,9 @@ function initSync(){
   try {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     sync.db = firebase.firestore();
-    sync.ref = sync.db.collection("private").doc(SYNC_DOC);
+    let saved = -1;
+    try { saved = SYNC_COLLECTIONS.indexOf(localStorage.getItem(SYNC_PATH_KEY)); } catch(e){}
+    useCollection(saved >= 0 ? saved : 0);
     sync.ok = true;
   } catch(e){ console.warn("[동기화] 초기화 실패", e); sync.ok = false; renderSyncUi(); return; }
   renderSyncUi();
