@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>라이브캠 지도 데모</title>
+<title>라이브캠 지도</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" />
@@ -498,18 +499,284 @@
   .list-filters button.active{
     background:rgba(79,179,255,0.15); border-color:rgba(79,179,255,0.5); color:var(--accent);
   }
+
+  /* ═══════════════════════════════════════════════════════════
+   *  힐링 테마 v2 — 유리 패널, 부드러운 색, 숨 쉬는 마커
+   *  (기존 규칙 위에 덮어쓰는 레이어: 이 블록만 지우면 원래 모습으로 돌아간다)
+   * ═══════════════════════════════════════════════════════════ */
+  :root{
+    --bg:#06080c;
+    --panel:rgba(14,18,26,.66);
+    --panel-solid:#0e121a;
+    --line:rgba(255,255,255,.08);
+    --line-strong:rgba(255,255,255,.14);
+    --text:#eef1f6;
+    --text-dim:#8e98a8;
+    --accent:#8cc8ff;
+    --accent-glow:rgba(140,200,255,.45);
+    --warm:#ffc58a;
+    --live-red:#ff6b7a;
+    --glass-blur:blur(18px) saturate(150%);
+    --shadow-soft:0 10px 40px rgba(0,0,0,.35);
+    --ease:cubic-bezier(.22,.9,.24,1);
+  }
+  html,body{
+    font-family:'Pretendard Variable','Pretendard',-apple-system,BlinkMacSystemFont,'Malgun Gothic',
+      'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif;
+    -webkit-font-smoothing:antialiased; letter-spacing:-0.005em;
+  }
+
+  /* 지도: 위·아래 가장자리를 살짝 어둡게 해 버튼 글씨가 잘 보이고 화면이 차분해진다 */
+  .map-vignette{
+    position:absolute; inset:0; z-index:450; pointer-events:none;
+    background:
+      linear-gradient(to bottom, rgba(6,8,12,.55) 0, rgba(6,8,12,0) 130px),
+      linear-gradient(to top, rgba(6,8,12,.45) 0, rgba(6,8,12,0) 110px),
+      radial-gradient(ellipse at center, rgba(0,0,0,0) 60%, rgba(0,0,0,.28) 100%);
+  }
+  .leaflet-tile-pane{ filter:saturate(.92) brightness(.92); }
+
+  /* 유리 질감 공통 */
+  .search-box input, .count-pill, .add-btn, .style-switch, .hint,
+  .panel, .list-panel, .modal-box, .search-suggest, .leaflet-tooltip.cam-tip,
+  .leaflet-control-zoom a{
+    background:var(--panel) !important;
+    -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur);
+    border:1px solid var(--line) !important;
+  }
+  .panel, .list-panel, .modal-box, .search-suggest{ box-shadow:var(--shadow-soft); }
+
+  /* 상단 바 */
+  .topbar{ padding:18px 20px; }
+  .brand .kicker{ color:var(--accent); opacity:.85; font-family:inherit; font-weight:600; letter-spacing:.22em; font-size:9.5px; }
+  .brand .title{ font-size:16px; font-weight:700; letter-spacing:-0.02em; }
+  .add-btn, .count-pill{ border-radius:999px; transition:background .2s, border-color .2s, color .2s, transform .2s var(--ease); }
+  .add-btn{ font-weight:600; color:var(--text); }
+  .add-btn:hover{ border-color:var(--line-strong) !important; color:#fff; transform:translateY(-1px); }
+  .add-btn.active{ background:var(--accent) !important; color:#06080c !important; }
+  #cctvBtn.active,#uticBtn.active{ background:var(--warm) !important; color:#06080c !important; }
+  .count-pill .dot{ background:var(--live-red); box-shadow:0 0 8px var(--live-red); }
+  .search-box input{ border-radius:999px; padding-top:9px; padding-bottom:9px; }
+  .search-box input:focus{ border-color:rgba(140,200,255,.5) !important; box-shadow:0 0 0 4px rgba(140,200,255,.12); }
+  .search-suggest{ border-radius:16px; }
+  .search-box .search-icon{ z-index:2; }
+  .search-suggest .item:hover, .search-suggest .item.active{ background:rgba(140,200,255,.09); }
+
+  /* 감상 모드 시작 버튼 */
+  .ambient-start{
+    background:linear-gradient(135deg, rgba(140,200,255,.22), rgba(255,197,138,.18)) !important;
+    border-color:rgba(255,255,255,.16) !important;
+  }
+
+  /* 마커: 가운데 흰 점 + 부드러운 색 테두리 + 천천히 퍼지는 원 */
+  .cam-marker, .cam-marker.active, .cam-marker.kbs-disaster, .cam-marker.kbs-disaster.active{
+    --m:var(--accent);
+    background:radial-gradient(circle, #fff 0 2.6px, var(--m) 3.2px 6.2px, transparent 6.8px) !important;
+    border:none !important; box-shadow:none !important; overflow:visible;
+  }
+  .cam-marker.active{ --m:var(--warm); }
+  .cam-marker.kbs-disaster{ --m:#f4a3c9; }
+  .cam-marker.kbs-disaster.active{ --m:#ffd1e6; }
+  .cam-marker::before{
+    content:''; position:absolute; inset:2px; border-radius:50%;
+    background:var(--m); opacity:.28; filter:blur(5px); transition:transform .25s var(--ease), opacity .25s;
+  }
+  .cam-marker:hover::before{ transform:scale(1.7); opacity:.5; }
+  .cam-marker::after{
+    content:''; position:absolute; inset:3px; border-radius:50%;
+    border:1.5px solid var(--m); opacity:0; animation:breathe 3.6s ease-out infinite;
+  }
+  .cam-marker.active::after{ animation-duration:2.2s; }
+  @keyframes breathe{ 0%{ transform:scale(.7); opacity:.75; } 100%{ transform:scale(2.3); opacity:0; } }
+  .cctv-marker{ box-shadow:0 0 0 3px rgba(255,197,138,.22), 0 0 10px rgba(255,197,138,.35); }
+  .marker-cluster-custom{ background:rgba(255,197,138,.18); border-color:rgba(255,197,138,.45); }
+  .marker-cluster-custom span{ background:var(--warm); }
+
+  .leaflet-tooltip.cam-tip{
+    border-radius:10px; padding:7px 11px; font-weight:600; box-shadow:var(--shadow-soft);
+  }
+  .leaflet-tooltip.cam-tip::before{ display:none; }
+  .leaflet-control-zoom{ border:none !important; border-radius:12px !important; overflow:hidden; box-shadow:var(--shadow-soft); }
+  .leaflet-control-zoom a{ border-left:none !important; border-right:none !important; }
+  .leaflet-control-attribution{ background:rgba(6,8,12,.45) !important; border-radius:8px 0 0 0; }
+
+  .style-switch{ border-radius:999px; padding:4px; }
+  .style-switch button{ border-radius:999px; padding:7px 14px; transition:background .2s, color .2s; }
+  .style-switch button.active{ background:rgba(255,255,255,.92); color:#06080c; }
+  .hint{ border-radius:999px; padding:9px 16px; transition:opacity .6s; }
+
+  /* 카메라 패널 */
+  @media (min-width:720px){
+    .panel{ border-radius:22px; top:18px; right:18px; bottom:18px; overflow:hidden; }
+    .list-panel{ border-radius:20px; }
+  }
+  @media (max-width:719px){
+    .panel{ border-radius:22px 22px 0 0; }
+  }
+  .panel-head{ padding:16px 18px; border-bottom:none; }
+  .panel-head .btn-edit, .panel-head .btn-delete{ padding:4px 6px; }
+  .panel-title{ min-width:80px; font-size:15px; font-weight:700; letter-spacing:-0.015em; }
+  .live-badge{ font-family:inherit; letter-spacing:.06em; background:rgba(255,107,122,.14); border-color:rgba(255,107,122,.3); padding:3px 9px; }
+  .video-wrap{ background:#000; }
+  .video-wrap video{ object-fit:contain; background:#000; }
+  .video-state{ background:radial-gradient(ellipse at center, #10151e 0%, #05070a 70%); }
+  .video-state .spin{ border-color:rgba(255,255,255,.08); border-top-color:var(--accent); }
+  .video-footer{ border-top:none; padding:10px 14px; }
+  .video-footer a, .video-footer button.btn-refresh{
+    border-radius:999px; border:1px solid var(--line-strong); background:rgba(255,255,255,.04); color:var(--text);
+    transition:background .2s, border-color .2s;
+  }
+  .video-footer a:hover, .video-footer button.btn-refresh:hover{ background:rgba(255,255,255,.09); }
+  .panel-body{ padding:6px 18px 18px; }
+  .panel-body .src{ color:#4a5566; }
+  .panel-close{ border-radius:999px; width:32px; height:32px; display:flex; align-items:center; justify-content:center; }
+  .btn-ambient{
+    appearance:none; flex-shrink:0; cursor:pointer; font-family:inherit;
+    display:flex; align-items:center; gap:5px; font-size:12px; font-weight:700;
+    color:#06080c; background:linear-gradient(135deg, #bfe1ff, #ffd9b0); border:none;
+    padding:6px 12px; border-radius:999px; transition:transform .2s var(--ease), box-shadow .2s;
+  }
+  .btn-ambient:hover{ transform:translateY(-1px); box-shadow:0 6px 18px rgba(140,200,255,.25); }
+
+  /* 목록 */
+  .list-items li{ border-radius:10px; transition:background .15s; }
+  .list-items li:hover{ background:rgba(255,255,255,.05); }
+  .list-head input{ background:rgba(0,0,0,.25); border-radius:10px; }
+  .modal-box{ border-radius:20px; }
+  .field input, .field textarea, .field select{ background:rgba(0,0,0,.28); border-radius:10px; }
+  .field select option{ background:var(--panel-solid); }
+  .modal-actions button{ border-radius:10px; }
+
+  .add-btn.commute-link{ text-decoration:none; }
+
+  /* ═══════════ 감상 모드 ═══════════ */
+  body.ambient .topbar, body.ambient .style-switch, body.ambient .hint, body.ambient .list-panel,
+  body.ambient .leaflet-control-container, body.ambient .map-vignette{ visibility:hidden; }
+  body.ambient .panel{
+    position:fixed !important; inset:0 !important; width:auto !important; max-width:none !important;
+    height:auto !important; min-width:0 !important; transform:none !important; border-radius:0 !important;
+    border:none !important; background:#000 !important; z-index:5000; box-shadow:none;
+    -webkit-backdrop-filter:none; backdrop-filter:none;
+  }
+  body.ambient .panel-head, body.ambient .video-footer, body.ambient .panel-body,
+  body.ambient .panel-resize{ display:none !important; }
+  body.ambient .video-wrap{ position:absolute; inset:0; aspect-ratio:auto; height:100%; }
+  /* 화면 채우기: 위아래나 좌우를 조금 잘라 검은 띠 없이 꽉 채운다 */
+  body.ambient.amb-cover .video-wrap video{ object-fit:cover; }
+  body.ambient.amb-cover .video-wrap iframe{
+    inset:auto; left:50%; top:50%; transform:translate(-50%,-50%);
+    width:max(100vw, 177.78vh); height:max(100vh, 56.25vw);
+  }
+  body.ambient.amb-idle, body.ambient.amb-idle *{ cursor:none !important; }
+
+  .ambient-ui{ display:none; }
+  body.ambient .ambient-ui{
+    display:block; position:absolute; inset:0; z-index:30; pointer-events:none;
+    transition:opacity .8s var(--ease);
+  }
+  body.ambient.amb-idle .ambient-ui{ opacity:0; }
+  /* 컨트롤이 숨겨져 있을 때 iframe(YouTube) 위의 마우스 움직임도 잡기 위한 투명 막 */
+  .amb-catcher{ display:none; }
+  body.ambient.amb-idle .amb-catcher{ display:block; position:absolute; inset:0; z-index:25; }
+  .ambient-ui::before, .ambient-ui::after{
+    content:''; position:absolute; left:0; right:0; pointer-events:none;
+  }
+  .ambient-ui::before{ top:0; height:180px; background:linear-gradient(to bottom, rgba(0,0,0,.55), transparent); }
+  .ambient-ui::after{ bottom:0; height:240px; background:linear-gradient(to top, rgba(0,0,0,.6), transparent); }
+  .amb-top, .amb-bottom{ position:absolute; left:0; right:0; z-index:1; display:flex; gap:16px; padding:28px 34px; }
+  .amb-top{ top:0; align-items:flex-start; justify-content:space-between; }
+  .amb-bottom{ bottom:0; align-items:flex-end; justify-content:space-between; flex-wrap:wrap;
+    padding-bottom:calc(30px + env(safe-area-inset-bottom)); }
+  .amb-place{ min-width:0; text-shadow:0 2px 16px rgba(0,0,0,.6); }
+  .amb-live{ display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700; letter-spacing:.14em;
+    color:#fff; opacity:.85; margin-bottom:8px; }
+  .amb-live .dot{ width:6px; height:6px; border-radius:50%; background:var(--live-red); box-shadow:0 0 10px var(--live-red);
+    animation:blink 1.8s ease-in-out infinite; }
+  .amb-live.ended .dot{ background:#9aa3af; box-shadow:none; animation:none; }
+  .amb-name{ font-size:clamp(20px, 2.6vw, 34px); font-weight:700; letter-spacing:-0.025em; color:#fff; line-height:1.2;
+    max-width:70vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .amb-sub{ margin-top:6px; font-size:14px; color:rgba(255,255,255,.72); }
+  .amb-clock{ text-shadow:0 2px 20px rgba(0,0,0,.55); color:#fff; }
+  body.amb-noclock .amb-clock{ visibility:hidden; }
+  .amb-time{ font-size:clamp(44px, 6.4vw, 92px); font-weight:250; letter-spacing:-0.04em; line-height:1;
+    font-variant-numeric:tabular-nums; }
+  .amb-date{ margin-top:10px; font-size:15px; color:rgba(255,255,255,.75); letter-spacing:.01em; }
+  .amb-controls{ display:flex; align-items:center; gap:8px; pointer-events:auto; flex-wrap:wrap; justify-content:flex-end; }
+  .amb-controls button, .amb-controls select, .amb-exit{
+    appearance:none; -webkit-appearance:none; font-family:inherit; cursor:pointer; color:#fff;
+    background:rgba(20,24,32,.42); -webkit-backdrop-filter:blur(16px) saturate(150%); backdrop-filter:blur(16px) saturate(150%);
+    border:1px solid rgba(255,255,255,.14); border-radius:999px; height:44px; min-width:44px; padding:0 14px;
+    font-size:14px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:7px;
+    transition:background .2s, border-color .2s, transform .2s var(--ease);
+  }
+  .amb-controls select{ padding:0 16px; }
+  .amb-controls select option{ background:var(--panel-solid); color:#fff; }
+  .amb-controls button:hover, .amb-exit:hover{ background:rgba(255,255,255,.16); transform:translateY(-1px); }
+  .amb-controls button.on{ background:rgba(255,255,255,.92); color:#06080c; border-color:transparent; }
+  .amb-controls .amb-nav{ font-size:22px; padding:0; width:44px; }
+  .amb-exit{ pointer-events:auto; flex-shrink:0; width:44px; padding:0; font-size:16px; }
+  .amb-progress{ position:absolute; left:0; right:0; bottom:0; height:2px; z-index:2; background:rgba(255,255,255,.08); opacity:0; transition:opacity .4s; }
+  body.amb-touring .amb-progress{ opacity:1; }
+  .amb-progress i{ display:block; height:100%; width:0; background:linear-gradient(90deg, var(--accent), var(--warm)); }
+  .amb-fade{ position:absolute; inset:0; z-index:40; background:#000; opacity:0; pointer-events:none; transition:opacity .9s ease; }
+  .amb-fade.show{ opacity:1; }
+  .amb-toast{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:45; pointer-events:none;
+    padding:12px 20px; border-radius:999px; color:#fff; font-size:14px; font-weight:600;
+    background:rgba(20,24,32,.55); -webkit-backdrop-filter:blur(16px); backdrop-filter:blur(16px);
+    opacity:0; transition:opacity .4s;
+  }
+  .amb-toast.show{ opacity:1; }
+  @media (max-width:719px){
+    .amb-top, .amb-bottom{ padding:18px 18px; }
+    .amb-bottom{ padding-bottom:calc(20px + env(safe-area-inset-bottom)); }
+    .amb-controls{ width:100%; justify-content:flex-start; }
+    .amb-controls .amb-label{ display:none; }
+    .amb-name{ max-width:calc(100vw - 100px); }
+  }
+  @media (prefers-reduced-motion: reduce){
+    .cam-marker::after, .count-pill .dot, .amb-live .dot{ animation:none !important; }
+    .amb-fade{ transition-duration:.2s; }
+  }
+  @media (max-width:719px){
+    .leaflet-control-zoom{ margin-top:168px !important; }
+  }
+  /* 카메라 위치 날씨 */
+  .weather-chip{
+    display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;
+    margin:4px 0 12px; padding:10px 14px; border-radius:14px;
+    background:linear-gradient(135deg, rgba(140,200,255,.10), rgba(255,197,138,.08));
+    border:1px solid var(--line);
+  }
+  .weather-chip[hidden]{ display:none; }
+  .weather-chip .w-main{ color:var(--text); font-size:15px; font-weight:700; }
+  .weather-chip .w-sub{ color:var(--text-dim); font-size:12px; }
+  .amb-weather{ margin-top:4px; font-size:14px; color:rgba(255,255,255,.8); }
+  .amb-weather:empty{ display:none; }
+  /* ITS 안내 */
+  .its-notice{
+    position:fixed; left:50%; top:76px; transform:translate(-50%,-8px); z-index:1250; max-width:min(560px, 92vw);
+    padding:10px 16px; border-radius:14px; font-size:12.5px; line-height:1.5; color:var(--text); text-align:center;
+    background:var(--panel); -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur);
+    border:1px solid rgba(255,197,138,.35); box-shadow:var(--shadow-soft);
+    opacity:0; pointer-events:none; transition:opacity .4s, transform .4s var(--ease);
+  }
+  .its-notice.show{ opacity:1; transform:translate(-50%,0); }
+  @media (max-width:719px){ .its-notice{ top:120px; } }
 </style>
 </head>
 <body>
 <div id="map"></div>
+<div class="map-vignette"></div>
 <div class="topbar">
   <div class="brand">
-    <div class="kicker">Live Cam Map · Demo</div>
+    <div class="kicker">Live Cam Map</div>
     <div class="title">실시간 카메라 지도</div>
   </div>
   <div class="topbar-left">
     <button class="add-btn" id="listBtn">☰ 목록</button>
     <div class="count-pill"><span class="dot"></span><b id="camCount">0</b></div>
+    <button class="add-btn ambient-start" id="ambientStartBtn" title="카메라를 차례로 넘겨 보는 감상 모드">✦ 감상 모드</button>
   </div>
   <div class="search-box" id="searchBox">
     <span class="search-icon">🔍</span>
@@ -520,6 +787,7 @@
     <button class="add-btn" id="cctvBtn">📹 ITS</button>
     <button class="add-btn" id="uticBtn">📡 UTIC</button>
     <button class="add-btn" id="addBtn">+ 추가</button>
+    <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
   </div>
 </div>
 <div class="pick-hint" id="pickHint">지도를 클릭해 카메라 위치를 선택하세요</div>
@@ -569,9 +837,43 @@
     <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 이름·영상 주소·위치 수정" style="display:none">수정</button>
     <button type="button" class="btn-delete" id="panelCctvDeleteBtn" title="UTIC 원본 데이터를 Firestore에서 영구 삭제" style="display:none">삭제</button>
     <button type="button" class="btn-delete" id="panelDeleteBtn" title="이 카메라를 목록과 Firebase에서 삭제" style="display:none">삭제</button>
+    <button type="button" class="btn-ambient" id="ambientBtn" title="감상 모드로 크게 보기 (F)">⛶</button>
     <button class="panel-close" id="panelClose">✕</button>
   </div>
   <div class="video-wrap" id="videoWrap"></div>
+  <div class="amb-catcher" id="ambCatcher"></div>
+  <div class="ambient-ui" id="ambientUi">
+    <div class="amb-top">
+      <div class="amb-place">
+        <div class="amb-live" id="ambLive"><span class="dot"></span>LIVE</div>
+        <div class="amb-name" id="ambName">-</div>
+        <div class="amb-sub" id="ambSub"></div>
+        <div class="amb-weather" id="ambWeather"></div>
+      </div>
+      <button type="button" class="amb-exit" id="ambExit" title="나가기 (Esc)">✕</button>
+    </div>
+    <div class="amb-bottom">
+      <div class="amb-clock">
+        <div class="amb-time" id="ambTime">--:--</div>
+        <div class="amb-date" id="ambDate"></div>
+      </div>
+      <div class="amb-controls">
+        <button type="button" class="amb-nav" id="ambPrev" title="이전 카메라 (←)">‹</button>
+        <button type="button" id="ambTour" title="자동 넘김 켜기/끄기 (Space)"><span id="ambTourIcon">▶</span><span class="amb-label">자동 넘김</span></button>
+        <select id="ambInterval" title="넘김 간격">
+          <option value="3">3분</option><option value="5">5분</option><option value="10">10분</option>
+          <option value="20">20분</option><option value="30">30분</option>
+        </select>
+        <button type="button" id="ambShuffle" title="섞어서 보기">⤮<span class="amb-label">섞기</span></button>
+        <button type="button" id="ambFit" title="화면 채우기 (C)">⤢<span class="amb-label">채우기</span></button>
+        <button type="button" id="ambClockBtn" title="시계 표시 (T)">◷</button>
+        <button type="button" class="amb-nav" id="ambNext" title="다음 카메라 (→)">›</button>
+      </div>
+    </div>
+    <div class="amb-progress"><i id="ambProgress"></i></div>
+  </div>
+  <div class="amb-fade" id="ambFade"></div>
+  <div class="amb-toast" id="ambToast"></div>
   <div class="video-footer" id="videoFooter">
     <span class="viewers-label" id="panelViewers"></span>
     <div class="footer-actions">
@@ -589,6 +891,7 @@
     </div>
   </div>
   <div class="panel-body">
+    <div class="weather-chip" id="panelWeather" hidden></div>
     <div class="yt-title dim" id="panelYtTitle">-</div>
     <div class="memo" id="panelDesc">-</div>
     <div class="live-start" id="panelLiveStart" style="display:none"></div>
@@ -2462,6 +2765,61 @@
   const itsCellCache = new Map();
   const itsCellPending = new Map();
 
+  /* ITS 조회 결과를 브라우저에 저장해 두고 재사용한다.
+   * - 6시간 안에 받은 구역은 API를 다시 부르지 않는다(할당량 절약).
+   * - API가 실패하거나 할당량이 초과되면, 오래된 저장본이라도 꺼내서 카메라 위치를 보여준다.
+   *   (영상 주소에 유효기간이 있는 경우 오래된 저장본은 재생이 안 될 수 있다.) */
+  const ITS_LS_PREFIX = 'its-cell-v1:';
+  const ITS_FRESH_MS = 6 * 60 * 60 * 1000;
+  const ITS_BLOCK_MS = 30 * 60 * 1000;
+  let itsBlockedUntil = 0;
+  let itsNoticeShown = false;
+  function readItsCellStore(key) {
+    try {
+      const row = JSON.parse(localStorage.getItem(ITS_LS_PREFIX + key) || 'null');
+      return row && Array.isArray(row.list) ? row : null;
+    } catch (_) { return null; }
+  }
+  function writeItsCellStore(key, list) {
+    const slim = list.map(c => ({
+      cctvname: c.cctvname, cctvurl: c.cctvurl, coordx: c.coordx, coordy: c.coordy,
+      roadsectionid: c.roadsectionid, cctvformat: c.cctvformat, cctvtype: c.cctvtype,
+    }));
+    const value = JSON.stringify({ at: Date.now(), list: slim });
+    try {
+      localStorage.setItem(ITS_LS_PREFIX + key, value);
+    } catch (_) {
+      // 저장 공간이 차면 가장 오래된 ITS 저장본부터 지우고 한 번 더 시도한다.
+      try {
+        const rows = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(ITS_LS_PREFIX)) {
+            let at = 0;
+            try { at = JSON.parse(localStorage.getItem(k)).at || 0; } catch (_) {}
+            rows.push([k, at]);
+          }
+        }
+        rows.sort((a, b) => a[1] - b[1]).slice(0, Math.ceil(rows.length / 3)).forEach(([k]) => localStorage.removeItem(k));
+        localStorage.setItem(ITS_LS_PREFIX + key, value);
+      } catch (_) {}
+    }
+  }
+  function showItsNotice(text) {
+    if (itsNoticeShown) return;
+    itsNoticeShown = true;
+    let el = document.getElementById('itsNotice');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'itsNotice';
+      el.className = 'its-notice';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), 9000);
+  }
+
   const cctvClusterOptions = {
     // 클러스터 재계산 및 DOM 작업을 줄이는 설정
     maxClusterRadius: 50,           // 버블 분리 기준 작을수록 잘 벌어짐 - 마커 간격설정
@@ -2962,25 +3320,52 @@
       [south, west],
       [south + CCTV_GRID_DEG, west + CCTV_GRID_DEG]
     );
-    const task = (async () => {
-      try {
-        const res = await fetch(itsUrl(bounds));
-        if (!res.ok) throw new Error('http ' + res.status);
-        const data = await res.json();
-        const list = (data.response && data.response.data) || [];
-        list.forEach(c => {
+    const addList = list => {
+      list.forEach(c => {
           const id = String(c.cctvurl || `${c.cctvname || ''}:${c.coordy}:${c.coordx}`);
           if (itsMarkerById.has(id)) return;
           const marker = makeCctvMarker(c, 'ITS');
           if (!marker) return;
           // 데이터/마커 객체만 보관하고 실제 지도에는 현재 화면 근처만 표시한다.
           itsMarkerById.set(id, marker);
-        });
-        itsCellCache.set(key, true);
-        updateCount();
+      });
+      itsCellCache.set(key, true);
+      updateCount();
+    };
+    const stored = readItsCellStore(key);
+    const task = (async () => {
+      try {
+        // 1) 최근에 받아 둔 구역이면 API를 부르지 않는다.
+        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); return; }
+        // 2) 할당량 초과 등으로 잠시 막아 둔 동안에는 저장본만 쓴다.
+        if (Date.now() < itsBlockedUntil) { if (stored) addList(stored.list); return; }
+
+        const res = await fetch(itsUrl(bounds));
+        const text = await res.text();
+        let data = null;
+        try { data = JSON.parse(text); } catch (_) {}
+        const list = data?.response?.data;
+        if (!res.ok || !Array.isArray(list)) {
+          const err = new Error(res.ok ? 'unexpected response' : 'http ' + res.status);
+          err.body = text.slice(0, 300);
+          throw err;
+        }
+        addList(list);
+        writeItsCellStore(key, list);
       } catch (e) {
-        console.warn('[ITS] 구역 조회 실패', key, e.message);
-        // 실패 셀은 캐시하지 않아 다음 지도 이동 때 재시도할 수 있게 한다.
+        console.warn('[ITS] 구역 조회 실패', key, e.message, e.body || '');
+        // 계속 실패하는 동안 API를 두드리지 않도록 30분 쉬고, 그사이에는 저장본을 쓴다.
+        itsBlockedUntil = Date.now() + ITS_BLOCK_MS;
+        const quota = /초과|limit|exceed|quota|429/i.test(String(e.body || '') + e.message);
+        if (stored) {
+          addList(stored.list);
+          showItsNotice((quota ? 'ITS API 할당량이 초과되어' : 'ITS API 응답이 없어')
+            + ' 저장해 둔 CCTV 목록을 보여드려요. 일부 영상은 재생되지 않을 수 있어요.');
+        } else {
+          showItsNotice((quota ? 'ITS API 할당량이 초과됐어요.' : 'ITS API에 연결하지 못했어요.')
+            + ' 이 구역은 저장본이 없어 ITS 보완 카메라만 표시돼요.');
+        }
+        // 실패 셀은 세션 캐시에 넣지 않아, 차단이 풀린 뒤 지도 이동 때 다시 시도한다.
       } finally {
         itsCellPending.delete(key);
       }
@@ -4442,7 +4827,438 @@
     // 목록을 열지 않아도 시작 직후 한 번 자동 점검
     setTimeout(autoMaintain, 3000);
   })();
+
+  /* ═══════════════════════════════════════════════════════════
+   *  감상 모드: 전체 화면 · 자동 숨김 UI · 큰 시계 · 자동 넘김
+   * ═══════════════════════════════════════════════════════════ */
+  (function initAmbientMode() {
+    const $ = id => document.getElementById(id);
+    const body = document.body;
+    const ui = {
+      name: $('ambName'), sub: $('ambSub'), live: $('ambLive'),
+      time: $('ambTime'), date: $('ambDate'),
+      tour: $('ambTour'), tourIcon: $('ambTourIcon'), interval: $('ambInterval'),
+      shuffle: $('ambShuffle'), fit: $('ambFit'), clockBtn: $('ambClockBtn'),
+      prev: $('ambPrev'), next: $('ambNext'), exit: $('ambExit'),
+      progress: $('ambProgress'), fade: $('ambFade'), toast: $('ambToast'),
+      catcher: $('ambCatcher'),
+    };
+    if (!ui.name) return;
+
+    const PREF_KEY = 'livecam-ambient-prefs';
+    const prefs = Object.assign({ interval: 5, shuffle: false, cover: true, clock: true }, (() => {
+      try { return JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); } catch (_) { return {}; }
+    })());
+    const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch (_) {} };
+
+    let active = false;
+    let enteredFullscreen = false;
+    let idleTimer = null;
+    let clockTimer = null;
+    let wakeLock = null;
+    let tourOn = false;
+    let tourTimer = null;
+    let tourStartedAt = 0;
+    let healthTimer = null;
+    let consecutiveSkips = 0;
+    let switching = false;
+
+
+    /* ---------- 카메라 위치 날씨 (Open-Meteo: 무료, API 키 없음) ----------
+     * 같은 위치(소수 둘째 자리 기준)는 15분 동안 다시 묻지 않는다.
+     * 응답의 utc_offset_seconds로 그 위치의 현지 시각도 계산한다. */
+    const WEATHER_TTL = 15 * 60 * 1000;
+    const weatherCache = new Map();
+    let weatherNow = null;      // 지금 패널에 열린 카메라의 날씨
+    let weatherSeq = 0;
+    const WMO = [
+      [[0], '맑음', '☀️', '🌙'], [[1], '대체로 맑음', '🌤️', '🌙'], [[2], '구름 조금', '⛅', '☁️'],
+      [[3], '흐림', '☁️', '☁️'], [[45, 48], '안개', '🌫️', '🌫️'],
+      [[51, 53, 55, 56, 57], '이슬비', '🌦️', '🌧️'], [[61, 63, 66, 80, 81], '비', '🌧️', '🌧️'],
+      [[65, 67, 82], '강한 비', '🌧️', '🌧️'], [[71, 73, 77, 85], '눈', '🌨️', '🌨️'],
+      [[75, 86], '많은 눈', '❄️', '❄️'], [[95, 96, 99], '뇌우', '⛈️', '⛈️'],
+    ];
+    function describeWeather(code, isDay) {
+      const row = WMO.find(r => r[0].includes(code));
+      if (!row) return { text: '날씨 정보', icon: '🌡️' };
+      return { text: row[1], icon: isDay ? row[2] : row[3] };
+    }
+    async function fetchWeather(lat, lng) {
+      const key = `${lat.toFixed(2)},${lng.toFixed(2)}`;
+      const hit = weatherCache.get(key);
+      if (hit && Date.now() - hit.at < WEATHER_TTL) return hit.data;
+      const u = new URL('https://api.open-meteo.com/v1/forecast');
+      u.searchParams.set('latitude', lat.toFixed(3));
+      u.searchParams.set('longitude', lng.toFixed(3));
+      u.searchParams.set('current', 'temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m');
+      u.searchParams.set('timezone', 'auto');
+      u.searchParams.set('wind_speed_unit', 'ms');
+      const res = await fetch(u.toString());
+      if (!res.ok) throw new Error('weather HTTP ' + res.status);
+      const j = await res.json();
+      const c = j.current || {};
+      const data = {
+        temp: Math.round(c.temperature_2m),
+        feels: Math.round(c.apparent_temperature),
+        wind: Number.isFinite(c.wind_speed_10m) ? Math.round(c.wind_speed_10m) : null,
+        ...describeWeather(c.weather_code, c.is_day === 1),
+        offsetSec: Number.isFinite(j.utc_offset_seconds) ? j.utc_offset_seconds : null,
+      };
+      weatherCache.set(key, { at: Date.now(), data });
+      return data;
+    }
+    function currentLatLng() {
+      try {
+        const ll = activeMarker?.getLatLng?.();
+        if (ll && Number.isFinite(ll.lat) && Number.isFinite(ll.lng)) return ll;
+      } catch (_) {}
+      const c = activeCamForPanel;
+      if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) return { lat: c.lat, lng: c.lng };
+      return null;
+    }
+    function renderWeather() {
+      const chip = $('panelWeather');
+      const w = weatherNow;
+      const text = w ? `${w.icon} ${w.temp}° ${w.text}` : '';
+      const detail = w ? [`체감 ${w.feels}°`, w.wind != null ? `바람 ${w.wind}m/s` : ''].filter(Boolean).join(' · ') : '';
+      if (chip) {
+        chip.hidden = !w;
+        chip.innerHTML = w ? `<span class="w-main">${escapeHtml(text)}</span><span class="w-sub">${escapeHtml(detail)}</span>` : '';
+      }
+      const amb = $('ambWeather');
+      if (amb) amb.textContent = w ? `${text} · ${detail}` : '';
+      if (active) renderClock();
+    }
+    let weatherDebounce = null;
+    function scheduleWeather() {
+      clearTimeout(weatherDebounce);
+      weatherDebounce = setTimeout(async () => {
+        const seq = ++weatherSeq;
+        const ll = panel.classList.contains('open') ? currentLatLng() : null;
+        weatherNow = null;
+        renderWeather();
+        if (!ll) return;
+        try {
+          const w = await fetchWeather(ll.lat, ll.lng);
+          if (seq === weatherSeq) { weatherNow = w; renderWeather(); }
+        } catch (e) {
+          console.warn('[날씨]', e.message || e);
+        }
+      }, 250);
+    }
+    const titleEl = $('panelTitle');
+    if (titleEl) new MutationObserver(scheduleWeather).observe(titleEl, { childList: true, characterData: true, subtree: true });
+    // 오래 틀어 둘 때를 위해 15분마다 새로 받는다(탭이 보일 때만).
+    setInterval(() => {
+      if (panel.classList.contains('open') && document.visibilityState === 'visible') scheduleWeather();
+    }, WEATHER_TTL);
+
+    /* ---------- 표시 ---------- */
+    function dayPhrase(h) {
+      if (h < 5) return '고요한 새벽';
+      if (h < 9) return '맑은 아침';
+      if (h < 12) return '느긋한 오전';
+      if (h < 17) return '따스한 오후';
+      if (h < 20) return '노을 지는 저녁';
+      return '잔잔한 밤';
+    }
+    // 카메라 위치의 시간대가 내 시간대와 다르면 그곳의 현지 시각을 보여준다.
+    function cameraNow() {
+      const now = new Date();
+      const off = weatherNow?.offsetSec;
+      if (off == null) return { date: now, local: false };
+      const mine = -now.getTimezoneOffset() * 60;
+      if (off === mine) return { date: now, local: false };
+      return { date: new Date(now.getTime() + (off - mine) * 1000), local: true };
+    }
+    function renderClock() {
+      const { date, local } = cameraNow();
+      ui.time.textContent = date.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+      ui.date.textContent = date.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'long' })
+        + (local ? ' · 현지 시각' : '');
+      renderInfo();
+    }
+    function renderInfo() {
+      ui.name.textContent = $('panelTitle')?.textContent || '';
+      const parts = [];
+      if (activeCamForPanel) {
+        const city = inferCity(activeCamForPanel);
+        const region = inferRegion(activeCamForPanel);
+        if (city) parts.push(city);
+        if (region && region !== city) parts.push(region);
+      } else if (activeCctvForPanel) {
+        parts.push('도로 CCTV');
+      }
+      parts.push(dayPhrase(cameraNow().date.getHours()));
+      ui.sub.textContent = parts.join(' · ');
+      const badge = $('liveBadge');
+      ui.live.classList.toggle('ended', !!badge?.classList.contains('ended'));
+      ui.live.lastChild.textContent = ($('liveBadgeText')?.textContent || 'LIVE');
+    }
+    const infoObserver = new MutationObserver(() => { if (active) renderInfo(); });
+    ['panelTitle', 'liveBadge'].forEach(id => {
+      const el = $(id);
+      if (el) infoObserver.observe(el, { childList: true, characterData: true, subtree: true, attributes: true });
+    });
+
+    function toast(text) {
+      ui.toast.textContent = text;
+      ui.toast.classList.add('show');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => ui.toast.classList.remove('show'), 1600);
+    }
+
+    function syncButtons() {
+      ui.tour.classList.toggle('on', tourOn);
+      ui.tourIcon.textContent = tourOn ? '❚❚' : '▶';
+      ui.shuffle.classList.toggle('on', prefs.shuffle);
+      ui.fit.classList.toggle('on', prefs.cover);
+      ui.clockBtn.classList.toggle('on', prefs.clock);
+      ui.interval.value = String(prefs.interval);
+      body.classList.toggle('amb-cover', prefs.cover);
+      body.classList.toggle('amb-noclock', !prefs.clock);
+      body.classList.toggle('amb-touring', tourOn);
+    }
+
+    /* ---------- 손 떼면 UI 숨김 ---------- */
+    function wake() {
+      if (!active) return;
+      body.classList.remove('amb-idle');
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        // 간격 선택 중에는 숨기지 않는다.
+        if (document.activeElement === ui.interval) { wake(); return; }
+        body.classList.add('amb-idle');
+      }, 3500);
+    }
+    ['mousemove', 'mousedown', 'touchstart', 'wheel'].forEach(ev =>
+      document.addEventListener(ev, () => { if (active) wake(); }, { passive: true }));
+    ui.catcher.addEventListener('click', wake);
+
+    /* ---------- 화면 꺼짐 방지 ---------- */
+    async function lockScreen() {
+      try {
+        if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+          wakeLock = await navigator.wakeLock.request('screen');
+          wakeLock.addEventListener?.('release', () => { wakeLock = null; });
+        }
+      } catch (_) { wakeLock = null; }
+    }
+    function unlockScreen() {
+      try { wakeLock?.release(); } catch (_) {}
+      wakeLock = null;
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (active && document.visibilityState === 'visible' && !wakeLock) lockScreen();
+    });
+
+    /* ---------- 자동 넘김 ---------- */
+    function candidates() {
+      const isOffline = LIST_FILTERS['오프라인'];
+      const usable = c => camMarkers.has(c) && !(isOffline && isOffline(c));
+      // 목록에서 고른 카테고리/지역 필터를 따른다. 결과가 없으면 전체에서 고른다.
+      let list = cams.filter(c => usable(c) && matchCategoryFilter(c) && matchListFilter(c));
+      if (!list.length) list = cams.filter(usable);
+      return list;
+    }
+    function pickNext(dir) {
+      const list = candidates();
+      if (!list.length) return null;
+      const cur = list.indexOf(activeCamForPanel);
+      if (prefs.shuffle && list.length > 1) {
+        let i;
+        do { i = Math.floor(Math.random() * list.length); } while (i === cur);
+        return list[i];
+      }
+      if (cur < 0) return list[dir < 0 ? list.length - 1 : 0];
+      return list[(cur + dir + list.length) % list.length];
+    }
+
+    function scheduleTour() {
+      clearTimeout(tourTimer);
+      ui.progress.style.transition = 'none';
+      ui.progress.style.width = '0%';
+      if (!tourOn || !active) return;
+      const ms = prefs.interval * 60 * 1000;
+      tourStartedAt = Date.now();
+      // 다음 프레임에 전환을 걸어야 0%부터 다시 차오른다.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        ui.progress.style.transition = `width ${ms}ms linear`;
+        ui.progress.style.width = '100%';
+      }));
+      tourTimer = setTimeout(() => go(1, true), ms);
+    }
+
+    // 넘긴 카메라가 25초 안에 재생 화면을 만들지 못하면 다음으로 건너뛴다.
+    function watchHealth() {
+      clearTimeout(healthTimer);
+      if (!tourOn) return;
+      healthTimer = setTimeout(() => {
+        if (!active || !tourOn) return;
+        const wrap = $('videoWrap');
+        const playing = wrap && wrap.querySelector('iframe, video');
+        if (playing) { consecutiveSkips = 0; return; }
+        if (consecutiveSkips >= Math.max(3, candidates().length)) return; // 전부 실패하면 멈춘다
+        consecutiveSkips++;
+        go(1, true);
+      }, 25000);
+    }
+
+    function go(dir, fromTour = false) {
+      if (switching) return;
+      const next = pickNext(dir);
+      if (!next) { toast('볼 수 있는 카메라가 없어요'); return; }
+      if (!fromTour) consecutiveSkips = 0;
+      switching = true;
+      ui.fade.classList.add('show');
+      setTimeout(async () => {
+        try {
+          try { map.setView([next.lat, next.lng], Math.max(map.getZoom(), 10), { animate: false }); } catch (_) {}
+          await openCam(next, camMarkers.get(next));
+        } catch (e) {
+          console.warn('[감상 모드] 카메라 전환 실패', e);
+        } finally {
+          renderInfo();
+          setTimeout(() => { ui.fade.classList.remove('show'); switching = false; }, 900);
+          scheduleTour();
+          watchHealth();
+        }
+      }, 900);
+    }
+
+    function setTour(on) {
+      tourOn = on;
+      syncButtons();
+      scheduleTour();
+      if (on) watchHealth(); else clearTimeout(healthTimer);
+      toast(on ? `${prefs.interval}분마다 다음 카메라로 넘어가요` : '자동 넘김을 멈췄어요');
+    }
+
+    /* ---------- 들어가기 / 나가기 ---------- */
+    async function enter({ tour = false } = {}) {
+      if (active) return;
+      const hasCam = panel.classList.contains('open') && (activeCamForPanel || activeCctvForPanel);
+      const first = hasCam ? null : pickNext(1);
+      if (!hasCam && !first) { alert('볼 수 있는 카메라가 없어요.'); return; }
+      active = true;
+      if (first) {
+        // 화면은 바로 전환하고, 첫 카메라는 검은 화면 뒤에서 불러온다(영상 주소 확인에 몇 초 걸릴 수 있음).
+        ui.fade.classList.add('show');
+        switching = true;
+        Promise.resolve(openCam(first, camMarkers.get(first)))
+          .catch(e => console.warn('[감상 모드] 첫 카메라 열기 실패', e))
+          .finally(() => {
+            renderInfo();
+            setTimeout(() => { ui.fade.classList.remove('show'); switching = false; }, 700);
+          });
+      }
+      body.classList.add('ambient');
+      tourOn = !!tour;
+      syncButtons();
+      renderClock();
+      clearInterval(clockTimer);
+      clockTimer = setInterval(renderClock, 10000);
+      wake();
+      lockScreen();
+      enteredFullscreen = false;
+      try {
+        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+          await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+          enteredFullscreen = true;
+        }
+      } catch (_) {}
+      scheduleTour();
+      watchHealth();
+    }
+
+    function exit() {
+      if (!active) return;
+      active = false;
+      tourOn = false;
+      clearTimeout(tourTimer); clearTimeout(healthTimer); clearTimeout(idleTimer);
+      clearInterval(clockTimer);
+      ui.fade.classList.remove('show');
+      switching = false;
+      body.classList.remove('ambient', 'amb-idle', 'amb-touring', 'amb-cover', 'amb-noclock');
+      unlockScreen();
+      if (enteredFullscreen && document.fullscreenElement) {
+        try { document.exitFullscreen(); } catch (_) {}
+      }
+      enteredFullscreen = false;
+      // 지도로 돌아왔을 때 마지막으로 보던 카메라 위치를 보여준다.
+      setTimeout(() => {
+        try {
+          map.invalidateSize();
+          const c = activeCamForPanel;
+          if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) map.panTo([c.lat, c.lng]);
+        } catch (_) {}
+      }, 50);
+    }
+
+    document.addEventListener('fullscreenchange', () => {
+      // 브라우저의 Esc로 전체 화면이 풀리면 감상 모드도 함께 끝낸다.
+      if (active && enteredFullscreen && !document.fullscreenElement) {
+        enteredFullscreen = false;
+        exit();
+      }
+    });
+
+    /* ---------- 버튼 ---------- */
+    $('ambientStartBtn')?.addEventListener('click', () => enter({ tour: true }));
+    $('ambientBtn')?.addEventListener('click', () => enter({ tour: false }));
+    ui.exit.addEventListener('click', exit);
+    ui.prev.addEventListener('click', () => go(-1));
+    ui.next.addEventListener('click', () => go(1));
+    ui.tour.addEventListener('click', () => setTour(!tourOn));
+    ui.interval.addEventListener('change', () => {
+      prefs.interval = Number(ui.interval.value) || 5;
+      savePrefs();
+      scheduleTour();
+    });
+    ui.shuffle.addEventListener('click', () => {
+      prefs.shuffle = !prefs.shuffle; savePrefs(); syncButtons();
+      toast(prefs.shuffle ? '섞어서 볼게요' : '목록 순서대로 볼게요');
+    });
+    ui.fit.addEventListener('click', () => {
+      prefs.cover = !prefs.cover; savePrefs(); syncButtons();
+      toast(prefs.cover ? '화면을 꽉 채워요' : '원본 비율로 보여요');
+    });
+    ui.clockBtn.addEventListener('click', () => {
+      prefs.clock = !prefs.clock; savePrefs(); syncButtons();
+    });
+    // 패널이 다른 경로로 닫히면 감상 모드도 끝낸다.
+    new MutationObserver(() => { if (active && !panel.classList.contains('open')) exit(); })
+      .observe(panel, { attributes: true, attributeFilter: ['class'] });
+
+    /* ---------- 키보드 ---------- */
+    document.addEventListener('keydown', e => {
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName || '') || e.target?.isContentEditable;
+      if (!active) {
+        if (!typing && (e.key === 'f' || e.key === 'F') && panel.classList.contains('open') && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault();
+          enter({ tour: false });
+        }
+        return;
+      }
+      if (typing && e.key !== 'Escape') return;
+      const handled = {
+        Escape: exit,
+        ArrowRight: () => go(1),
+        ArrowLeft: () => go(-1),
+        ' ': () => setTour(!tourOn),
+        c: () => ui.fit.click(), C: () => ui.fit.click(),
+        t: () => ui.clockBtn.click(), T: () => ui.clockBtn.click(),
+      }[e.key];
+      if (!handled) { wake(); return; }
+      e.preventDefault();
+      e.stopImmediatePropagation(); // 기존 Esc 처리(패널 닫기)가 함께 실행되지 않게
+      wake();
+      handled();
+    }, true);
+
+    syncButtons();
+    body.classList.remove('amb-cover', 'amb-noclock', 'amb-touring'); // 일반 화면에는 영향 없게
+  })();
 </script>
-  <a href="commute.html" style="position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:9999;padding:11px 16px;border-radius:999px;background:#0b6bcb;color:#fff;font:600 15px system-ui,sans-serif;text-decoration:none;box-shadow:0 2px 10px #0006">출퇴근</a>
 </body>
 </html>
