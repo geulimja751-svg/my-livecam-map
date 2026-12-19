@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>출퇴근 CCTV</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
 :root{--bg:#f3f4f6;--fg:#111827;--card:#fff;--mut:#6b7280;--acc:#0b6bcb;--line:#d1d5db}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--fg:#e5e7eb;--card:#181b21;--mut:#9ca3af;--acc:#60a5fa;--line:#2d333d}}
@@ -105,28 +106,155 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 .modal .btns button{padding:6px 12px;font-size:14px}
 .empty{color:var(--mut);padding:24px 0;text-align:center}
 .empty button{margin-top:10px}
+
+/* ═══════════════════════════════════════════════════════════
+ *  출퇴근 v2 디자인 — 메인 사이트와 같은 어두운 유리 테마
+ * ═══════════════════════════════════════════════════════════ */
+:root, :root:not(.x){
+  --bg:#07090d; --fg:#eef1f6; --card:rgba(20,25,34,.78); --card-solid:#12161e; --mut:#8e98a8;
+  --acc:#8cc8ff; --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+  --good:#5fd39a; --mid:#ffc857; --delay:#ff9f5a; --bad:#ff6b7a;
+  --blur:blur(16px) saturate(150%); --shadow:0 10px 36px rgba(0,0,0,.35); color-scheme:dark;
+}
+body{
+  background:radial-gradient(ellipse at top,#121a28 0,#07090d 62%) fixed var(--bg);
+  font-family:'Pretendard Variable','Pretendard',-apple-system,'Apple SD Gothic Neo','Noto Sans KR',sans-serif;
+  -webkit-font-smoothing:antialiased; padding-left:14px; padding-right:14px; letter-spacing:-.005em;
+}
+select,button,.back{border-radius:999px;border-color:var(--line);background:var(--card);color:var(--fg);transition:background .15s,border-color .15s}
+button:hover,.back:hover{border-color:var(--line2)}
+button.on{background:#fff;border-color:#fff;color:#07090d}
+header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 8px;margin:0 -14px;padding-left:14px;padding-right:14px}
+.topbar{display:flex;align-items:center;gap:10px}
+.topbar h1{margin:0;font-size:19px;font-weight:800;letter-spacing:-.02em}
+.clock{color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
+.seg{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px}
+.seg button,.seg button:first-child,.seg button:last-child{border:0;border-radius:999px;margin:0;padding:6px 15px;font-size:13px;font-weight:700;background:transparent;color:var(--mut)}
+.seg button.on{background:#fff;color:#07090d}
+.icon{width:38px;height:38px;padding:0;display:grid;place-items:center;font-size:17px;line-height:1}
+.menu{display:none;position:absolute;right:14px;top:56px;z-index:25;min-width:230px;padding:8px;flex-direction:column;gap:4px;
+  background:var(--card-solid);border:1px solid var(--line2);border-radius:18px;box-shadow:var(--shadow)}
+.menu.show{display:flex}
+.menu button,.menu select,.menu .back{width:100%;text-align:left;border:0;background:transparent;border-radius:12px;padding:10px 12px;font-size:14px}
+.menu button:hover,.menu .back:hover{background:rgba(255,255,255,.06)}
+.menu button.on{background:rgba(140,200,255,.16);color:var(--fg)}
+.menu select{background:rgba(255,255,255,.04)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+#bEdit{display:block}
+@media (min-width:769px){ #bEdit{display:none} }
+
+/* 대시보드 */
+.dash{display:grid;gap:12px;margin:4px 0 6px}
+@media (min-width:900px){ .dash{grid-template-columns:1.3fr 1fr;align-items:start} }
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
+.verdict.good{background:linear-gradient(135deg,rgba(95,211,154,.16),rgba(140,200,255,.08)),var(--card);border-color:rgba(95,211,154,.28)}
+.verdict.mid{background:linear-gradient(135deg,rgba(255,200,87,.14),rgba(140,200,255,.06)),var(--card);border-color:rgba(255,200,87,.28)}
+.verdict.bad{background:linear-gradient(135deg,rgba(255,107,122,.15),rgba(140,200,255,.05)),var(--card);border-color:rgba(255,107,122,.3)}
+.vk{font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--mut)}
+.verdict.good .vk{color:var(--good)} .verdict.mid .vk{color:var(--mid)} .verdict.bad .vk{color:var(--bad)}
+.vt{font-size:21px;font-weight:800;letter-spacing:-.03em;margin:4px 0 2px;line-height:1.3}
+.vt em{font-style:normal}
+.verdict.good .vt em{color:var(--good)} .verdict.mid .vt em{color:var(--mid)} .verdict.bad .vt em{color:var(--bad)}
+.vs{font-size:13px;color:var(--mut)}
+.vroutes{margin-top:12px}
+.vr{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:12px 0;border-top:1px solid var(--line)}
+.vr .nm{font-weight:700;font-size:15px;display:flex;align-items:center;gap:7px;min-width:0}
+.vr .nm .best{font-size:10px;font-weight:800;color:#07090d;background:var(--good);padding:2px 7px;border-radius:999px}
+.vr .mn{font-size:25px;font-weight:800;letter-spacing:-.03em;text-align:right;line-height:1.1;font-variant-numeric:tabular-nums}
+.vr .mn small{font-size:13px;font-weight:600;color:var(--mut);margin-left:2px}
+.vr .sub{font-size:12px;color:var(--mut)}
+.vr .dl{font-size:12px;font-weight:700;text-align:right;white-space:nowrap}
+.lv-good{color:var(--good)} .lv-mid{color:var(--mid)} .lv-bad{color:var(--bad)} .lv-none{color:var(--mut)}
+.cbar{grid-column:1/-1;height:6px;border-radius:999px;background:rgba(255,255,255,.06);overflow:hidden;margin-top:6px;display:flex}
+.cbar i{display:block;height:100%}
+.cbar .c0{background:rgba(255,255,255,.12)} .cbar .c1{background:var(--good)} .cbar .c2{background:var(--mid)} .cbar .c3{background:var(--delay)} .cbar .c4{background:var(--bad)}
+.vr .apps{grid-column:1/-1;display:flex;gap:6px;margin-top:8px;align-items:center;flex-wrap:wrap}
+.chip{font-size:11.5px;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+.chip b{color:var(--fg)}
+.chip.err{opacity:.55}
+.go{margin-left:auto;font-size:12.5px;font-weight:700;padding:7px 13px;border-radius:999px;background:var(--acc);color:#07090d;text-decoration:none;white-space:nowrap}
+.upd{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--mut);margin-top:8px;flex-wrap:wrap}
+.upd .dot{width:6px;height:6px;border-radius:50%;background:var(--good);box-shadow:0 0 8px var(--good)}
+.upd button{font-size:12px;padding:5px 11px;margin-left:auto}
+.vempty{font-size:13px;color:var(--mut);margin-top:10px;line-height:1.6}
+.vempty button{margin-top:10px}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.15);border-top-color:var(--acc);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.dhead{display:flex;align-items:center;gap:8px}
+.dhead select{font-size:12px;padding:5px 10px}
+.chart{display:flex;align-items:flex-end;gap:6px;height:96px;margin-top:14px}
+.chart .col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;min-width:0}
+.chart .col i{width:100%;border-radius:7px 7px 3px 3px;background:rgba(140,200,255,.32);min-height:4px}
+.chart .col.now i{background:var(--acc)}
+.chart .col.pick i{background:var(--good)}
+.chart .col span{font-size:10px;color:var(--mut);white-space:nowrap}
+.chart .col em{font-style:normal;font-size:10px;color:var(--fg);opacity:.8}
+.tip{font-size:13px;margin-top:10px;line-height:1.5}
+.tip b{color:var(--good)}
+.dnote{font-size:13px;color:var(--mut);margin-top:12px;line-height:1.6}
+
+/* 코스 CCTV */
+.sec-h{display:flex;align-items:baseline;gap:8px;margin:18px 2px 8px}
+.sec-h b{font-size:15px;white-space:nowrap}
+.sec-h .c{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec-h .c{font-size:12px;color:var(--mut)}
+#routes{gap:6px;margin-bottom:10px}
+#routes button{padding:7px 14px;font-size:13px;font-weight:700;color:var(--mut)}
+#routes button.on{background:rgba(140,200,255,.16);color:var(--fg);border-color:rgba(140,200,255,.4)}
+.tile{border-radius:14px}
+.tile.big{border-radius:0}
+.lbl{font-weight:700;padding-left:32px;padding-right:76px;padding-bottom:6px}
+.tno{position:absolute;left:7px;bottom:6px;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;pointer-events:none;z-index:2}
+.tspd{position:absolute;right:7px;bottom:6px;font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;color:#07090d;pointer-events:none;z-index:2;display:none}
+.tspd.show{display:block}
+.tspd.c1{background:var(--good)} .tspd.c2{background:var(--mid)} .tspd.c3{background:var(--delay)} .tspd.c4{background:var(--bad)}
+#grid[data-cols="5"] .tspd,#grid[data-cols="6"] .tspd,#grid[data-cols="7"] .tspd{font-size:9px;padding:2px 5px}
+#grid[data-cols="5"] .tno,#grid[data-cols="6"] .tno,#grid[data-cols="7"] .tno{display:none}
+#grid[data-cols="5"] .lbl,#grid[data-cols="6"] .lbl,#grid[data-cols="7"] .lbl{padding-left:4px;padding-right:44px}
+.tile.big .tno{left:12px;bottom:12px;width:26px;height:26px;font-size:13px}
+.tile.big .tspd{right:12px;bottom:12px;font-size:14px;padding:5px 12px}
+.tile.big .lbl{padding-left:46px!important;padding-right:110px!important}
+
+/* 팝업 */
+.modal{background:rgba(3,5,8,.6);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.modal .box{background:var(--card-solid);border-color:var(--line2);border-radius:20px;padding:16px}
+.modal.sheet .box{border-radius:0}
+.modal input,.nvset input,.nvset textarea,.modal textarea{border-radius:12px!important;background:rgba(0,0,0,.3)!important;border-color:var(--line)!important}
+.modal label .opt{color:var(--mut);font-weight:400}
+.nvcard,.nvset{border-radius:16px;background:rgba(255,255,255,.02)}
+.empty{padding:30px 0}
+.btn-danger{color:var(--bad)}
 </style>
 </head>
 <body>
 <header>
-  <div id="routes"></div>
-  <div class="row">
-    <div class="seg" id="segDir">
-      <button data-dir="go">출근</button><button data-dir="back">퇴근</button>
-    </div>
-    <button id="bAdd">＋ 카메라</button>
+  <div class="topbar">
+    <h1>출퇴근</h1><span class="clock" id="clock"></span><span class="sp"></span>
+    <div class="seg" id="segDir"><button data-dir="go">출근</button><button data-dir="back">퇴근</button></div>
+    <button type="button" class="icon" id="bMenu" aria-label="메뉴">⋯</button>
+  </div>
+  <div class="menu" id="menu">
+    <button id="bAdd">＋ 카메라 추가</button>
+    <button id="bEdit">편집 (이동·수정·삭제)</button>
     <select id="bCols" aria-label="열 수"></select>
-    <span class="sp"></span>
-    <button id="bSave">절약</button>
+    <hr>
     <button id="bRef">전체 새로고침</button>
-    <button id="bNav">소요시간</button>
-    <button id="bIts">주소갱신</button>
-    <button id="bBackup">백업</button>
-    <button id="bEdit">편집</button>
-    <a href="./" class="back">← 라이브캠</a>
+    <button id="bSave">절약 모드</button>
+    <button id="bIts">CCTV 주소 갱신 (ITS)</button>
+    <hr>
+    <button id="bNav">소요시간 상세 · 경로·키 설정</button>
+    <button id="bBackup">백업 / 복원</button>
+    <a href="./" class="back">← 라이브캠 지도</a>
   </div>
 </header>
 
+<section class="dash">
+  <div class="card verdict" id="verdict"></div>
+  <div class="card" id="depart"></div>
+</section>
+
+<div class="sec-h"><b>코스 CCTV</b><span class="c">출발 → 도착 순 · 숫자는 지도 앱 기준 구간 속도</span></div>
+<div id="routes"></div>
 <div id="grid"></div>
 <div id="empty" class="empty" style="display:none">
   <div>이 구성에는 카메라가 없어요. ＋ 추가로 주소를 넣어 주세요.</div>
@@ -140,6 +268,9 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
     <input id="eName" type="text" placeholder="예: 집앞 사거리" autocomplete="off">
     <label for="eUrl">주소 (.m3u8)</label>
     <input id="eUrl" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <label for="ePos">위치 <span class="opt">(선택 · 구간 속도 표시용)</span></label>
+    <input id="ePos" type="text" placeholder="장소 이름 또는 35.5384,129.3114" autocomplete="off" spellcheck="false">
+    <div id="ePosMsg" style="font-size:11.5px;color:var(--mut);margin-top:4px"></div>
     <div class="btns"><button id="eNo">취소</button><button id="eOk" class="on">저장</button></div>
   </div>
 </div>
@@ -732,7 +863,7 @@ function makeTile(c){
   el.innerHTML = `<video muted playsinline autoplay></video>
     <div class="bar"><button class="hd" title="끌어서 이동">⠿</button>
       <button class="zoom" title="확대">⤢</button><button class="rf" title="이 카메라 새로고침">⟳</button><button class="edt" title="수정">✎</button><button class="del" title="삭제">✕</button></div>
-    <div class="lbl"></div>
+    <div class="lbl"></div><span class="tno"></span><span class="tspd"></span>
     <div class="msg">영상을 불러오지 못했어요<button class="retry">재시도</button></div>`;
   el.querySelector(".lbl").textContent = c.name;
   const t = {el, video: el.querySelector("video"), hls: null};
@@ -781,6 +912,7 @@ function renderSet(){
   applyOrder();
   applyCols();
   loadQueue(set.cams.map(c => c.id));
+  if (typeof dashOnSetChange === "function") dashOnSetChange();
 }
 function renderRoutes(){
   const box = $("routes");
@@ -841,7 +973,12 @@ document.querySelectorAll("#segDir button").forEach(b => b.onclick = () => { sta
 /* ---------- 위치(순서) ---------- */
 function applyOrder(){
   const cams = cur().cams;
-  cams.forEach((c, i) => { if (tiles[c.id]) tiles[c.id].el.style.order = i; });
+  cams.forEach((c, i) => {
+    if (!tiles[c.id]) return;
+    tiles[c.id].el.style.order = i;
+    const no = tiles[c.id].el.querySelector(".tno");
+    if (no) no.textContent = i + 1;
+  });
   $("empty").style.display = cams.length ? "none" : "block";
   // 반대 방향 목록이 있으면 역순 복사 버튼 제공
   const otherDir = state.dir === "go" ? "back" : "go";
@@ -911,6 +1048,8 @@ function openModal(id){
   $("eOk").textContent = id ? "저장" : "추가";
   $("eName").value = c.name;
   $("eUrl").value = c.url;
+  $("ePos").value = c.pos || (Number.isFinite(c.lat) ? `${c.lat},${c.lng}` : "");
+  $("ePosMsg").textContent = Number.isFinite(c.lat) ? `현재 좌표 ${(+c.lat).toFixed(5)}, ${(+c.lng).toFixed(5)}` : "";
   $("editModal").classList.add("show");
   $("eName").focus();
 }
@@ -918,13 +1057,27 @@ function closeModal(){ $("editModal").classList.remove("show"); editingId = null
 $("bAdd").onclick = () => openModal(null);
 $("eNo").onclick = closeModal;
 $("editModal").onclick = e => { if (e.target.id === "editModal") closeModal(); };
+// 위치 칸: 좌표면 바로, 장소 이름이면 T맵으로 좌표를 찾는다. 실패해도 카메라 저장은 그대로 한다.
+async function applyCamPos(c, text){
+  text = (text || "").trim();
+  if (!text) { delete c.pos; delete c.lat; delete c.lng; return; }
+  if (text === c.pos && Number.isFinite(c.lat)) return;
+  try {
+    const g = await geocode(text);
+    c.pos = text; c.lat = g.lat; c.lng = g.lng;
+  } catch(e){ alert("위치를 찾지 못했어요: " + e.message + "\n(카메라는 저장됐어요. '위도,경도' 형식으로 넣어도 돼요)"); }
+  persist();
+  if (typeof renderSpeedBadges === "function") renderSpeedBadges();
+}
 $("eOk").onclick = () => {
+  const posText = $("ePos").value;
   const url = $("eUrl").value.trim();
   if (!/^https?:\/\//i.test(url)) { alert("https:// 로 시작하는 주소를 넣어 주세요."); return; }
   const name = $("eName").value.trim();
   if (!editingId) {
     const nc = {id:newId(), name: name || "CCTV " + (cur().cams.length + 1), url};
     cur().cams.push(nc); makeTile(nc); attach(nc.id); applyOrder(); applyCols(); persist();
+    applyCamPos(nc, posText);
     return closeModal();
   }
   const c = cur().cams.find(x => x.id === editingId);
@@ -935,6 +1088,7 @@ $("eOk").onclick = () => {
   tiles[c.id].el.querySelector(".lbl").textContent = c.name;
   persist();
   if (urlChanged) attach(c.id);
+  applyCamPos(c, posText);
   closeModal();
 };
 
@@ -1036,7 +1190,7 @@ async function qTmap(o, d, vias){
   if (!nav.keys.tmap) throw new Error("T맵 키가 없어요");
   const url = "https://apis.openapi.sk.com/tmap/routes?version=1&format=json";
   const base = {startX:String(o.lng), startY:String(o.lat), endX:String(d.lng), endY:String(d.lat),
-    reqCoordType:"WGS84GEO", resCoordType:"WGS84GEO", trafficInfo:"N"};
+    reqCoordType:"WGS84GEO", resCoordType:"WGS84GEO", trafficInfo:"Y"};
   if (vias.length) base.passList = vias.map(v => v.lng + "," + v.lat).join("_");
   const calls = ["0", "2"].map(opt => xfetch(url, {method:"POST",
     headers:{"Content-Type":"application/json", appKey:nav.keys.tmap},
@@ -1049,7 +1203,8 @@ async function qTmap(o, d, vias){
     if (pr.totalTime == null) continue;
     if (!best || pr.totalTime < best.sec) {
       best = {sec: pr.totalTime, dist: pr.totalDistance,
-        steps: f.filter(x => x.geometry && x.geometry.type === "Point" && x.properties && x.properties.description).map(x => x.properties.description)};
+        steps: f.filter(x => x.geometry && x.geometry.type === "Point" && x.properties && x.properties.description).map(x => x.properties.description),
+        segs: tmapSegs(f)};
     }
   }
   if (!best) throw firstErr || new Error("경로를 받지 못했어요");
@@ -1075,14 +1230,14 @@ async function qNaver(o, d, vias){
 }
 async function qKakao(o, d, vias){
   if (!nav.keys.kakao) throw new Error("카카오 키가 없어요");
-  const url = "https://apis-navi.kakaomobility.com/v1/directions?priority=TIME&origin=" + o.lng + "," + o.lat + "&destination=" + d.lng + "," + d.lat
+  const url = "https://apis-navi.kakaomobility.com/v1/directions?priority=TIME&road_details=false&summary=false&origin=" + o.lng + "," + o.lat + "&destination=" + d.lng + "," + d.lat
     + (vias.length ? "&waypoints=" + encodeURIComponent(vias.map(v => v.lng + "," + v.lat).join("|")) : "");
   const j = await xfetch(url, {headers:{Authorization:"KakaoAK " + nav.keys.kakao}});
   const r = j && j.routes && j.routes[0];
   if (!r) throw new Error("경로를 받지 못했어요");
   if (r.result_code !== 0) throw new Error(r.result_msg || "경로를 받지 못했어요");
   const steps = (r.sections || []).flatMap(s => s.guides || []).map(g => g.guidance).filter(Boolean);
-  return {sec: r.summary.duration, dist: r.summary.distance, steps};
+  return {sec: r.summary.duration, dist: r.summary.distance, steps, segs: kakaoSegs(r)};
 }
 
 function fmtTime(sec){ const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + "시간 " + (m % 60) + "분" : m + "분"; }
@@ -1101,8 +1256,9 @@ function setRow(rid, app, o){
 }
 
 async function runRoute(rid){
-  const cfg = nav.routes[rid] || {};
-  const vias = (cfg.v || "").split("\n").map(x => x.trim()).filter(Boolean).slice(0, 5);
+  const plan = routePlan(rid, state.dir) || {};
+  const cfg = {o:plan.o, d:plan.d};
+  const vias = plan.v || [];
   if (!cfg.o || !cfg.d) { APPS.forEach(([a]) => setRow(rid, a, {st:"설정에서 출발지와 도착지를 입력해 주세요", err:true})); return; }
   APPS.forEach(([a]) => setRow(rid, a, {st:"조회 중…"}));
   let o, d, vs;
@@ -1181,7 +1337,7 @@ function renderNavSettings(){
   state.routes.forEach(rt => {
     const cfg = nav.routes[rt.id] || {};
     const h2 = document.createElement("h4"); h2.textContent = rt.name; box.appendChild(h2);
-    const o = mk("출발지 (장소/주소 또는 위도,경도)", cfg.o);
+    const o = mk("출발지 · 출근 기준 (장소/주소 또는 위도,경도) — 퇴근은 자동으로 거꾸로 조회해요", cfg.o);
     const d = mk("도착지", cfg.d);
     const l = document.createElement("label"); l.textContent = "경유지 (한 줄에 하나, 최대 5개) — 이 코스를 지나도록 잡아주는 지점";
     const ta = document.createElement("textarea"); ta.value = cfg.v || ""; ta.spellcheck = false;
@@ -1230,7 +1386,7 @@ function refreshKtict(force){
       Object.values(state.sets).forEach(set => set.cams.forEach(c => { const id = ktictId(c.url); if (id) wanted.add(id); }));
 
       // 도로유형을 바꿔가며 조회: 내 카메라가 전부 찾아질 때까지
-      const map = {};
+      const map = {}, coords = {};
       let total = 0, sample = "", okAny = false, lastErr = null;
       for (const type of ["all", "its", "ex"]) {
         try {
@@ -1247,7 +1403,11 @@ function refreshKtict(force){
             if (!u) return;
             if (!sample) sample = u;
             const id = ktictId(u);
-            if (id) map[id] = u.replace(/^http:/, "https:");
+            if (id) {
+              map[id] = u.replace(/^http:/, "https:");
+              const la = +x.coordy, lo = +x.coordx;
+              if (Number.isFinite(la) && Number.isFinite(lo) && la && lo) coords[id] = {lat:la, lng:lo};
+            }
           });
         } catch(e){ lastErr = e; }
         if ([...wanted].every(id => map[id])) break;
@@ -1263,6 +1423,7 @@ function refreshKtict(force){
         const id = ktictId(c.url);
         if (!id) return;
         if (map[id]) { if (map[id] !== c.url) { c.url = map[id]; replaced++; } }
+        if (coords[id] && !Number.isFinite(c.lat)) { c.lat = coords[id].lat; c.lng = coords[id].lng; replaced++; }   // 위치를 몰랐던 카메라는 ITS 좌표로 채움
         else missing.add(c.name);
       }));
       if (replaced) persist();
@@ -1326,6 +1487,423 @@ document.addEventListener("keydown", e => {
   const big = document.querySelector(".tile.big");
   if (big) { big.classList.remove("big"); document.body.style.overflow = ""; }
 });
+
+
+/* ═══════════════════════════════════════════════════════════
+ *  지금 판단 카드 · 평소 대비 · 출발 시간 그래프 · CCTV 구간 속도
+ * ═══════════════════════════════════════════════════════════ */
+const HIST_KEY = "cctvMultiview.hist.v1";
+const DASH_KEY = "cctvMultiview.dash.v1";
+const HIST_MAX = 5000;
+const DASH_STALE_MS = 3 * 60 * 1000;   // 페이지를 열 때 마지막 조회가 이보다 오래됐으면 한 번 조회
+const LV_NAME = ["정보 없음", "원활", "서행", "지체", "정체"];
+
+const hasNavKey = () => !!(nav.keys.tmap || nav.keys.kakao || (nav.keys.naverId && nav.keys.naverKey));
+
+// 받침 여부로 조사 고르기: 망양으로 / 이예로로, 이예로가 / 망양이
+function hasBatchim(word){
+  const ch = String(word || "").trim().slice(-1);
+  const code = ch.charCodeAt(0) - 0xac00;
+  if (code < 0 || code > 11171) return false;
+  return code % 28 !== 0;
+}
+function josaRo(word){
+  const ch = String(word || "").trim().slice(-1);
+  const code = ch.charCodeAt(0) - 0xac00;
+  if (code >= 0 && code <= 11171 && code % 28 === 8) return word + "로";   // ㄹ 받침
+  return word + (hasBatchim(word) ? "으로" : "로");
+}
+const josaIGa = w => w + (hasBatchim(w) ? "이" : "가");
+
+/* ---------- 방향에 맞춘 출발/도착/경유 ---------- */
+function routePlan(rid, dir){
+  const cfg = nav.routes[rid] || {};
+  if (!cfg.o || !cfg.d) return null;
+  const vias = (cfg.v || "").split("\n").map(x => x.trim()).filter(Boolean).slice(0, 5);
+  // 설정은 출근 기준으로 저장되어 있으므로 퇴근은 뒤집어서 조회한다.
+  return dir === "back" ? {o:cfg.d, d:cfg.o, v:vias.slice().reverse()} : {o:cfg.o, d:cfg.d, v:vias};
+}
+
+/* ---------- 조회 기록 ---------- */
+function loadHist(){ try { return JSON.parse(localStorage.getItem(HIST_KEY)) || []; } catch(e){ return []; } }
+function saveHist(h){ try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(-HIST_MAX))); } catch(e){} }
+let hist = loadHist();
+function recordHist(rid, dir, minutes){
+  const now = Date.now();
+  const last = [...hist].reverse().find(x => x.r === rid && x.d === dir);
+  // 몇 분 안에 다시 조회한 건 같은 기록으로 덮어쓴다(기록이 한 시점에 몰리지 않게).
+  if (last && now - last.t < 4 * 60 * 1000) { last.t = now; last.m = minutes; }
+  else hist.push({t:now, r:rid, d:dir, m:Math.round(minutes * 10) / 10});
+  saveHist(hist);
+}
+const isWeekend = t => { const d = new Date(t).getDay(); return d === 0 || d === 6; };
+const todMin = t => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+function sameDayClass(rec, ref){ return isWeekend(rec) === isWeekend(ref); }
+function median(a){ const s = a.slice().sort((x, y) => x - y); const n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; }
+
+// 같은 경로·방향, 같은 평일/주말, 지금 시각 ±20분, 최근 6주의 기록 중앙값
+function typicalFor(rid, dir, at){
+  at = at || Date.now();
+  const tod = todMin(at);
+  const vals = hist.filter(x => x.r === rid && x.d === dir
+    && at - x.t > 30 * 60 * 1000 && at - x.t < 42 * 864e5
+    && sameDayClass(x.t, at)
+    && Math.min(Math.abs(todMin(x.t) - tod), 1440 - Math.abs(todMin(x.t) - tod)) <= 20).map(x => x.m);
+  return {n: vals.length, value: vals.length >= 3 ? median(vals) : null};
+}
+
+/* ---------- 구간 혼잡도 ---------- */
+// 공통 단계: 0 정보없음, 1 원활, 2 서행, 3 지체, 4 정체
+const tmapLevel = c => ({1:1, 2:2, 3:3, 4:4})[+c] || 0;
+const kakaoLevel = s => ({4:1, 3:2, 2:3, 1:4, 6:4})[+s] || 0;
+function tmapSegs(features){
+  const segs = [];
+  (features || []).forEach(f => {
+    const g = f && f.geometry;
+    if (!g || g.type !== "LineString" || !Array.isArray(g.coordinates)) return;
+    const pts = g.coordinates.map(p => [+p[0], +p[1]]);
+    let tr = g.traffic;
+    if (typeof tr === "string") tr = tr.split("_").map(x => x.split(",").map(Number));
+    if (!Array.isArray(tr) || !tr.length) { if (pts.length > 1) segs.push({pts, lv:0, spd:0}); return; }
+    tr.forEach(t => {
+      if (!Array.isArray(t) || t.length < 3) return;
+      const [s, e, c, spd] = t.map(Number);
+      const p = pts.slice(Math.max(0, s), Math.min(pts.length, e + 1));
+      if (p.length > 1) segs.push({pts:p, lv:tmapLevel(c), spd:spd || 0});
+    });
+  });
+  return segs;
+}
+function kakaoSegs(route){
+  const segs = [];
+  (route.sections || []).forEach(sec => (sec.roads || []).forEach(rd => {
+    const v = rd.vertexes || [];
+    const pts = [];
+    for (let i = 0; i + 1 < v.length; i += 2) pts.push([+v[i], +v[i + 1]]);
+    if (pts.length > 1) segs.push({pts, lv:kakaoLevel(rd.traffic_state), spd:+rd.traffic_speed || 0, name:rd.name || ""});
+  }));
+  return segs;
+}
+// 거리(m) 근사: 좁은 범위라 위도 보정한 평면 계산으로 충분하다.
+function meters(a, b){
+  const k = Math.PI / 180, x = (b[0] - a[0]) * Math.cos((a[1] + b[1]) / 2 * k) * 6371000 * k, y = (b[1] - a[1]) * 6371000 * k;
+  return Math.hypot(x, y);
+}
+function segLength(s){ let m = 0; for (let i = 1; i < s.pts.length; i++) m += meters(s.pts[i - 1], s.pts[i]); return m; }
+function pointToSegMeters(p, a, b){
+  const k = Math.PI / 180, cx = Math.cos(p[1] * k) * 6371000 * k, cy = 6371000 * k;
+  const ax = (a[0] - p[0]) * cx, ay = (a[1] - p[1]) * cy, bx = (b[0] - p[0]) * cx, by = (b[1] - p[1]) * cy;
+  const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+  let t = L ? -(ax * dx + ay * dy) / L : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+function congestionRuns(segs){
+  const runs = [];
+  segs.forEach(s => {
+    const len = segLength(s);
+    if (!len) return;
+    const last = runs[runs.length - 1];
+    if (last && last.lv === s.lv) last.len += len; else runs.push({lv:s.lv, len});
+  });
+  return runs;
+}
+function jamShare(segs){
+  let all = 0, slow = 0, jam = 0;
+  segs.forEach(s => { const l = segLength(s); all += l; if (s.lv === 2) slow += l; if (s.lv >= 3) jam += l; });
+  return all ? {slow: slow / all, jam: jam / all} : null;
+}
+
+/* ---------- 조회 ---------- */
+let dash = (() => { try { return JSON.parse(localStorage.getItem(DASH_KEY)) || {}; } catch(e){ return {}; } })();   // dir -> {at, res:{rid:{...}}}
+function saveDash(){
+  // 다시 열었을 때 바로 보이도록 마지막 결과를 저장한다(구간 좌표는 소수 5자리로 줄여 용량 절약).
+  const slim = {};
+  Object.entries(dash).forEach(([dir, d]) => {
+    slim[dir] = {at:d.at, res:{}};
+    Object.entries(d.res || {}).forEach(([rid, r]) => {
+      slim[dir].res[rid] = {...r, segs: r.segs ? r.segs.map(x => ({...x, pts:x.pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)])})) : null};
+    });
+  });
+  try { localStorage.setItem(DASH_KEY, JSON.stringify(slim)); }
+  catch(e){ try { Object.values(slim).forEach(d => Object.values(d.res).forEach(r => { r.segs = null; })); localStorage.setItem(DASH_KEY, JSON.stringify(slim)); } catch(e2){} }
+}
+let dashBusy = false;
+
+async function queryRoute(rid, dir){
+  const plan = routePlan(rid, dir);
+  if (!plan) return {skip:true};
+  let o, d, vs;
+  try { [o, d, ...vs] = await Promise.all([geocode(plan.o), geocode(plan.d), ...plan.v.map(geocode)]); }
+  catch(e){ return {error:e.message}; }
+  const fns = {tmap:qTmap, naver:qNaver, kakao:qKakao};
+  const usable = {tmap:!!nav.keys.tmap, naver:!!(nav.keys.naverId && nav.keys.naverKey), kakao:!!nav.keys.kakao};
+  const apps = {};
+  let segs = null, segFrom = "";
+  await Promise.all(APPS.map(async ([a]) => {
+    if (!usable[a]) { apps[a] = {off:true}; return; }
+    try {
+      const r = await fns[a](o, d, vs);
+      apps[a] = {min: r.sec / 60, dist: r.dist};
+      if (r.segs && r.segs.length && (!segs || a === "kakao")) { segs = r.segs; segFrom = a; }
+    } catch(e){ apps[a] = {err: e.message}; }
+  }));
+  const mins = Object.values(apps).filter(x => x.min != null);
+  if (!mins.length) return {error: (Object.values(apps).find(x => x.err) || {}).err || "경로를 받지 못했어요", apps};
+  const best = Math.min(...mins.map(x => x.min));
+  const dist = (mins.find(x => x.min === best) || mins[0]).dist;
+  return {best, dist, apps, segs, segFrom, runs: segs ? congestionRuns(segs) : null, share: segs ? jamShare(segs) : null,
+    o, d, vs, names:{o:plan.o, d:plan.d, v:plan.v}};
+}
+
+async function runDash(){
+  if (dashBusy) return;
+  dashBusy = true;
+  const dir = state.dir;
+  renderDash({loading:true});
+  const res = {};
+  await Promise.all(state.routes.map(async rt => {
+    const r = await queryRoute(rt.id, dir);
+    if (r.skip) return;
+    res[rt.id] = r;
+    if (r.best != null) recordHist(rt.id, dir, r.best);
+  }));
+  dash[dir] = {at: Date.now(), res};
+  saveDash();
+  dashBusy = false;
+  renderDash();
+  renderDepart();
+  renderSpeedBadges();
+}
+
+/* ---------- 지금 판단 카드 ---------- */
+function deltaInfo(rid, dir, r){
+  const typ = typicalFor(rid, dir);
+  if (typ.value != null) {
+    const dlt = r.best - typ.value;
+    const lv = dlt <= 2 ? "good" : dlt <= 7 ? "mid" : "bad";
+    const word = {good:"원활", mid:"서행", bad:"정체"}[lv];
+    const r1 = Math.round(dlt);
+    if (r1 === 0) return {lv, typ, dlt, text:"평소 수준"};
+    return {lv, typ, dlt, text:`${r1 > 0 ? "+" : "−"}${Math.abs(r1)}분 ${word}`};
+  }
+  // 평소 기록이 아직 없으면 지도 앱의 구간 혼잡도 비율로 판단한다.
+  if (r.share) {
+    const lv = r.share.jam > 0.2 ? "bad" : (r.share.jam + r.share.slow) > 0.3 ? "mid" : "good";
+    const pct = Math.round((r.share.jam + (lv === "mid" ? r.share.slow : 0)) * 100);
+    return {lv, typ, dlt:null, text: lv === "good" ? "대체로 원활" : `${lv === "bad" ? "정체" : "서행"} 구간 ${pct}%`};
+  }
+  return {lv:"none", typ, dlt:null, text:""};
+}
+
+function naviLink(r){
+  if (!r || !r.o || !r.d) return null;
+  const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  const e = encodeURIComponent;
+  if (mobile) {
+    // 네이버 지도 앱: 경유지(최대 5개)까지 넣을 수 있어 고른 코스 그대로 안내된다.
+    let u = `nmap://route/car?slat=${r.o.lat}&slng=${r.o.lng}&sname=${e(r.names.o)}&dlat=${r.d.lat}&dlng=${r.d.lng}&dname=${e(r.names.d)}`;
+    (r.vs || []).slice(0, 5).forEach((v, i) => { u += `&v${i + 1}lat=${v.lat}&v${i + 1}lng=${v.lng}&v${i + 1}name=${e(r.names.v[i] || "경유" + (i + 1))}`; });
+    return u + `&appname=${e(location.hostname || "commute")}`;
+  }
+  return `https://map.kakao.com/link/to/${e(r.names.d)},${r.d.lat},${r.d.lng}`;
+}
+
+function minutesText(m){ const v = Math.round(m); return v >= 60 ? `${Math.floor(v / 60)}<small>시간</small> ${v % 60}<small>분</small>` : `${v}<small>분</small>`; }
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function agoText(t){ const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : `${Math.floor(m / 60)}시간 전`; }
+
+function renderDash(opt = {}){
+  const box = $("verdict");
+  if (!box) return;
+  const dir = state.dir;
+  const configured = state.routes.filter(rt => routePlan(rt.id, dir));
+  box.className = "card verdict";
+  if (!hasNavKey() || !configured.length) {
+    box.innerHTML = `<div class="vk">지금 판단</div>
+      <div class="vt">코스별 소요시간을 비교하려면 설정이 필요해요</div>
+      <div class="vempty">${!hasNavKey() ? "T맵·카카오·네이버 중 하나 이상의 API 키를 넣어 주세요." : ""}
+        ${!configured.length ? "각 코스의 출발지·도착지(필요하면 경유지)를 넣어 주세요. 퇴근은 자동으로 거꾸로 조회해요." : ""}<br>
+        <button type="button" id="dashSetup">설정 열기</button></div>`;
+    $("dashSetup").onclick = openNavSettings;
+    return;
+  }
+  const d = dash[dir];
+  if (opt.loading && !(d && d.res)) {
+    box.innerHTML = `<div class="vk">지금 판단</div><div class="vt"><span class="spin"></span> 코스별 소요시간을 조회하고 있어요</div>`;
+    return;
+  }
+  if (!d || !d.res) {
+    box.innerHTML = `<div class="vk">지금 판단</div><div class="vt">아직 조회하지 않았어요</div>
+      <div class="upd"><button type="button" id="dashRun" class="on">지금 조회</button></div>`;
+    $("dashRun").onclick = runDash;
+    return;
+  }
+  const rows = configured.map(rt => ({rt, r:d.res[rt.id]})).filter(x => x.r);
+  const ok = rows.filter(x => x.r.best != null).sort((a, b) => a.r.best - b.r.best);
+  rows.forEach(x => { if (x.r.best != null) x.di = deltaInfo(x.rt.id, dir, x.r); });
+
+  let head = "", sub = "", tone = "none";
+  if (!ok.length) {
+    head = "소요시간을 받지 못했어요";
+    sub = esc((rows[0] && rows[0].r.error) || "키 또는 출발지·도착지 설정을 확인해 주세요");
+  } else {
+    const f = ok[0], s = ok[1];
+    tone = f.di.lv === "none" ? "good" : f.di.lv;
+    if (!s) {
+      head = `<em>${esc(f.rt.name)}</em> ${Math.round(f.r.best)}분 걸려요`;
+    } else {
+      const diff = Math.round(s.r.best - f.r.best);
+      head = diff <= 1 ? "어느 길로 가도 비슷해요" : `<em>${esc(josaRo(f.rt.name))}</em> 가면 ${diff}분 빨라요`;
+      if (diff <= 1) tone = f.di.lv === "none" ? "good" : f.di.lv;
+    }
+    const worst = ok.filter(x => x.di.dlt != null).sort((a, b) => b.di.dlt - a.di.dlt)[0];
+    if (worst && worst.di.dlt >= 5) sub = `${esc(josaIGa(worst.rt.name))} 평소보다 ${Math.round(worst.di.dlt)}분 더 막히고 있어요`;
+    else if (ok.some(x => x.di.dlt != null)) sub = "평소와 비슷한 흐름이에요";
+    else sub = "조회 기록이 3번 이상 쌓이면 평소와 비교해 드려요";
+  }
+  box.classList.add(tone);
+  const fastestId = ok.length > 1 && Math.round(ok[1].r.best - ok[0].r.best) > 1 ? ok[0].rt.id : null;
+
+  const routeHtml = rows.map(({rt, r, di}) => {
+    if (r.best == null) return `<div class="vr"><div class="nm">${esc(rt.name)}</div><div class="mn lv-none">—</div>
+      <div class="sub" style="grid-column:1/-1">${esc(r.error || "조회 실패")}</div></div>`;
+    const typ = di.typ;
+    const usual = typ.value != null ? `평소 이 시간 ${Math.round(typ.value)}분` : `평소 기록 쌓는 중 (${typ.n}/3)`;
+    const bar = r.runs && r.runs.length ? (() => {
+      const tot = r.runs.reduce((a, x) => a + x.len, 0);
+      return `<div class="cbar" title="출발 → 도착 구간별 혼잡도 (${r.segFrom === "kakao" ? "카카오" : "T맵"})">` +
+        r.runs.map(x => `<i class="c${x.lv}" style="width:${(x.len / tot * 100).toFixed(2)}%"></i>`).join("") + `</div>`;
+    })() : "";
+    const chips = APPS.map(([a, label]) => {
+      const x = r.apps[a];
+      if (!x || x.off) return "";
+      return x.min != null ? `<span class="chip">${label} <b>${Math.round(x.min)}</b></span>` : `<span class="chip err" title="${esc(x.err || "")}">${label} —</span>`;
+    }).join("");
+    const link = naviLink(r);
+    return `<div class="vr">
+      <div class="nm">${esc(rt.name)}${rt.id === fastestId ? ' <span class="best">추천</span>' : ""}</div>
+      <div class="mn lv-${di.lv}">${minutesText(r.best)}</div>
+      <div class="sub">${usual} · ${(r.dist / 1000).toFixed(1)}km</div>
+      <div class="dl lv-${di.lv}">${esc(di.text)}</div>
+      ${bar}
+      <div class="apps">${chips}${link ? `<a class="go" href="${esc(link)}" target="_blank" rel="noopener">길안내 ↗</a>` : ""}</div>
+    </div>`;
+  }).join("");
+
+  box.innerHTML = `<div class="vk">지금 판단 · ${DIR_NAME[dir]}</div>
+    <div class="vt">${head}</div><div class="vs">${sub}</div>
+    <div class="vroutes">${routeHtml}</div>
+    <div class="upd"><span class="dot"></span><span>${opt.loading ? '<span class="spin"></span> 다시 조회하는 중' : agoText(d.at) + " 조회"}</span>
+      <button type="button" id="dashRun">다시 조회</button></div>`;
+  $("dashRun").onclick = runDash;
+}
+
+/* ---------- 언제 나가면 덜 막힐까 ---------- */
+let departRoute = null;
+function renderDepart(){
+  const box = $("depart");
+  if (!box) return;
+  const dir = state.dir;
+  const routes = state.routes.filter(rt => routePlan(rt.id, dir));
+  if (!routes.length) { box.style.display = "none"; return; }
+  box.style.display = "";
+  if (!departRoute || !routes.some(r => r.id === departRoute)) {
+    departRoute = routes.some(r => r.id === state.route) ? state.route : routes[0].id;
+  }
+  const now = Date.now();
+  const recs = hist.filter(x => x.r === departRoute && x.d === dir && now - x.t < 42 * 864e5 && sameDayClass(x.t, now));
+  const slots = new Map();   // 15분 단위
+  recs.forEach(x => { const s = Math.floor(todMin(x.t) / 15); if (!slots.has(s)) slots.set(s, []); slots.get(s).push(x.m); });
+  const nowSlot = Math.floor(todMin(now) / 15);
+  const sel = `<select id="departSel">${routes.map(r => `<option value="${esc(r.id)}"${r.id === departRoute ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select>`;
+  const head = `<div class="dhead"><b>언제 나가면 덜 막힐까</b><span class="sp"></span>${sel}</div>`;
+  const keys = [...slots.keys()].sort((a, b) => a - b);
+  if (keys.length < 3) {
+    box.innerHTML = head + `<div class="dnote">조회할 때마다 시간대별 소요시간을 기록해요. 서로 다른 시간대 기록이 3개 이상 쌓이면 출발 시간별 평균을 보여드려요.<br>지금까지 ${isWeekend(now) ? "주말" : "평일"} 기록 ${recs.length}건</div>`;
+  } else {
+    // 지금 시각에 가까운 시간대 최대 8칸
+    const pick = keys.slice().sort((a, b) => Math.abs(a - nowSlot) - Math.abs(b - nowSlot)).slice(0, 8).sort((a, b) => a - b);
+    const avg = s => { const v = slots.get(s); return v.reduce((a, b) => a + b, 0) / v.length; };
+    const vals = pick.map(avg);
+    const lo = Math.min(...vals), hi = Math.max(...vals);
+    const solid = pick.filter(s => slots.get(s).length >= 2);
+    const bestSlot = (solid.length ? solid : pick).reduce((b, s) => avg(s) < avg(b) ? s : b);
+    const hhmm = s => `${Math.floor(s * 15 / 60)}:${String(s * 15 % 60).padStart(2, "0")}`;
+    const cols = pick.map((s, i) => {
+      const h = hi > lo ? 28 + (vals[i] - lo) / (hi - lo) * 72 : 60;
+      const cls = s === nowSlot ? "now" : s === bestSlot ? "pick" : "";
+      return `<div class="col ${cls}" title="${hhmm(s)} · 평균 ${vals[i].toFixed(0)}분 (${slots.get(s).length}건)"><em>${Math.round(vals[i])}</em><i style="height:${h.toFixed(0)}%"></i><span>${hhmm(s)}</span></div>`;
+    }).join("");
+    let tip = "";
+    const ref = slots.has(nowSlot) ? avg(nowSlot) : null;
+    if (ref != null && bestSlot !== nowSlot && ref - avg(bestSlot) >= 3) {
+      tip = `지난 기록상 <b>${hhmm(bestSlot)}쯤</b> 나가면 지금 시간대보다 평균 ${Math.round(ref - avg(bestSlot))}분 덜 걸렸어요.`;
+    } else {
+      tip = `가장 덜 막힌 시간대는 <b>${hhmm(bestSlot)}</b> (평균 ${Math.round(avg(bestSlot))}분)이에요.`;
+    }
+    box.innerHTML = head + `<div class="chart">${cols}</div><div class="tip">${tip}</div>
+      <div class="dnote" style="margin-top:6px;font-size:11.5px">최근 6주 ${isWeekend(now) ? "주말" : "평일"} 기록 ${recs.length}건 기준 · 막대 위 숫자는 평균 분</div>`;
+  }
+  $("departSel").onchange = e => { departRoute = e.target.value; renderDepart(); };
+}
+
+/* ---------- CCTV 구간 속도 배지 ---------- */
+function renderSpeedBadges(){
+  const d = dash[state.dir];
+  const r = d && d.res && d.res[state.route];
+  const segs = r && r.segs;
+  cur().cams.forEach(c => {
+    const t = tiles[c.id];
+    if (!t) return;
+    const el = t.el.querySelector(".tspd");
+    if (!el) return;
+    el.className = "tspd";
+    el.textContent = "";
+    if (!segs || !Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return;
+    const p = [c.lng, c.lat];
+    let best = null;
+    segs.forEach(s => {
+      for (let i = 1; i < s.pts.length; i++) {
+        const m = pointToSegMeters(p, s.pts[i - 1], s.pts[i]);
+        if (!best || m < best.m) best = {m, s};
+      }
+    });
+    // 카메라가 경로에서 150m 넘게 떨어져 있으면 다른 도로로 보고 표시하지 않는다.
+    if (!best || best.m > 150 || !best.s.lv) return;
+    el.textContent = best.s.spd ? `${Math.round(best.s.spd)}km/h` : LV_NAME[best.s.lv];
+    el.title = `${LV_NAME[best.s.lv]}${best.s.name ? " · " + best.s.name : ""} (${r.segFrom === "kakao" ? "카카오" : "T맵"} ${agoText(d.at)})`;
+    el.classList.add("show", "c" + best.s.lv);
+  });
+}
+
+/* ---------- 상단 메뉴 · 시계 · 시작 ---------- */
+function openNavSettings(){
+  $("bNav").click();
+  if ($("nvSettings").style.display === "none") $("nvSet").click();
+}
+$("bMenu").onclick = e => { e.stopPropagation(); $("menu").classList.toggle("show"); };
+document.addEventListener("click", e => {
+  const m = $("menu");
+  if (m.classList.contains("show") && !m.contains(e.target) && e.target.id !== "bMenu") m.classList.remove("show");
+});
+$("menu").addEventListener("click", e => {
+  // 메뉴 항목을 누르면 닫는다(열 수 선택은 고르는 동안 열어 둔다).
+  if (e.target.closest("button, a")) $("menu").classList.remove("show");
+});
+function tickClock(){
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString("ko-KR", {hour:"numeric", minute:"2-digit"});
+}
+tickClock(); setInterval(tickClock, 30000);
+setInterval(() => { if (document.visibilityState === "visible") { renderDash(); } }, 60000);   // "N분 전" 갱신
+
+// 출근/퇴근을 바꾸거나 페이지를 열 때: 판단 카드를 다시 그리고, 결과가 오래됐으면 한 번 조회
+function dashOnSetChange(){
+  renderDash(); renderDepart(); renderSpeedBadges();
+  const d = dash[state.dir];
+  if (hasNavKey() && state.routes.some(rt => routePlan(rt.id, state.dir)) && (!d || Date.now() - d.at > DASH_STALE_MS)) runDash();
+}
 
 /* ---------- 시작 ---------- */
 $("bSave").classList.toggle("on", !!state.saver);
