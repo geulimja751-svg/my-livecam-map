@@ -1924,10 +1924,12 @@ function dashOnSetChange(){
  * ═══════════════════════════════════════════════════════════ */
 const SYNC_META = "cctvMultiview.sync.v1";
 const SYNC_DOC = "commute_88c31baffac45fd214b2";
-// 보안 규칙이 어느 위치를 열어 두었는지 모르므로, 메인 지도가 이미 쓰고 있는 위치부터 차례로 시도한다.
-// 처음으로 읽기·쓰기가 둘 다 되는 위치를 기억해 두고 다음부터는 그곳만 쓴다.
-const SYNC_COLLECTIONS = ["livecam", "utic_cctv", "its_supplement", "private"];
+// 출퇴근 설정은 메인 지도 데이터와 섞이지 않게 전용 위치 commute 에만 저장한다.
+// (Firestore 규칙에 commute 허용 한 줄이 필요하다)
+const SYNC_COLLECTION = "commute";
+// 이전 버전이 잠깐 다른 위치에 저장했을 수 있어 한 번만 옮겨 온다.
 const SYNC_PATH_KEY = "cctvMultiview.sync.path";
+const RULE_SNIPPET = "match /commute/{doc} {\n  allow read, write: if true;\n}";
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyCAFEyCv7sOXTt1A98Q1tezWNfrnvBJ2K4",
   authDomain: "livecamdb.firebaseapp.com",
@@ -1981,22 +1983,26 @@ function explainFirebaseError(e){
   if (c === "auth/unauthorized-domain") return "Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 " + location.hostname + " 을(를) 추가해 주세요.";
   if (c === "auth/operation-not-allowed") return "Firebase 콘솔 → Authentication → 로그인 방법에서 Google을 사용 설정해 주세요.";
   if (c === "auth/popup-closed-by-user" || c === "auth/cancelled-popup-request") return "";
-  if (c === "permission-denied") return "Firestore 보안 규칙이 저장을 막고 있어요. 메인 지도가 쓰는 위치(livecam 등)도 모두 막혀 있어서, 규칙을 확인해야 해요.";
+  if (c === "permission-denied") return "Firestore 규칙에 출퇴근 전용 저장 위치(commute)가 아직 없어요.\nFirebase 콘솔 → Firestore Database → 규칙 탭에서 기존 match 블록들 옆에 아래를 추가하고 게시해 주세요.\n\n" + RULE_SNIPPET;
   return (e && e.message) || String(e);
 }
 
 function isDenied(e){ return e && (e.code === "permission-denied" || /permission/i.test(e.message || "")); }
-function useCollection(i){
-  sync.colIdx = i;
-  sync.ref = sync.db.collection(SYNC_COLLECTIONS[i]).doc(SYNC_DOC);
+
+// 이전 위치(livecam·utic_cctv 등)에 남은 출퇴근 문서를 commute 로 옮기고 원래 것은 지운다.
+async function migrateOldLocation(){
+  let old = null;
+  try { old = localStorage.getItem(SYNC_PATH_KEY); } catch(e){}
+  if (!old || old === SYNC_COLLECTION) return null;
+  try {
+    const oldRef = sync.db.collection(old).doc(SYNC_DOC);
+    const snap = await oldRef.get();
+    const data = snap.exists ? snap.data() : null;
+    if (data) { await sync.ref.set(data); try { await oldRef.delete(); } catch(e){} }
+    localStorage.setItem(SYNC_PATH_KEY, SYNC_COLLECTION);
+    return data;
+  } catch(e){ return null; }
 }
-// 막힌 위치면 다음 위치로 넘어간다. 더 이상 없으면 false.
-function nextCollection(){
-  if (sync.colIdx + 1 >= SYNC_COLLECTIONS.length) return false;
-  useCollection(sync.colIdx + 1);
-  return true;
-}
-function rememberCollection(){ try { localStorage.setItem(SYNC_PATH_KEY, SYNC_COLLECTIONS[sync.colIdx]); } catch(e){} }
 
 async function pushSync(){
   if (!sync.ok || !sync.ref || sync.busy) return;
@@ -2011,9 +2017,7 @@ async function pushSync(){
       device: /iPhone|Android/i.test(navigator.userAgent) ? "mobile" : "desktop",
     });
     sync.status = "";
-    rememberCollection();
   } catch(e){
-    if (isDenied(e) && nextCollection()) { sync.busy = false; return pushSync(); }
     sync.status = "err";
     console.warn("[동기화] 저장 실패", e);
     const msg = explainFirebaseError(e);
@@ -2030,15 +2034,15 @@ async function pullSync(){
   let snap;
   try { snap = await sync.ref.get(); }
   catch(e){
-    if (isDenied(e) && nextCollection()) return pullSync();
     sync.status = "err"; renderSyncUi();
     const msg = explainFirebaseError(e);
     if (msg) alert("Firebase 불러오기 실패: " + msg);
     return;
   }
   const local = syncMeta();
-  if (!snap.exists) { await pushSync(); return; }
-  const r = snap.data() || {};
+  let r = snap.exists ? snap.data() : await migrateOldLocation();
+  if (!r) { await pushSync(); return; }
+  r = r || {};
   let remoteHist = [];
   try { remoteHist = JSON.parse(r.hist || "[]"); } catch(e){}
   const merged = mergeHist(hist, remoteHist);
@@ -2070,9 +2074,7 @@ function initSync(){
   try {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     sync.db = firebase.firestore();
-    let saved = -1;
-    try { saved = SYNC_COLLECTIONS.indexOf(localStorage.getItem(SYNC_PATH_KEY)); } catch(e){}
-    useCollection(saved >= 0 ? saved : 0);
+    sync.ref = sync.db.collection(SYNC_COLLECTION).doc(SYNC_DOC);
     sync.ok = true;
   } catch(e){ console.warn("[동기화] 초기화 실패", e); sync.ok = false; renderSyncUi(); return; }
   renderSyncUi();
