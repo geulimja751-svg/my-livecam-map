@@ -568,28 +568,28 @@
     border-color:rgba(255,255,255,.16) !important;
   }
 
-  /* 마커: 원래 색을 유지한 선명한 점 + 흰 테두리 + 그림자, 바깥으로 천천히 퍼지는 얇은 링 */
+  /* 마커 D: 작은 색 점 + 둘레로 번지는 부드러운 빛무리(흰 테두리 없음). 빛무리는 천천히 숨 쉬듯 커졌다 작아진다. */
   .cam-marker, .cam-marker.active, .cam-marker.kbs-disaster, .cam-marker.kbs-disaster.active{
-    --m:#4fb3ff;
+    --m:#4fb3ff; --g:rgba(79,179,255,.42); --g2:rgba(79,179,255,.16);
     background:transparent !important; border:none !important; box-shadow:none !important; overflow:visible;
   }
-  .cam-marker.active{ --m:#ffb020; }
-  .cam-marker.kbs-disaster{ --m:#f472b6; }
-  .cam-marker.kbs-disaster.active{ --m:#ff9fd0; }
+  .cam-marker.active{ --m:#ffb020; --g:rgba(255,176,32,.5); --g2:rgba(255,176,32,.2); }
+  .cam-marker.kbs-disaster{ --m:#f472b6; --g:rgba(244,114,182,.42); --g2:rgba(244,114,182,.16); }
+  .cam-marker.kbs-disaster.active{ --m:#ff9fd0; --g:rgba(255,159,208,.5); --g2:rgba(255,159,208,.2); }
   .cam-marker::before{
-    content:''; position:absolute; inset:3px; border-radius:50%; box-sizing:border-box;
-    background:var(--m); border:2px solid #fff;
-    box-shadow:0 1px 3px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.25);
-    transition:transform .2s var(--ease);
+    content:''; position:absolute; inset:5px; border-radius:50%; background:var(--m); z-index:1;
+    box-shadow:0 0 6px var(--m), 0 0 1px rgba(0,0,0,.6);
+    transition:transform .25s var(--ease);
   }
-  .cam-marker:hover::before{ transform:scale(1.2); }
-  .cam-marker.active::before{ inset:1px; box-shadow:0 1px 4px rgba(0,0,0,.6), 0 0 12px var(--m); }
+  .cam-marker:hover::before{ transform:scale(1.25); }
+  .cam-marker.active::before{ inset:3px; }
   .cam-marker::after{
-    content:''; position:absolute; inset:3px; border-radius:50%; box-sizing:border-box;
-    border:1.5px solid var(--m); opacity:0; animation:breathe 3.2s ease-out infinite; pointer-events:none;
+    content:''; position:absolute; inset:-5px; border-radius:50%; pointer-events:none;
+    background:radial-gradient(circle, var(--g) 0, var(--g2) 42%, transparent 70%);
+    animation:breathe 4s ease-in-out infinite;
   }
-  .cam-marker.active::after{ inset:1px; animation-duration:2.2s; }
-  @keyframes breathe{ 0%{ transform:scale(1); opacity:.55; } 100%{ transform:scale(2.3); opacity:0; } }
+  .cam-marker.active::after{ inset:-11px; animation-duration:2.6s; }
+  @keyframes breathe{ 0%,100%{ transform:scale(.85); opacity:.75; } 50%{ transform:scale(1.15); opacity:1; } }
   .cctv-marker{ box-shadow:0 0 0 3px rgba(255,197,138,.22), 0 0 10px rgba(255,197,138,.35); }
   .marker-cluster-custom{ background:rgba(255,197,138,.18); border-color:rgba(255,197,138,.45); }
   .marker-cluster-custom span{ background:var(--warm); }
@@ -740,9 +740,6 @@
     .cam-marker::after, .count-pill .dot, .amb-live .dot{ animation:none !important; }
     .amb-fade{ transition-duration:.2s; }
   }
-  @media (max-width:719px){
-    .leaflet-control-zoom{ margin-top:168px !important; }
-  }
   /* 카메라 위치 날씨 */
   .weather-chip{
     display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;
@@ -765,6 +762,58 @@
   }
   .its-notice.show{ opacity:1; transform:translate(-50%,0); }
   @media (max-width:719px){ .its-notice{ top:120px; } }
+
+  /* ═══════════ 상단 바 한 줄 정리 ═══════════ */
+  .topbar{ flex-wrap:nowrap; align-items:center; }
+  .topbar .search-box{ flex:1 1 320px; max-width:420px; margin-left:auto; }
+  .topbar-actions{ flex-wrap:nowrap; margin-left:0; position:relative; overflow:visible; }
+  .tools{ display:flex; align-items:center; gap:8px; }
+  .tools-group{ display:inline-flex; gap:0; background:var(--panel); border:1px solid var(--line);
+    border-radius:999px; padding:3px; -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur); }
+  .tools-group .add-btn{ border:none !important; background:transparent !important; -webkit-backdrop-filter:none; backdrop-filter:none;
+    padding:6px 12px; }
+  .tools-group .add-btn.active{ background:var(--warm) !important; color:#06080c !important; }
+  .tools-btn{ display:none; position:relative; width:38px; height:38px; padding:0 !important; justify-content:center; font-size:18px; line-height:1; }
+  .tools-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--warm); display:none; }
+  .tools-btn.has-on .tools-dot{ display:block; }
+  /* 좁은 화면: 도구 버튼은 ⋯ 안으로 */
+  @media (max-width:1180px){
+    .tools-btn{ display:inline-flex; align-items:center; }
+    .tools{ display:none; position:absolute; right:0; top:calc(100% + 8px); flex-direction:column; align-items:stretch; gap:6px;
+      min-width:200px; padding:8px; border-radius:18px; background:rgba(14,18,26,.92);
+      -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur);
+      border:1px solid var(--line-strong); box-shadow:var(--shadow-soft); z-index:1300; }
+    .tools.show{ display:flex; }
+    .tools > .add-btn, .tools .tools-group .add-btn{ justify-content:flex-start; text-align:left; padding:10px 14px; font-size:14px; border-radius:12px; }
+    .tools > .add-btn{ border:none !important; background:transparent !important; -webkit-backdrop-filter:none; backdrop-filter:none; }
+    .tools > .add-btn:hover{ background:rgba(255,255,255,.06) !important; }
+    .tools-group{ flex-direction:column; background:transparent !important; border:none !important; padding:0; -webkit-backdrop-filter:none; backdrop-filter:none; gap:6px; }
+    .tools-group .add-btn{ background:rgba(255,255,255,.04) !important; }
+  }
+  @media (max-width:719px){
+    .topbar{ padding:10px 10px; gap:6px; }
+    .topbar-left{ flex:0 0 auto; }
+    .topbar .lbl{ display:none; }
+    .topbar .add-btn, .count-pill{ height:38px; }
+    #listBtn, #ambientStartBtn{ width:38px; padding:0 !important; justify-content:center; display:inline-flex; align-items:center; font-size:15px; }
+    .count-pill{ padding:0 10px; display:inline-flex; align-items:center; font-size:11px; }
+    .topbar .search-box{ flex:1 1 auto; min-width:0; max-width:none; }
+    .search-box input{ height:38px; font-size:13px; }
+    .leaflet-control-zoom{ margin-top:66px !important; }
+    .pick-hint{ top:62px; }
+    .its-notice{ top:62px; }
+
+    /* 카메라 패널: 시트 전체가 스크롤되고 내용만큼 늘어난다(설명·날씨가 잘리지 않게) */
+    .panel{ height:auto !important; max-height:88dvh; overflow-y:auto; overscroll-behavior:contain;
+      -webkit-overflow-scrolling:touch; padding-top:14px; }
+    .panel::before{ content:''; position:absolute; top:6px; left:50%; width:36px; height:4px; margin-left:-18px;
+      border-radius:999px; background:rgba(255,255,255,.22); }
+    .panel-head{ padding-top:6px; }
+    .panel-body{ overflow:visible; flex:none; padding-bottom:calc(18px + env(safe-area-inset-bottom)); font-size:13px; }
+    .video-wrap{ flex:none; }
+  }
+  body.ambient .panel{ overflow:hidden !important; max-height:none !important; padding-top:0 !important; }
+  body.ambient .panel::before{ display:none; }
 </style>
 </head>
 <body>
@@ -776,9 +825,9 @@
     <div class="title">실시간 카메라 지도</div>
   </div>
   <div class="topbar-left">
-    <button class="add-btn" id="listBtn">☰ 목록</button>
+    <button class="add-btn" id="listBtn">☰<span class="lbl"> 목록</span></button>
     <div class="count-pill"><span class="dot"></span><b id="camCount">0</b></div>
-    <button class="add-btn ambient-start" id="ambientStartBtn" title="카메라를 차례로 넘겨 보는 감상 모드">✦ 감상 모드</button>
+    <button class="add-btn ambient-start" id="ambientStartBtn" title="카메라를 차례로 넘겨 보는 감상 모드">✦<span class="lbl"> 감상 모드</span></button>
   </div>
   <div class="search-box" id="searchBox">
     <span class="search-icon">🔍</span>
@@ -786,10 +835,15 @@
     <div class="search-suggest" id="searchSuggest"></div>
   </div>
   <div class="topbar-actions">
-    <button class="add-btn" id="cctvBtn">📹 ITS</button>
-    <button class="add-btn" id="uticBtn">📡 UTIC</button>
-    <button class="add-btn" id="addBtn">+ 추가</button>
-    <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
+    <button type="button" class="add-btn tools-btn" id="toolsBtn" aria-label="도로 CCTV·추가·출퇴근 메뉴" aria-expanded="false">⋯<i class="tools-dot"></i></button>
+    <div class="tools" id="toolsMenu">
+      <div class="tools-group" role="group" aria-label="도로 CCTV 표시">
+        <button class="add-btn" id="cctvBtn">📹 ITS</button>
+        <button class="add-btn" id="uticBtn">📡 UTIC</button>
+      </div>
+      <button class="add-btn" id="addBtn">+ 추가</button>
+      <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
+    </div>
   </div>
 </div>
 <div class="pick-hint" id="pickHint">지도를 클릭해 카메라 위치를 선택하세요</div>
@@ -5260,6 +5314,21 @@
 
     syncButtons();
     body.classList.remove('amb-cover', 'amb-noclock', 'amb-touring'); // 일반 화면에는 영향 없게
+  })();
+
+  /* 상단 ⋯ 메뉴(좁은 화면): ITS·UTIC·추가·출퇴근을 한 줄 상단 바 뒤에 접어 둔다 */
+  (function initToolsMenu(){
+    const btn = document.getElementById('toolsBtn');
+    const menu = document.getElementById('toolsMenu');
+    if (!btn || !menu) return;
+    const setOpen = open => { menu.classList.toggle('show', open); btn.setAttribute('aria-expanded', String(open)); };
+    btn.addEventListener('click', e => { e.stopPropagation(); setOpen(!menu.classList.contains('show')); });
+    document.addEventListener('click', e => { if (!menu.contains(e.target) && e.target !== btn) setOpen(false); });
+    // ITS 켜기처럼 상태가 바뀌는 버튼은 누른 뒤 메뉴를 닫고, 켜진 게 있으면 ⋯에 점을 표시한다.
+    const syncDot = () => btn.classList.toggle('has-on', !!menu.querySelector('.add-btn.active'));
+    menu.addEventListener('click', e => { if (e.target.closest('button, a')) setTimeout(() => { setOpen(false); syncDot(); }, 0); });
+    new MutationObserver(syncDot).observe(menu, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    syncDot();
   })();
 </script>
 </body>
