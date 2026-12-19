@@ -1261,8 +1261,34 @@ async function qKakao(o, d, vias){
   const r = j && j.routes && j.routes[0];
   if (!r) throw new Error("경로를 받지 못했어요");
   if (r.result_code !== 0) throw new Error(r.result_msg || "경로를 받지 못했어요");
-  const steps = (r.sections || []).flatMap(s => s.guides || []).map(g => g.guidance).filter(Boolean);
-  return {sec: r.summary.duration, dist: r.summary.distance, steps, segs: kakaoSegs(r)};
+  return {sec: r.summary.duration, dist: r.summary.distance, steps: kakaoSteps(r), segs: kakaoSegs(r)};
+}
+
+// 카카오 안내는 "우회전"처럼 동작만 오므로, 교차로 이름(name)·다음에 들어갈 도로 이름(roads[road_index])·
+// 다음 안내까지 거리를 붙여 "신두왕사거리에서 우회전 → 온산로 1.3km" 처럼 만든다.
+function kakaoSteps(route){
+  const out = [];
+  (route.sections || []).forEach(sec => {
+    const roads = sec.roads || [], guides = sec.guides || [];
+    guides.forEach((g, i) => {
+      const next = guides[i + 1];
+      const place = (g.name || "").trim();
+      const road = g.road_index >= 0 && roads[g.road_index] ? (roads[g.road_index].name || "").trim() : "";
+      const dist = next && next.distance ? (next.distance >= 1000 ? (next.distance / 1000).toFixed(1) + "km" : Math.round(next.distance / 10) * 10 + "m") : "";
+      let text;
+      if (g.type === 100) text = "출발" + (road ? " → " + road : "");
+      else if (g.type === 101) text = "도착" + (place && place !== "목적지" ? " (" + place + ")" : "");
+      else if (g.type === 1000) text = "경유지" + (place && place !== "경유지" ? " " + place : "") + " 통과";
+      else {
+        const act = (g.guidance || "").trim() || "진행";
+        text = (place && !act.includes(place) ? place + "에서 " : "") + act;
+        if (road && !text.includes(road)) text += " → " + road;
+      }
+      if (dist && g.type !== 101) text += " · " + dist;
+      out.push(text);
+    });
+  });
+  return out.filter(Boolean);
 }
 
 function fmtTime(sec){ const m = Math.round(sec / 60); return m >= 60 ? Math.floor(m / 60) + "시간 " + (m % 60) + "분" : m + "분"; }
