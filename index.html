@@ -568,26 +568,28 @@
     border-color:rgba(255,255,255,.16) !important;
   }
 
-  /* 마커: 가운데 흰 점 + 부드러운 색 테두리 + 천천히 퍼지는 원 */
+  /* 마커: 원래 색을 유지한 선명한 점 + 흰 테두리 + 그림자, 바깥으로 천천히 퍼지는 얇은 링 */
   .cam-marker, .cam-marker.active, .cam-marker.kbs-disaster, .cam-marker.kbs-disaster.active{
-    --m:var(--accent);
-    background:radial-gradient(circle, #fff 0 2.6px, var(--m) 3.2px 6.2px, transparent 6.8px) !important;
-    border:none !important; box-shadow:none !important; overflow:visible;
+    --m:#4fb3ff;
+    background:transparent !important; border:none !important; box-shadow:none !important; overflow:visible;
   }
-  .cam-marker.active{ --m:var(--warm); }
-  .cam-marker.kbs-disaster{ --m:#f4a3c9; }
-  .cam-marker.kbs-disaster.active{ --m:#ffd1e6; }
+  .cam-marker.active{ --m:#ffb020; }
+  .cam-marker.kbs-disaster{ --m:#f472b6; }
+  .cam-marker.kbs-disaster.active{ --m:#ff9fd0; }
   .cam-marker::before{
-    content:''; position:absolute; inset:2px; border-radius:50%;
-    background:var(--m); opacity:.28; filter:blur(5px); transition:transform .25s var(--ease), opacity .25s;
+    content:''; position:absolute; inset:3px; border-radius:50%; box-sizing:border-box;
+    background:var(--m); border:2px solid #fff;
+    box-shadow:0 1px 3px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.25);
+    transition:transform .2s var(--ease);
   }
-  .cam-marker:hover::before{ transform:scale(1.7); opacity:.5; }
+  .cam-marker:hover::before{ transform:scale(1.2); }
+  .cam-marker.active::before{ inset:1px; box-shadow:0 1px 4px rgba(0,0,0,.6), 0 0 12px var(--m); }
   .cam-marker::after{
-    content:''; position:absolute; inset:3px; border-radius:50%;
-    border:1.5px solid var(--m); opacity:0; animation:breathe 3.6s ease-out infinite;
+    content:''; position:absolute; inset:3px; border-radius:50%; box-sizing:border-box;
+    border:1.5px solid var(--m); opacity:0; animation:breathe 3.2s ease-out infinite; pointer-events:none;
   }
-  .cam-marker.active::after{ animation-duration:2.2s; }
-  @keyframes breathe{ 0%{ transform:scale(.7); opacity:.75; } 100%{ transform:scale(2.3); opacity:0; } }
+  .cam-marker.active::after{ inset:1px; animation-duration:2.2s; }
+  @keyframes breathe{ 0%{ transform:scale(1); opacity:.55; } 100%{ transform:scale(2.3); opacity:0; } }
   .cctv-marker{ box-shadow:0 0 0 3px rgba(255,197,138,.22), 0 0 10px rgba(255,197,138,.35); }
   .marker-cluster-custom{ background:rgba(255,197,138,.18); border-color:rgba(255,197,138,.45); }
   .marker-cluster-custom span{ background:var(--warm); }
