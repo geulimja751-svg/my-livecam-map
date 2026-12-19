@@ -642,6 +642,10 @@ function attach(id){
     } else { fail(); return; }
 
     v.play().catch(()=>{});
+    // 화면 밖 칸이나 숨겨진 탭에서 시작된 경우: 첫 화면이 나온 뒤 다운로드를 멈춘다.
+    v.addEventListener("playing", () => {
+      if (t.inView === false || document.visibilityState === "hidden") setTileLive(t, false);
+    }, {once:true});
     if (state.saver) v.addEventListener("playing", () => setTimeout(() => v.pause(), 5000), {once:true});
   });
 }
@@ -685,6 +689,42 @@ async function loadQueue(ids, force){
   });
 }
 
+/* ---------- 안 보이는 칸 절전 ----------
+ * 화면 밖으로 스크롤된 칸과 탭이 숨겨진 동안에는 다운로드를 멈춘다.
+ * 다시 보이면 실시간 위치로 건너뛰어 이어서 재생한다(밀린 영상을 따라잡지 않음).
+ * 절전 모드(state.saver)에서는 자동으로 다시 재생하지 않는다. */
+function setTileLive(t, on){
+  if (!t || !t.video) return;
+  const v = t.video;
+  if (!on) {
+    if (t.hls) { try { t.hls.stopLoad(); } catch(e){} }
+    if (!v.paused) { t.autoPaused = true; v.pause(); }
+    return;
+  }
+  if (t.el.classList.contains("err")) return;
+  if (t.hls) {
+    try {
+      t.hls.startLoad(-1);
+      const live = t.hls.liveSyncPosition;
+      if (Number.isFinite(live) && live - v.currentTime > 6) v.currentTime = live;
+    } catch(e){}
+  }
+  if (t.autoPaused && !state.saver) v.play().catch(()=>{});
+  t.autoPaused = false;
+}
+const tileObserver = ("IntersectionObserver" in window) ? new IntersectionObserver(entries => {
+  for (const en of entries) {
+    const t = Object.values(tiles).find(x => x.el === en.target);
+    if (!t) continue;
+    t.inView = en.isIntersecting;
+    if (document.visibilityState === "visible") setTileLive(t, t.inView);
+  }
+}, { rootMargin: "120px" }) : null;
+document.addEventListener("visibilitychange", () => {
+  const visible = document.visibilityState === "visible";
+  Object.values(tiles).forEach(t => setTileLive(t, visible && t.inView !== false));
+});
+
 /* ---------- 타일 ---------- */
 function makeTile(c){
   const el = document.createElement("div");
@@ -707,6 +747,7 @@ function makeTile(c){
   el.querySelector(".hd").addEventListener("pointerdown", e => startDrag(e, c.id));
 
   $("grid").appendChild(el);
+  if (tileObserver) tileObserver.observe(el);
 }
 function toggleBig(el, v){
   el.classList.toggle("big");
@@ -714,7 +755,7 @@ function toggleBig(el, v){
   if (v.paused) v.play().catch(()=>{});
 }
 function clearTiles(){
-  Object.values(tiles).forEach(t => { if (t.hls) { try { t.hls.destroy(); } catch(e){} } t.el.remove(); });
+  Object.values(tiles).forEach(t => { if (t.hls) { try { t.hls.destroy(); } catch(e){} } if (tileObserver) tileObserver.unobserve(t.el); t.el.remove(); });
   Object.keys(tiles).forEach(k => delete tiles[k]);
   document.body.style.overflow = "";
 }
@@ -723,6 +764,7 @@ function removeCam(id){
   if (!confirm(`"${c.name}" 카메라를 삭제할까요?`)) return;
   const t = tiles[id];
   if (t.hls) { try { t.hls.destroy(); } catch(e){} }
+  if (tileObserver) tileObserver.unobserve(t.el);
   t.el.remove(); delete tiles[id];
   document.body.style.overflow = "";
   cur().cams = cur().cams.filter(x => x.id !== id);
