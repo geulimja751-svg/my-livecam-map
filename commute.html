@@ -1174,7 +1174,23 @@ async function xfetch(url, opts, mustRelay){
   }
   finally { clearTimeout(to); }
   const text = await r.text();
-  if (!r.ok) throw new Error("오류 " + r.status + (text ? ": " + text.slice(0, 100) : ""));
+  if (!r.ok) {
+    let detail = text;
+    try {
+      const j = JSON.parse(text);
+      if (j && j.relay) {
+        // 워커가 붙여 준 원본 응답에서 네이버의 오류 문구를 꺼낸다.
+        let b = j.body || "";
+        try { const e = JSON.parse(b); b = (e.error && (e.error.message + (e.error.details ? " · " + e.error.details : ""))) || e.errorMessage || e.message || b; } catch(_){}
+        detail = (b || "응답 내용 없음") + (j.headers && Object.keys(j.headers).length ? " " + JSON.stringify(j.headers) : "");
+      } else if (j && j.error) detail = j.error + (j.host ? " (" + j.host + ")" : "");
+    } catch(_){}
+    let hint = "";
+    if (/ntruss/.test(url) && (r.status === 401 || r.status === 403)) {
+      hint = " → 네이버 클라우드 콘솔 Maps 앱에서 Directions 5(또는 15) 이용이 체크됐는지, Web 서비스 URL에 " + location.origin + " 이 등록됐는지 확인해 주세요";
+    }
+    throw new Error("오류 " + r.status + (detail ? ": " + String(detail).slice(0, 220) : "") + hint);
+  }
   if (!text) return null;
   try { return JSON.parse(text); } catch(e){ throw new Error("응답을 읽을 수 없어요"); }
 }

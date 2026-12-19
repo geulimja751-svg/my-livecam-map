@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.18';
+const VERSION = '3.19';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2411,6 +2411,12 @@ async function handleRelay(request, url, cors) {
     if (v) headers.set(name, v);
   }
   headers.set('User-Agent', UA);
+  // 네이버 클라우드는 앱에 등록한 "Web 서비스 URL"과 요청 출처를 비교하므로 브라우저의 출처를 그대로 전달한다.
+  const from = request.headers.get('Origin') || (() => { try { return new URL(request.headers.get('Referer') || '').origin; } catch { return ''; } })();
+  if (from && /ntruss\.com$/i.test(t.hostname)) {
+    headers.set('Referer', from + '/');
+    headers.set('Origin', from);
+  }
   const init = { method: request.method, headers, redirect: 'follow' };
   if (request.method === 'POST') {
     const body = await request.arrayBuffer();
@@ -2426,7 +2432,18 @@ async function handleRelay(request, url, cors) {
   const out = new Headers(cors);
   out.set('Content-Type', res.headers.get('content-type') || 'application/json; charset=utf-8');
   out.set('Cache-Control', 'no-store');
-  return new Response(res.body, { status: res.status, headers: out });
+  out.set('X-Relay-Upstream-Status', String(res.status));
+  out.set('Access-Control-Expose-Headers', 'X-Relay-Upstream-Status');
+  if (res.ok) return new Response(res.body, { status: res.status, headers: out });
+  // 실패하면 원인을 알 수 있게 원본 응답 내용과 관련 헤더를 함께 돌려준다(키 값은 포함하지 않음).
+  const text = (await res.text()).slice(0, 1500);
+  const hint = {};
+  for (const k of ['www-authenticate', 'x-ncp-trace-id', 'x-ncp-error-code', 'x-error-code']) {
+    const v = res.headers.get(k);
+    if (v) hint[k] = v;
+  }
+  out.set('Content-Type', 'application/json; charset=utf-8');
+  return new Response(JSON.stringify({ relay: true, upstreamStatus: res.status, upstreamHost: t.hostname, body: text, headers: hint, sentOrigin: from || null }), { status: res.status, headers: out });
 }
 
 /* ───────────────────────── /debug ───────────────────────── */
