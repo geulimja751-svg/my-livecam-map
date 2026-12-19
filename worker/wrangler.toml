@@ -10,5 +10,5 @@ keep_vars = true
 
 [[kv_namespaces]]
 binding = "STREAMS"
-# 실제 ID는 GitHub 저장소 변수 CF_KV_STREAMS_ID 값으로 배포 직전에 채워진다.
-id = "__KV_ID__"
+# UTIC_CCTV_STREAMS 네임스페이스 ID (비밀값이 아니라 식별자라 그대로 둬도 된다)
+id = "418a96ec76014889aab3adb68437fcce"

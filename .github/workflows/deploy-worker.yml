@@ -1,9 +1,8 @@
 name: Worker 배포
 
+# Cloudflare 대시보드의 Git 연결(Workers Builds)로 자동 배포한다.
+# 이 Actions 배포는 토큰을 넣었을 때 손으로 실행하는 예비용이다.
 on:
-  push:
-    branches: [main]
-    paths: ['worker/**', '.github/workflows/deploy-worker.yml']
   workflow_dispatch:
 
 jobs:
@@ -42,7 +41,7 @@ jobs:
 
       - name: KV ID 채우기
         if: steps.check.outputs.skip != '1'
-        run: sed -i "s/__KV_ID__/${{ vars.CF_KV_STREAMS_ID }}/" worker/wrangler.toml
+        run: sed -i "s/__KV_ID__/${{ vars.CF_KV_STREAMS_ID }}/" worker/wrangler.toml || true
 
       - name: Cloudflare에 배포
         if: steps.check.outputs.skip != '1'
