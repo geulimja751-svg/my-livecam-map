@@ -909,6 +909,9 @@
     .amb-name{ font-size:16px; }
     .amb-weather .aw-main b{ font-size:16px; }
   }
+
+  /* 아이패드 Safari 전체 화면: 왼쪽 위 닫기(✕) 버튼과 겹치지 않게 제목·날씨 카드를 아래로 */
+  body.ambient.amb-applefs .amb-top{ padding-top:max(96px, calc(env(safe-area-inset-top) + 84px)); }
 </style>
 </head>
 <body>
@@ -5500,6 +5503,7 @@
       clearInterval(clockTimer);
       ui.fade.classList.remove('show');
       switching = false;
+      body.classList.remove('amb-applefs');
       body.classList.remove('ambient', 'amb-idle', 'amb-touring', 'amb-cover', 'amb-noclock');
       unlockScreen();
       if (enteredFullscreen && fsElement()) {
@@ -5517,7 +5521,9 @@
     }
 
     function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const onFsChange = () => {
+      body.classList.toggle('amb-applefs', isAppleTouch && !!fsElement());
       // 브라우저의 Esc·닫기 버튼으로 전체 화면이 풀리면 감상 모드도 함께 끝낸다.
       if (active && enteredFullscreen && !fsElement()) {
         enteredFullscreen = false;
@@ -5526,6 +5532,7 @@
     };
     document.addEventListener('fullscreenchange', onFsChange);
     document.addEventListener('webkitfullscreenchange', onFsChange);
+    window.addEventListener('resize', () => body.classList.toggle('amb-applefs', isAppleTouch && !!fsElement()));
 
     /* ---------- 버튼 ---------- */
     $('ambientStartBtn')?.addEventListener('click', () => enter({ tour: true }));
