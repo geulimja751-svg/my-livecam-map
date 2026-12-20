@@ -848,6 +848,38 @@
   @media (max-width:719px){ .topbar{ padding-top:max(10px, env(safe-area-inset-top)); padding-left:max(10px, env(safe-area-inset-left)); padding-right:max(10px, env(safe-area-inset-right)); } }
   .amb-top{ padding-top:max(28px, calc(env(safe-area-inset-top) + 12px)); }
   @media (min-width:720px){ .panel{ top:max(18px, env(safe-area-inset-top)); } }
+
+  /* ═══ 감상 모드 글자 가독성: 제목·문구·날씨 뒤에 유리 카드, 시계에 진한 그림자 ═══ */
+  .amb-place{
+    background:rgba(8,10,14,.46); -webkit-backdrop-filter:blur(16px) saturate(140%); backdrop-filter:blur(16px) saturate(140%);
+    border:1px solid rgba(255,255,255,.09); border-radius:18px; padding:14px 18px 15px;
+    max-width:min(620px, calc(100vw - 120px)); box-shadow:0 8px 30px rgba(0,0,0,.28);
+    text-shadow:0 1px 2px rgba(0,0,0,.55);
+  }
+  .amb-live{ margin-bottom:6px; opacity:1; }
+  .amb-name{ max-width:100%; }
+  .amb-sub{ color:rgba(255,255,255,.86); }
+  .amb-weather{ margin-top:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,.1);
+    display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; color:#fff; font-size:15px; }
+  .amb-weather .aw-main{ font-size:17px; font-weight:600; white-space:nowrap; }
+  .amb-weather .aw-main b{ font-size:22px; font-weight:700; letter-spacing:-.02em; }
+  .amb-weather .aw-sub{ font-size:13px; color:rgba(255,255,255,.75); }
+  .amb-clock{ text-shadow:0 2px 6px rgba(0,0,0,.55), 0 4px 28px rgba(0,0,0,.6); }
+  .amb-time{ font-weight:300; }
+  .amb-date{ color:rgba(255,255,255,.9); font-weight:500; }
+  /* 가만히 둘 때도 글자는 또렷하게(버튼만 사라짐) */
+  body.ambient.amb-idle .amb-place, body.ambient.amb-idle .amb-clock{ opacity:1; }
+  @media (max-width:719px){
+    .amb-place{ padding:11px 14px 12px; border-radius:16px; max-width:calc(100vw - 86px); }
+    .amb-name{ font-size:19px; }
+    .amb-weather .aw-main b{ font-size:19px; }
+  }
+
+  /* 시계 뒤에 은은한 어두운 빛무리(밝은 영상 위에서도 숫자가 또렷하게) */
+  .amb-clock{ position:relative; isolation:isolate; }
+  .amb-clock::before{ content:''; position:absolute; z-index:-1; left:-60px; right:-80px; top:-50px; bottom:-40px;
+    background:radial-gradient(closest-side, rgba(0,0,0,.42), rgba(0,0,0,.18) 60%, transparent); pointer-events:none; }
+  .amb-date{ font-size:16px; text-shadow:0 1px 3px rgba(0,0,0,.7), 0 2px 14px rgba(0,0,0,.6); }
 </style>
 </head>
 <body>
@@ -5091,7 +5123,9 @@
         chip.innerHTML = w ? `<span class="w-main">${escapeHtml(text)}</span><span class="w-sub">${escapeHtml(detail)}</span>` : '';
       }
       const amb = $('ambWeather');
-      if (amb) amb.textContent = w ? `${text} · ${detail}` : '';
+      if (amb) amb.innerHTML = w
+        ? `<span class="aw-main">${escapeHtml(w.icon)} <b>${escapeHtml(String(w.temp))}°</b> ${escapeHtml(w.text)}</span><span class="aw-sub">${escapeHtml(detail)}</span>`
+        : '';
       if (active) renderClock();
     }
     let weatherDebounce = null;
