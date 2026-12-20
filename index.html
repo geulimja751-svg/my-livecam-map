@@ -4936,10 +4936,25 @@
 
 
     /* ---------- 카메라 위치 날씨 (Open-Meteo: 무료, API 키 없음) ----------
-     * 같은 위치(소수 둘째 자리 기준)는 15분 동안 다시 묻지 않는다.
+     * 날씨는 몇 km 단위로 비슷하므로 카메라마다 따로 묻지 않는다.
+     *  - 약 10km 칸(위도·경도 0.1도) 단위로 저장하고, 이미 받은 관측 지점에서 6km 안이면 그 값을 쓴다.
+     *  - 브라우저에 30분 동안 저장해 두어 팝업을 열 때 바로 보인다(3시간까지는 "기준 시각"과 함께 보여 줌).
+     *  - 페이지를 열면 모든 카메라 지역의 날씨를 요청 한 번으로 미리 받아 둔다.
      * 응답의 utc_offset_seconds로 그 위치의 현지 시각도 계산한다. */
-    const WEATHER_TTL = 15 * 60 * 1000;
-    const weatherCache = new Map();
+    const WEATHER_TTL = 30 * 60 * 1000;          // 이 안이면 다시 묻지 않음
+    const WEATHER_STALE = 3 * 60 * 60 * 1000;    // 이 안이면 새로 받는 동안 예전 값을 먼저 보여 줌
+    const WEATHER_NEAR_M = 6000;                 // 이미 받은 관측 지점과 이 거리 안이면 같은 날씨로 봄
+    const WEATHER_KEY = 'livecam-weather-v1';
+    const weatherCache = (() => {
+      try {
+        const raw = JSON.parse(localStorage.getItem(WEATHER_KEY) || '{}');
+        const now = Date.now();
+        return new Map(Object.entries(raw).filter(([, v]) => v && now - v.at < WEATHER_STALE));
+      } catch (_) { return new Map(); }
+    })();
+    function saveWeatherCache() {
+      try { localStorage.setItem(WEATHER_KEY, JSON.stringify(Object.fromEntries(weatherCache))); } catch (_) {}
+    }
     let weatherNow = null;      // 지금 패널에 열린 카메라의 날씨
     let weatherSeq = 0;
     const WMO = [
@@ -4954,30 +4969,89 @@
       if (!row) return { text: '날씨 정보', icon: '🌡️' };
       return { text: row[1], icon: isDay ? row[2] : row[3] };
     }
-    async function fetchWeather(lat, lng) {
-      const key = `${lat.toFixed(2)},${lng.toFixed(2)}`;
-      const hit = weatherCache.get(key);
-      if (hit && Date.now() - hit.at < WEATHER_TTL) return hit.data;
-      const u = new URL('https://api.open-meteo.com/v1/forecast');
-      u.searchParams.set('latitude', lat.toFixed(3));
-      u.searchParams.set('longitude', lng.toFixed(3));
-      u.searchParams.set('current', 'temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m');
-      u.searchParams.set('timezone', 'auto');
-      u.searchParams.set('wind_speed_unit', 'ms');
-      const res = await fetch(u.toString());
-      if (!res.ok) throw new Error('weather HTTP ' + res.status);
-      const j = await res.json();
+    const cellKey = (lat, lng) => `${(Math.round(lat * 10) / 10).toFixed(1)},${(Math.round(lng * 10) / 10).toFixed(1)}`;
+    function distM(aLat, aLng, bLat, bLng) {
+      const k = Math.PI / 180;
+      const x = (bLng - aLng) * Math.cos((aLat + bLat) / 2 * k), y = bLat - aLat;
+      return Math.hypot(x, y) * 6371000 * k;
+    }
+    // 같은 칸이거나 6km 안의 관측 지점 중 가장 최근 값
+    function cachedWeatherFor(lat, lng) {
+      const now = Date.now();
+      let best = weatherCache.get(cellKey(lat, lng)) || null;
+      for (const v of weatherCache.values()) {
+        if (now - v.at >= WEATHER_STALE) continue;
+        if (distM(lat, lng, v.lat, v.lng) > WEATHER_NEAR_M) continue;
+        if (!best || v.at > best.at) best = v;
+      }
+      return best && now - best.at < WEATHER_STALE ? best : null;
+    }
+    function toWeather(j) {
       const c = j.current || {};
-      const data = {
+      return {
         temp: Math.round(c.temperature_2m),
         feels: Math.round(c.apparent_temperature),
         wind: Number.isFinite(c.wind_speed_10m) ? Math.round(c.wind_speed_10m) : null,
         ...describeWeather(c.weather_code, c.is_day === 1),
         offsetSec: Number.isFinite(j.utc_offset_seconds) ? j.utc_offset_seconds : null,
+        obsTime: typeof c.time === 'string' ? c.time.slice(11, 16) : '',   // 그 지역 현지 시각 기준 관측 시각
       };
-      weatherCache.set(key, { at: Date.now(), data });
-      return data;
     }
+    // 여러 지점을 한 번에 받는다(Open-Meteo는 좌표를 쉼표로 이어 보내면 순서대로 배열을 돌려준다).
+    async function fetchWeatherBatch(points) {
+      if (!points.length) return;
+      for (let i = 0; i < points.length; i += 80) {
+        const part = points.slice(i, i + 80);
+        const u = new URL('https://api.open-meteo.com/v1/forecast');
+        u.searchParams.set('latitude', part.map(p => p.lat.toFixed(3)).join(','));
+        u.searchParams.set('longitude', part.map(p => p.lng.toFixed(3)).join(','));
+        u.searchParams.set('current', 'temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m');
+        u.searchParams.set('timezone', 'auto');
+        u.searchParams.set('wind_speed_unit', 'ms');
+        const res = await fetch(u.toString());
+        if (!res.ok) throw new Error('weather HTTP ' + res.status);
+        let j = await res.json();
+        if (!Array.isArray(j)) j = [j];
+        const at = Date.now();
+        j.forEach((r, k) => {
+          const p = part[k];
+          if (!p || !r || !r.current) return;
+          // 실제 관측(격자) 지점 좌표를 기억해 두어 근처 카메라도 이 값을 쓰게 한다.
+          const lat = Number.isFinite(r.latitude) ? r.latitude : p.lat;
+          const lng = Number.isFinite(r.longitude) ? r.longitude : p.lng;
+          weatherCache.set(cellKey(p.lat, p.lng), { at, lat, lng, data: toWeather(r) });
+        });
+      }
+      saveWeatherCache();
+    }
+    async function fetchWeather(lat, lng) {
+      const hit = cachedWeatherFor(lat, lng);
+      if (hit && Date.now() - hit.at < WEATHER_TTL) return hit;
+      await fetchWeatherBatch([{ lat, lng }]);
+      return weatherCache.get(cellKey(lat, lng)) || hit;
+    }
+    // 지도에 있는 모든 카메라 지역의 날씨를 미리 받아 둔다(이미 30분 안에 받은 지역은 건너뜀).
+    let weatherPrefetching = false;
+    async function prefetchAllWeather() {
+      if (weatherPrefetching || document.visibilityState !== 'visible') return;
+      const list = (typeof cams !== 'undefined' && Array.isArray(cams)) ? cams : [];
+      const now = Date.now(), seen = new Set(), need = [];
+      list.forEach(c => {
+        if (!Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return;
+        const key = cellKey(c.lat, c.lng);
+        if (seen.has(key)) return;
+        seen.add(key);
+        const hit = cachedWeatherFor(c.lat, c.lng);
+        if (!hit || now - hit.at >= WEATHER_TTL) need.push({ lat: c.lat, lng: c.lng });
+      });
+      if (!need.length) return;
+      weatherPrefetching = true;
+      try { await fetchWeatherBatch(need); } catch (e) { console.warn('[날씨] 미리 받기 실패', e.message || e); }
+      finally { weatherPrefetching = false; }
+    }
+    setTimeout(prefetchAllWeather, 4000);                 // 카메라 목록을 불러온 뒤
+    setInterval(prefetchAllWeather, WEATHER_TTL);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') prefetchAllWeather(); });
     function currentLatLng() {
       try {
         const ll = activeMarker?.getLatLng?.();
@@ -4991,7 +5065,7 @@
       const chip = $('panelWeather');
       const w = weatherNow;
       const text = w ? `${w.icon} ${w.temp}° ${w.text}` : '';
-      const detail = w ? [`체감 ${w.feels}°`, w.wind != null ? `바람 ${w.wind}m/s` : ''].filter(Boolean).join(' · ') : '';
+      const detail = w ? [`체감 ${w.feels}°`, w.wind != null ? `바람 ${w.wind}m/s` : '', w.obsTime ? `${w.obsTime} 기준` : ''].filter(Boolean).join(' · ') : '';
       if (chip) {
         chip.hidden = !w;
         chip.innerHTML = w ? `<span class="w-main">${escapeHtml(text)}</span><span class="w-sub">${escapeHtml(detail)}</span>` : '';
@@ -5006,20 +5080,23 @@
       weatherDebounce = setTimeout(async () => {
         const seq = ++weatherSeq;
         const ll = panel.classList.contains('open') ? currentLatLng() : null;
-        weatherNow = null;
+        if (!ll) { weatherNow = null; renderWeather(); return; }
+        // 저장된 근처 날씨가 있으면 네트워크를 기다리지 않고 바로 보여 준다.
+        const hit = cachedWeatherFor(ll.lat, ll.lng);
+        weatherNow = hit ? hit.data : null;
         renderWeather();
-        if (!ll) return;
+        if (hit && Date.now() - hit.at < WEATHER_TTL) return;     // 30분 안의 값이면 조회하지 않음
         try {
-          const w = await fetchWeather(ll.lat, ll.lng);
-          if (seq === weatherSeq) { weatherNow = w; renderWeather(); }
+          const fresh = await fetchWeather(ll.lat, ll.lng);
+          if (seq === weatherSeq && fresh) { weatherNow = fresh.data; renderWeather(); }
         } catch (e) {
           console.warn('[날씨]', e.message || e);
         }
-      }, 250);
+      }, 120);
     }
     const titleEl = $('panelTitle');
     if (titleEl) new MutationObserver(scheduleWeather).observe(titleEl, { childList: true, characterData: true, subtree: true });
-    // 오래 틀어 둘 때를 위해 15분마다 새로 받는다(탭이 보일 때만).
+    // 오래 틀어 둘 때를 위해 30분마다 새로 받는다(탭이 보일 때만).
     setInterval(() => {
       if (panel.classList.contains('open') && document.visibilityState === 'visible') scheduleWeather();
     }, WEATHER_TTL);
