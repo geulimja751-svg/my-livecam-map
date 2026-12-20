@@ -889,6 +889,26 @@
   }
   .amb-weather{ border-top-color:rgba(255,255,255,.08); }
   .amb-clock::before{ background:radial-gradient(closest-side, rgba(0,0,0,.26), rgba(0,0,0,.1) 60%, transparent); }
+
+  /* 카드 축소 + 거의 투명(영상이 비쳐 보이게) */
+  .amb-place{
+    background:rgba(8,10,14,.12); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
+    border-color:rgba(255,255,255,.05); border-radius:14px; padding:9px 13px 10px;
+    max-width:min(420px, calc(100vw - 120px));
+    text-shadow:0 1px 2px rgba(0,0,0,.7), 0 0 10px rgba(0,0,0,.45);
+  }
+  .amb-live{ font-size:10px; margin-bottom:3px; }
+  .amb-name{ font-size:clamp(16px, 1.8vw, 23px); }
+  .amb-sub{ margin-top:2px; font-size:12px; }
+  .amb-weather{ margin-top:6px; padding-top:6px; gap:8px; font-size:13px; }
+  .amb-weather .aw-main{ font-size:14px; }
+  .amb-weather .aw-main b{ font-size:17px; }
+  .amb-weather .aw-sub{ font-size:11.5px; }
+  @media (max-width:719px){
+    .amb-place{ padding:8px 11px 9px; border-radius:12px; max-width:calc(100vw - 86px); }
+    .amb-name{ font-size:16px; }
+    .amb-weather .aw-main b{ font-size:16px; }
+  }
 </style>
 </head>
 <body>
@@ -5265,12 +5285,28 @@
 
     /* ---------- 자동 넘김 ---------- */
     function candidates() {
-      const isOffline = LIST_FILTERS['오프라인'];
-      const usable = c => camMarkers.has(c) && !(isOffline && isOffline(c));
+      const usable = c => camMarkers.has(c) && !isUnwatchable(c);
       // 목록에서 고른 카테고리/지역 필터를 따른다. 결과가 없으면 전체에서 고른다.
       let list = cams.filter(c => usable(c) && matchCategoryFilter(c) && matchListFilter(c));
       if (!list.length) list = cams.filter(usable);
       return list;
+    }
+    // 오프라인·라이브 종료·확인 실패·할당량 초과로 지금 볼 수 없는 카메라
+    function isUnwatchable(c) {
+      try {
+        const v = getStoredVideoId(c);
+        if (v) return isNotLive(v);
+        const st = getResolveStatus(c);
+        return !!(st && ['offline', 'error', 'quota'].includes(st.status));
+      } catch (_) { return false; }
+    }
+    // 열어 보니 '라이브 아님' 같은 안내만 떠 있는 상태인가
+    function showsDeadState(cam) {
+      if (cam && isUnwatchable(cam)) return true;
+      const wrap = $('videoWrap');
+      if (!wrap) return false;
+      if (wrap.querySelector('iframe, video')) return false;
+      return !!wrap.querySelector('.video-state') && !wrap.querySelector('.spin');
     }
     function pickNext(dir) {
       const list = candidates();
@@ -5303,16 +5339,26 @@
     // 넘긴 카메라가 25초 안에 재생 화면을 만들지 못하면 다음으로 건너뛴다.
     function watchHealth() {
       clearTimeout(healthTimer);
-      if (!tourOn) return;
-      healthTimer = setTimeout(() => {
-        if (!active || !tourOn) return;
+      if (!active) return;
+      const startedAt = Date.now();
+      const cam = activeCamForPanel;
+      const tick = () => {
+        if (!active || switching) { healthTimer = setTimeout(tick, 1000); return; }
+        if (activeCamForPanel !== cam) return;
+        const dead = showsDeadState(cam);
         const wrap = $('videoWrap');
         const playing = wrap && wrap.querySelector('iframe, video');
-        if (playing) { consecutiveSkips = 0; return; }
-        if (consecutiveSkips >= Math.max(3, candidates().length)) return; // 전부 실패하면 멈춘다
-        consecutiveSkips++;
-        go(1, true);
-      }, 25000);
+        // 오프라인 안내가 뜨면(자동 넘김이 아니어도) 바로, 25초 동안 재생 화면이 안 생기면 자동 넘김일 때만 건너뛴다.
+        if (dead || (tourOn && !playing && Date.now() - startedAt > 25000)) {
+          if (consecutiveSkips >= Math.max(3, candidates().length)) return; // 전부 실패하면 멈춘다
+          consecutiveSkips++;
+          go(1, true);
+          return;
+        }
+        if (playing) { consecutiveSkips = 0; if (Date.now() - startedAt > 30000) return; }
+        healthTimer = setTimeout(tick, 2000);
+      };
+      healthTimer = setTimeout(tick, 1500);
     }
 
     // openCam이 끝나거나 ms가 지나면(먼저 오는 쪽) 넘어간다. 재생 준비는 뒤에서 계속된다.
@@ -5348,7 +5394,7 @@
       tourOn = on;
       syncButtons();
       scheduleTour();
-      if (on) watchHealth(); else clearTimeout(healthTimer);
+      watchHealth();
       toast(on ? `${prefs.interval}분마다 다음 카메라로 넘어가요` : '자동 넘김을 멈췄어요');
     }
 
@@ -5368,6 +5414,7 @@
           .finally(() => {
             renderInfo();
             setTimeout(() => { ui.fade.classList.remove('show'); switching = false; }, 700);
+            watchHealth();
           });
       }
       body.classList.add('ambient');
@@ -5382,11 +5429,12 @@
       try {
         // 아이패드·아이폰 Safari는 전체 화면일 때 숨길 수 없는 닫기 버튼을 띄우므로 요청하지 않는다.
         // (사이트 안에서 화면을 꽉 채우는 것만으로 충분하고, 홈 화면 앱으로 열면 주소창도 없다)
-        const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
-        if (!appleTouch && !standalone && document.documentElement.requestFullscreen && !document.fullscreenElement) {
-          await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+        const el = document.documentElement;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen;
+        if (req && !fsElement()) {
+          const r = req.call(el, { navigationUI: 'hide' });
           enteredFullscreen = true;
+          if (r && r.catch) r.catch(() => { enteredFullscreen = false; });
         }
       } catch (_) {}
       scheduleTour();
@@ -5403,8 +5451,8 @@
       switching = false;
       body.classList.remove('ambient', 'amb-idle', 'amb-touring', 'amb-cover', 'amb-noclock');
       unlockScreen();
-      if (enteredFullscreen && document.fullscreenElement) {
-        try { document.exitFullscreen(); } catch (_) {}
+      if (enteredFullscreen && fsElement()) {
+        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (_) {}
       }
       enteredFullscreen = false;
       // 지도로 돌아왔을 때 마지막으로 보던 카메라 위치를 보여준다.
@@ -5417,13 +5465,16 @@
       }, 50);
     }
 
-    document.addEventListener('fullscreenchange', () => {
-      // 브라우저의 Esc로 전체 화면이 풀리면 감상 모드도 함께 끝낸다.
-      if (active && enteredFullscreen && !document.fullscreenElement) {
+    function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    const onFsChange = () => {
+      // 브라우저의 Esc·닫기 버튼으로 전체 화면이 풀리면 감상 모드도 함께 끝낸다.
+      if (active && enteredFullscreen && !fsElement()) {
         enteredFullscreen = false;
         exit();
       }
-    });
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
 
     /* ---------- 버튼 ---------- */
     $('ambientStartBtn')?.addEventListener('click', () => enter({ tour: true }));
