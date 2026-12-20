@@ -1019,6 +1019,7 @@
         <button type="button" id="ambShuffle" title="섞어서 보기">⤮<span class="amb-label">섞기</span></button>
         <button type="button" id="ambFit" title="화면 채우기 (C)">⤢<span class="amb-label">채우기</span></button>
         <button type="button" id="ambClockBtn" title="시계 표시 (T)">◷</button>
+        <button type="button" id="ambSound" title="소리 켜기/끄기 (M)"><span id="ambSoundIcon">🔇</span><span class="amb-label">소리</span></button>
         <button type="button" class="amb-nav" id="ambNext" title="다음 카메라 (→)">›</button>
       </div>
     </div>
@@ -1032,6 +1033,10 @@
       <label class="ctrl-label" id="directCtrlLabel" style="display:none">
         <input type="checkbox" id="directCtrlToggle">
         직접 영상
+      </label>
+      <label class="ctrl-label" id="soundLabel" title="켜 두면 다음에 여는 카메라도 소리가 나요 (이 브라우저에 저장)">
+        <input type="checkbox" id="soundToggle">
+        소리
       </label>
       <label class="ctrl-label" id="youtubeCtrlLabel" style="display:none">
         <input type="checkbox" id="youtubeCtrlToggle" checked>
@@ -2120,6 +2125,56 @@
   }
 
   const directCtrlToggle = document.getElementById('directCtrlToggle');
+  /* ---------- 소리 설정: 브라우저에 저장해 모든 카메라·감상 모드에 유지 ---------- */
+  const SOUND_PREF_KEY = 'livecam-sound-on';
+  function isTouchLike() {
+    return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+      || (navigator.maxTouchPoints > 0 && window.innerWidth < 900)
+      || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  }
+  function getSoundOn() {
+    try {
+      const v = localStorage.getItem(SOUND_PREF_KEY);
+      if (v === '1') return true;
+      if (v === '0') return false;
+    } catch (_) {}
+    return !isTouchLike(); // 처음엔 예전처럼: PC는 소리, 모바일·아이패드는 음소거
+  }
+  function applySoundToCurrent(on) {
+    const wrap = document.getElementById('videoWrap');
+    if (!wrap) return;
+    wrap.querySelectorAll('video').forEach(v => {
+      v.muted = !on;
+      if (on) { try { v.volume = 1; } catch (_) {} const p = v.play?.(); p?.catch?.(() => {}); }
+    });
+    const iframe = wrap.querySelector('iframe');
+    if (!iframe) return;
+    try {
+      const u = new URL(iframe.src, location.href);
+      if (!/(^|\.)youtube\.com$/i.test(u.hostname) || !u.pathname.startsWith('/embed/')) return;
+      if (u.searchParams.get('mute') === (on ? '0' : '1')) return;
+      u.searchParams.set('mute', on ? '0' : '1');
+      iframe.src = u.toString(); // 버튼을 누른 순간이라 소리 있는 자동 재생이 허용된다
+    } catch (_) {}
+  }
+  function setSoundOn(on) {
+    try { localStorage.setItem(SOUND_PREF_KEY, on ? '1' : '0'); } catch (_) {}
+    const cb = document.getElementById('soundToggle');
+    if (cb) cb.checked = on;
+    const icon = document.getElementById('ambSoundIcon');
+    if (icon) icon.textContent = on ? '🔊' : '🔇';
+    document.getElementById('ambSound')?.classList.toggle('on', on);
+    applySoundToCurrent(on);
+  }
+  {
+    const on = getSoundOn();
+    const cb = document.getElementById('soundToggle');
+    if (cb) { cb.checked = on; cb.addEventListener('change', e => setSoundOn(e.currentTarget.checked)); }
+    const icon = document.getElementById('ambSoundIcon');
+    if (icon) icon.textContent = on ? '🔊' : '🔇';
+    document.getElementById('ambSound')?.classList.toggle('on', on);
+  }
+
   const youtubeCtrlToggle = document.getElementById('youtubeCtrlToggle');
 
   if (directCtrlToggle) {
@@ -2235,7 +2290,7 @@
       // 직접 추가한 HLS/MP4 주소는 모바일에서도 체크박스로 컨트롤을 켜고 끌 수 있다.
       video.dataset.directAddressControls = 'true';
       video.controls = shouldShowNativeControls(externalType, showControls, true);
-      video.muted = true;
+      video.muted = !getSoundOn();
 
       const showPlaybackError = (message) => {
         if (activeCamForPanel !== cam) return;
@@ -2322,11 +2377,7 @@
         setPanelYtMeta(cam, { loading: true });
       }
 
-      const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
-        || (navigator.maxTouchPoints > 0 && window.innerWidth < 900)
-        || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-
-      const muteParam = isMobile ? 1 : 0;
+      const muteParam = getSoundOn() ? 0 : 1;
       setControllerToggleMode('youtube');
       const showControls = document.getElementById('youtubeCtrlToggle')?.checked !== false ? 1 : 0;
 
@@ -3723,7 +3774,7 @@
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
       video.controls = shouldShowNativeControls(streamType, true);
-      video.muted = true;
+      video.muted = !getSoundOn();
       video.playsInline = true;
 
       if (streamType === 'video') {
@@ -5488,6 +5539,10 @@
       savePrefs();
       scheduleTour();
     });
+    $('ambSound')?.addEventListener('click', () => {
+      const on = !getSoundOn(); setSoundOn(on);
+      toast(on ? '소리를 켰어요 (다음 카메라도 유지)' : '소리를 껐어요');
+    });
     ui.shuffle.addEventListener('click', () => {
       prefs.shuffle = !prefs.shuffle; savePrefs(); syncButtons();
       toast(prefs.shuffle ? '섞어서 볼게요' : '목록 순서대로 볼게요');
@@ -5521,6 +5576,7 @@
         ' ': () => setTour(!tourOn),
         c: () => ui.fit.click(), C: () => ui.fit.click(),
         t: () => ui.clockBtn.click(), T: () => ui.clockBtn.click(),
+        m: () => $('ambSound')?.click(), M: () => $('ambSound')?.click(),
       }[e.key];
       if (!handled) { wake(); return; }
       e.preventDefault();
