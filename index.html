@@ -2160,6 +2160,40 @@
       iframe.src = u.toString(); // 버튼을 누른 순간이라 소리 있는 자동 재생이 허용된다
     } catch (_) {}
   }
+  /* 소리 켠 채 자동 재생을 브라우저(아이패드 Safari 등)가 막으면, 멈춰 있지 않게 음소거로 다시 재생한다.
+     YouTube iframe의 상태 메시지(enablejsapi)로 재생 시작 여부를 확인한다. */
+  let ytGuardCleanup = null;
+  function guardSoundAutoplay(iframe) {
+    if (ytGuardCleanup) ytGuardCleanup();
+    if (!iframe) return;
+    let started = false, pinger = null, timer = null;
+    const onMsg = (e) => {
+      if (e.source !== iframe.contentWindow || !/youtube\.com$/.test(new URL(e.origin).hostname)) return;
+      let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch (_) { return; }
+      const st = d && (d.event === 'onStateChange' ? d.info : d.info && d.info.playerState);
+      if (st === 1 || st === 3) { started = true; cleanup(); }
+    };
+    const cleanup = () => { window.removeEventListener('message', onMsg); clearInterval(pinger); clearTimeout(timer); ytGuardCleanup = null; };
+    ytGuardCleanup = cleanup;
+    window.addEventListener('message', onMsg);
+    const ping = () => { try { iframe.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch (_) {} };
+    iframe.addEventListener('load', ping);
+    pinger = setInterval(ping, 500);
+    timer = setTimeout(() => {
+      cleanup();
+      if (started || !iframe.isConnected) return;
+      try {
+        const u = new URL(iframe.src);
+        u.searchParams.set('mute', '1');
+        iframe.src = u.toString();
+        const t = document.getElementById('ambToast');
+        if (t && document.body.classList.contains('ambient')) {
+          t.textContent = '소리 있는 자동 재생이 막혀 음소거로 틀었어요 (🔊 누르면 소리)';
+          t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3500);
+        }
+      } catch (_) {}
+    }, 5000);
+  }
   function setSoundOn(on) {
     try { localStorage.setItem(SOUND_PREF_KEY, on ? '1' : '0'); } catch (_) {}
     const cb = document.getElementById('soundToggle');
@@ -2385,10 +2419,11 @@
       const showControls = document.getElementById('youtubeCtrlToggle')?.checked !== false ? 1 : 0;
 
       videoWrap.innerHTML =
-        `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}&origin=${encodeURIComponent(location.origin)}"
+        `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}&origin=${encodeURIComponent(location.origin)}"
           referrerpolicy="strict-origin-when-cross-origin"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowfullscreen></iframe>`;
+      if (!muteParam) guardSoundAutoplay(videoWrap.querySelector('iframe'));
 
       openTabBtn.href = cam.externalUrl
         ? stripEmbed(cam.externalUrl)
@@ -5547,6 +5582,9 @@
       scheduleTour();
     });
     $('ambSound')?.addEventListener('click', () => {
+      // 소리 설정은 켜져 있는데 자동 재생 차단으로 음소거 중이면, 끄지 말고 지금 영상 소리를 켠다.
+      const fr = $('videoWrap')?.querySelector('iframe');
+      if (getSoundOn() && fr && /[?&]mute=1/.test(fr.src)) { applySoundToCurrent(true); toast('소리를 켰어요'); return; }
       const on = !getSoundOn(); setSoundOn(on);
       toast(on ? '소리를 켰어요 (다음 카메라도 유지)' : '소리를 껐어요');
     });
