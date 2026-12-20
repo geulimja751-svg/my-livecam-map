@@ -912,6 +912,8 @@
 
   /* 아이패드 Safari 전체 화면: 왼쪽 위 닫기(✕) 버튼과 겹치지 않게 제목·날씨 카드를 아래로 */
   body.ambient.amb-applefs .amb-top{ padding-left:max(104px, calc(env(safe-area-inset-left) + 104px)); }
+
+  #videoWrap iframe.yt-parked{ visibility:hidden; position:absolute; inset:0; }
 </style>
 </head>
 <body>
@@ -2035,7 +2037,18 @@
       clearTimeout(window.__liveCamHlsRetryTimer);
       window.__liveCamHlsRetryTimer = null;
     }
-    document.getElementById('videoWrap').innerHTML = '';
+    const wrap = document.getElementById('videoWrap');
+    const yt = document.body.classList.contains('ambient') && wrap.querySelector('iframe.yt-player:not(.yt-parked)');
+    if (yt) {
+      ytCommand(yt, 'pauseVideo');
+      yt.classList.add('yt-parked');
+      [...wrap.childNodes].forEach(n => { if (n !== yt) n.remove(); });
+      return;
+    }
+    wrap.innerHTML = '';
+  }
+  function ytCommand(iframe, func, args = []) {
+    try { iframe.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch (_) {}
   }
 
   // URL 종류 판별: HLS와 일반 동영상 파일은 video로, 일반 웹페이지는 iframe으로 표시한다.
@@ -2150,10 +2163,16 @@
       v.muted = !on;
       if (on) { try { v.volume = 1; } catch (_) {} const p = v.play?.(); p?.catch?.(() => {}); }
     });
-    const iframe = wrap.querySelector('iframe');
+    const iframe = wrap.querySelector('iframe:not(.yt-parked)');
     if (!iframe) return;
     try {
       const u = new URL(iframe.src, location.href);
+      if (iframe.dataset.vid) {
+        // 같은 플레이어를 계속 쓰는 중: 다시 불러오지 않고 소리만 바꾼다(사용자가 켠 재생 권한 유지)
+        ytCommand(iframe, on ? 'unMute' : 'mute');
+        if (on) ytCommand(iframe, 'playVideo');
+        return;
+      }
       if (!/(^|\.)youtube\.com$/i.test(u.hostname) || !u.pathname.startsWith('/embed/')) return;
       if (u.searchParams.get('mute') === (on ? '0' : '1')) return;
       u.searchParams.set('mute', on ? '0' : '1');
@@ -2418,12 +2437,27 @@
       setControllerToggleMode('youtube');
       const showControls = document.getElementById('youtubeCtrlToggle')?.checked !== false ? 1 : 0;
 
-      videoWrap.innerHTML =
-        `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}&origin=${encodeURIComponent(location.origin)}"
+      const parked = videoWrap.querySelector('iframe.yt-player.yt-parked');
+      let reused = false;
+      if (parked) {
+        try {
+          const u = new URL(parked.src);
+          if (u.searchParams.get('controls') === String(showControls)) {
+            [...videoWrap.childNodes].forEach(n => { if (n !== parked) n.remove(); });
+            parked.classList.remove('yt-parked');
+            parked.dataset.vid = videoId;
+            ytCommand(parked, 'loadVideoById', [videoId]);
+            ytCommand(parked, muteParam ? 'mute' : 'unMute');
+            reused = true;
+          }
+        } catch (_) {}
+      }
+      if (!reused) videoWrap.innerHTML =
+        `<iframe class="yt-player" src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=${muteParam}&enablejsapi=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3&controls=${showControls}&origin=${encodeURIComponent(location.origin)}"
           referrerpolicy="strict-origin-when-cross-origin"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowfullscreen></iframe>`;
-      if (!muteParam) guardSoundAutoplay(videoWrap.querySelector('iframe'));
+      if (!muteParam && !reused) guardSoundAutoplay(videoWrap.querySelector('iframe'));
 
       openTabBtn.href = cam.externalUrl
         ? stripEmbed(cam.externalUrl)
@@ -2511,6 +2545,7 @@
       const iframeUrl = new URL(iframe.src, location.href);
       if (!/(^|\.)youtube\.com$/i.test(iframeUrl.hostname) || !iframeUrl.pathname.startsWith('/embed/')) return;
       iframeUrl.searchParams.set('controls', event.currentTarget.checked ? '1' : '0');
+      if (iframe.dataset.vid) { iframeUrl.pathname = '/embed/' + iframe.dataset.vid; delete iframe.dataset.vid; }
       iframe.src = iframeUrl.toString();
     } catch (error) {
       console.warn('[YouTube controls] 컨트롤 설정을 변경하지 못했습니다:', error);
@@ -5394,7 +5429,7 @@
       if (cam && isUnwatchable(cam)) return true;
       const wrap = $('videoWrap');
       if (!wrap) return false;
-      if (wrap.querySelector('iframe, video')) return false;
+      if (wrap.querySelector('iframe:not(.yt-parked), video')) return false;
       return !!wrap.querySelector('.video-state') && !wrap.querySelector('.spin');
     }
     function pickNext(dir) {
@@ -5436,7 +5471,7 @@
         if (activeCamForPanel !== cam) return;
         const dead = showsDeadState(cam);
         const wrap = $('videoWrap');
-        const playing = wrap && wrap.querySelector('iframe, video');
+        const playing = wrap && wrap.querySelector('iframe:not(.yt-parked), video');
         // 오프라인 안내가 뜨면(자동 넘김이 아니어도) 바로, 25초 동안 재생 화면이 안 생기면 자동 넘김일 때만 건너뛴다.
         if (dead || (tourOn && !playing && Date.now() - startedAt > 25000)) {
           if (consecutiveSkips >= Math.max(3, candidates().length)) return; // 전부 실패하면 멈춘다
@@ -5583,7 +5618,7 @@
     });
     $('ambSound')?.addEventListener('click', () => {
       // 소리 설정은 켜져 있는데 자동 재생 차단으로 음소거 중이면, 끄지 말고 지금 영상 소리를 켠다.
-      const fr = $('videoWrap')?.querySelector('iframe');
+      const fr = $('videoWrap')?.querySelector('iframe:not(.yt-parked)');
       if (getSoundOn() && fr && /[?&]mute=1/.test(fr.src)) { applySoundToCurrent(true); toast('소리를 켰어요'); return; }
       const on = !getSoundOn(); setSoundOn(on);
       toast(on ? '소리를 켰어요 (다음 카메라도 유지)' : '소리를 껐어요');
