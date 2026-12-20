@@ -2,7 +2,15 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<!-- 홈 화면에 추가해서 열면 Safari 주소창·버튼 없이 앱처럼 전체 화면으로 열린다 -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="라이브캠">
+<meta name="theme-color" content="#06080c">
+<link rel="apple-touch-icon" href="icon-180.png">
 <title>라이브캠 지도</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
@@ -828,6 +836,12 @@
   .panel.resizing iframe, .panel.resizing video, .panel.resizing .amb-catcher{ pointer-events:none !important; }
   .panel.resizing{ user-select:none; -webkit-user-select:none; transition:none; }
   .panel-resize{ width:12px; }
+
+  /* 홈 화면 앱으로 열었을 때 상태 표시줄(시계·배터리) 아래로 내용이 들어가지 않게 */
+  .topbar{ padding-top:max(18px, env(safe-area-inset-top)); padding-left:max(20px, env(safe-area-inset-left)); padding-right:max(20px, env(safe-area-inset-right)); }
+  @media (max-width:719px){ .topbar{ padding-top:max(10px, env(safe-area-inset-top)); padding-left:max(10px, env(safe-area-inset-left)); padding-right:max(10px, env(safe-area-inset-right)); } }
+  .amb-top{ padding-top:max(28px, calc(env(safe-area-inset-top) + 12px)); }
+  @media (min-width:720px){ .panel{ top:max(18px, env(safe-area-inset-top)); } }
 </style>
 </head>
 <body>
@@ -932,7 +946,7 @@
         <button type="button" class="amb-nav" id="ambPrev" title="이전 카메라 (←)">‹</button>
         <button type="button" id="ambTour" title="자동 넘김 켜기/끄기 (Space)"><span id="ambTourIcon">▶</span><span class="amb-label">자동 넘김</span></button>
         <select id="ambInterval" title="넘김 간격">
-          <option value="3">3분</option><option value="5">5분</option><option value="10">10분</option>
+          <option value="1">1분</option><option value="3">3분</option><option value="5">5분</option><option value="10">10분</option>
           <option value="20">20분</option><option value="30">30분</option>
         </select>
         <button type="button" id="ambShuffle" title="섞어서 보기">⤮<span class="amb-label">섞기</span></button>
@@ -5310,7 +5324,11 @@
       lockScreen();
       enteredFullscreen = false;
       try {
-        if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        // 아이패드·아이폰 Safari는 전체 화면일 때 숨길 수 없는 닫기 버튼을 띄우므로 요청하지 않는다.
+        // (사이트 안에서 화면을 꽉 채우는 것만으로 충분하고, 홈 화면 앱으로 열면 주소창도 없다)
+        const appleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+        if (!appleTouch && !standalone && document.documentElement.requestFullscreen && !document.fullscreenElement) {
           await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
           enteredFullscreen = true;
         }
