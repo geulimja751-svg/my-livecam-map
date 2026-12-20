@@ -713,7 +713,7 @@
     max-width:70vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .amb-sub{ margin-top:6px; font-size:14px; color:rgba(255,255,255,.72); }
   .amb-clock{ text-shadow:0 2px 20px rgba(0,0,0,.55); color:#fff; }
-  body.amb-noclock .amb-clock{ visibility:hidden; }
+  body.amb-noclock .amb-clock, body.amb-noclock .amb-place{ visibility:hidden; }
   .amb-time{ font-size:clamp(44px, 6.4vw, 92px); font-weight:250; letter-spacing:-0.04em; line-height:1;
     font-variant-numeric:tabular-nums; }
   .amb-date{ margin-top:10px; font-size:15px; color:rgba(255,255,255,.75); letter-spacing:.01em; }
@@ -1021,7 +1021,7 @@
         </select>
         <button type="button" id="ambShuffle" title="섞어서 보기">⤮<span class="amb-label">섞기</span></button>
         <button type="button" id="ambFit" title="화면 채우기 (C)">⤢<span class="amb-label">채우기</span></button>
-        <button type="button" id="ambClockBtn" title="시계 표시 (T)">◷</button>
+        <button type="button" id="ambClockBtn" title="시계·제목·날씨 표시 (T)">◷</button>
         <button type="button" id="ambSound" title="소리 켜기/끄기 (M)"><span id="ambSoundIcon">🔇</span><span class="amb-label">소리</span></button>
         <button type="button" class="amb-nav" id="ambNext" title="다음 카메라 (→)">›</button>
       </div>
@@ -5560,6 +5560,7 @@
     });
     ui.clockBtn.addEventListener('click', () => {
       prefs.clock = !prefs.clock; savePrefs(); syncButtons();
+      toast(prefs.clock ? '시계·제목·날씨를 보여요' : '영상만 보여요');
     });
     // 패널이 다른 경로로 닫히면 감상 모드도 끝낸다.
     new MutationObserver(() => { if (active && !panel.classList.contains('open')) exit(); })
