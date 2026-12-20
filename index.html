@@ -684,7 +684,13 @@
     display:block; position:absolute; inset:0; z-index:30; pointer-events:none;
     transition:opacity .8s var(--ease);
   }
-  body.ambient.amb-idle .ambient-ui{ opacity:0; }
+  /* 가만히 두면 버튼만 사라지고, 카메라 이름·문구·날씨·시계는 은은하게 계속 보인다 */
+  .amb-controls, .amb-exit, .amb-progress{ transition:opacity .8s var(--ease); }
+  .ambient-ui::before, .ambient-ui::after{ transition:opacity .8s var(--ease); }
+  .amb-place, .amb-clock{ transition:opacity .8s var(--ease); }
+  body.ambient.amb-idle .amb-controls, body.ambient.amb-idle .amb-exit{ opacity:0; pointer-events:none; }
+  body.ambient.amb-idle .ambient-ui::before, body.ambient.amb-idle .ambient-ui::after{ opacity:.55; }
+  body.ambient.amb-idle .amb-place, body.ambient.amb-idle .amb-clock{ opacity:.85; }
   /* 컨트롤이 숨겨져 있을 때 iframe(YouTube) 위의 마우스 움직임도 잡기 위한 투명 막 */
   .amb-catcher{ display:none; }
   body.ambient.amb-idle .amb-catcher{ display:block; position:absolute; inset:0; z-index:25; }
@@ -5266,6 +5272,12 @@
       }, 25000);
     }
 
+    // openCam이 끝나거나 ms가 지나면(먼저 오는 쪽) 넘어간다. 재생 준비는 뒤에서 계속된다.
+    function openWithin(cam, ms) {
+      const open = Promise.resolve().then(() => openCam(cam, camMarkers.get(cam)));
+      return Promise.race([open, new Promise(r => setTimeout(r, ms))]);
+    }
+
     function go(dir, fromTour = false) {
       if (switching) return;
       const next = pickNext(dir);
@@ -5276,7 +5288,8 @@
       setTimeout(async () => {
         try {
           try { map.setView([next.lat, next.lng], Math.max(map.getZoom(), 10), { animate: false }); } catch (_) {}
-          await openCam(next, camMarkers.get(next));
+          // 영상 주소 확인이 오래 걸려도 검은 화면에 머물지 않게 최대 3.5초만 기다린다.
+          await openWithin(next, 3500);
         } catch (e) {
           console.warn('[감상 모드] 카메라 전환 실패', e);
         } finally {
@@ -5307,7 +5320,7 @@
         // 화면은 바로 전환하고, 첫 카메라는 검은 화면 뒤에서 불러온다(영상 주소 확인에 몇 초 걸릴 수 있음).
         ui.fade.classList.add('show');
         switching = true;
-        Promise.resolve(openCam(first, camMarkers.get(first)))
+        openWithin(first, 3500)
           .catch(e => console.warn('[감상 모드] 첫 카메라 열기 실패', e))
           .finally(() => {
             renderInfo();
