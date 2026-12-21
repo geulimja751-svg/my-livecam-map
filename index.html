@@ -911,7 +911,7 @@
   }
 
   /* 아이패드 Safari 전체 화면: 왼쪽 위 닫기(✕) 버튼과 겹치지 않게 제목·날씨 카드를 아래로 */
-  body.ambient.amb-applefs .amb-top{ padding-left:max(104px, calc(env(safe-area-inset-left) + 104px)); }
+  body.ambient.amb-applefs .amb-top{ padding-top:34px; padding-left:18px; }
 
   #videoWrap iframe.yt-parked{ visibility:hidden; position:absolute; inset:0; }
 </style>
@@ -2038,7 +2038,7 @@
       window.__liveCamHlsRetryTimer = null;
     }
     const wrap = document.getElementById('videoWrap');
-    const yt = document.body.classList.contains('ambient') && wrap.querySelector('iframe.yt-player:not(.yt-parked)');
+    const yt = document.body.classList.contains('ambient') && wrap.querySelector('iframe.yt-player');
     if (yt) {
       ytCommand(yt, 'pauseVideo');
       yt.classList.add('yt-parked');
@@ -2047,6 +2047,24 @@
     }
     wrap.innerHTML = '';
   }
+  (function keepParkedYoutube() {
+    const wrap = document.getElementById('videoWrap');
+    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
+    if (!wrap || !desc) return;
+    Object.defineProperty(wrap, 'innerHTML', {
+      configurable: true,
+      get() { return desc.get.call(this); },
+      set(v) {
+        const parked = document.body.classList.contains('ambient') && this.querySelector(':scope > iframe.yt-parked');
+        if (!parked) { desc.set.call(this, v); return; }
+        // 숨겨 둔 플레이어는 그대로 두고(지우면 재생 권한이 사라짐) 나머지만 바꾼다
+        [...this.childNodes].forEach(n => { if (n !== parked) n.remove(); });
+        const t = document.createElement('template');
+        desc.set.call(t, v);
+        this.insertBefore(t.content, parked);
+      },
+    });
+  })();
   function ytCommand(iframe, func, args = []) {
     try { iframe.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch (_) {}
   }
@@ -5566,6 +5584,7 @@
     }
 
     function exit() {
+      document.querySelectorAll('#videoWrap iframe.yt-parked').forEach(n => n.remove());
       if (!active) return;
       active = false;
       tourOn = false;
