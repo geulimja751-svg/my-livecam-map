@@ -598,6 +598,8 @@
   }
   .cam-marker.active::after{ inset:-7px; animation-duration:3s; }
   @keyframes breathe{ 0%,100%{ transform:scale(.9); opacity:.6; } 50%{ transform:scale(1.05); opacity:.9; } }
+  /* 지도를 끄는 동안에는 빛무리 애니메이션을 멈춰 다시 그리기 부담을 줄인다 */
+  .map-moving .cam-marker::after{ animation-play-state:paused; }
   .cctv-marker{ box-shadow:0 0 0 3px rgba(255,197,138,.22), 0 0 10px rgba(255,197,138,.35); }
   .marker-cluster-custom{ background:rgba(255,197,138,.18); border-color:rgba(255,197,138,.45); }
   .marker-cluster-custom span{ background:var(--warm); }
@@ -4010,21 +4012,30 @@
     }
     const seq = ++itsLoadSequence;
     const b = map.getBounds();
-    const minX = Math.floor(b.getWest() / CCTV_GRID_DEG) - CCTV_PREFETCH_CELLS;
-    const maxX = Math.floor(b.getEast() / CCTV_GRID_DEG) + CCTV_PREFETCH_CELLS;
-    const minY = Math.floor(b.getSouth() / CCTV_GRID_DEG) - CCTV_PREFETCH_CELLS;
-    const maxY = Math.floor(b.getNorth() / CCTV_GRID_DEG) + CCTV_PREFETCH_CELLS;
+    // 넓게 축소해 볼 때는 화면 밖 구역을 미리 받지 않고, 한 번에 받는 구역 수도 줄인다(드래그 버벅임 방지).
+    const zoom = map.getZoom();
+    const pre = zoom >= 10 ? CCTV_PREFETCH_CELLS : 0;
+    const minX = Math.floor(b.getWest() / CCTV_GRID_DEG) - pre;
+    const maxX = Math.floor(b.getEast() / CCTV_GRID_DEG) + pre;
+    const minY = Math.floor(b.getSouth() / CCTV_GRID_DEG) - pre;
+    const maxY = Math.floor(b.getNorth() / CCTV_GRID_DEG) + pre;
 
-    const jobs = [];
+    const c = b.getCenter();
+    const cx = c.lng / CCTV_GRID_DEG, cy = c.lat / CCTV_GRID_DEG;
+    let jobs = [];
     for (let x = minX; x <= maxX; x++) {
       for (let y = minY; y <= maxY; y++) {
         if (!itsCellCache.has(itsCellKey(x, y))) jobs.push([x, y]);
       }
     }
-    // 동시 요청을 제한해 지도 이동 중 네트워크/브라우저 부하를 줄인다.
+    // 화면 가운데에 가까운 구역부터
+    jobs.sort((p, q) => Math.hypot(p[0] + .5 - cx, p[1] + .5 - cy) - Math.hypot(q[0] + .5 - cx, q[1] + .5 - cy));
+    if (zoom < 9) jobs = jobs.slice(0, 6);   // 나머지는 지도를 멈추거나 확대하면 이어서 받음
+    // 동시 요청을 제한하고, 묶음 사이에 화면이 그려질 틈을 줘서 지도 이동 중 부하를 줄인다.
     for (let i = 0; i < jobs.length; i += 2) {
       if (!cctvOn || seq !== itsLoadSequence) break;
       await Promise.all(jobs.slice(i, i + 2).map(([x, y]) => loadItsCell(x, y)));
+      if (i + 2 < jobs.length) await new Promise(r => setTimeout(r, 30));
     }
     if (cctvOn) {
       renderItsMarkersInView(); renderItsSupplementInView();
@@ -4040,14 +4051,16 @@
       updateCount();
       return;
     }
+    // 넣을 때는 화면 주변만, 뺄 때는 화면에서 꽤 멀어졌을 때만(지도를 이리저리 끌 때 넣고 빼기가 반복되는 걸 줄임)
     const bounds = map.getBounds().pad(0.22);
+    const keep = map.getBounds().pad(1.2);
     const add = [];
     const remove = [];
     itsMarkerById.forEach(marker => {
-      const visible = bounds.contains(marker.getLatLng());
+      const ll = marker.getLatLng();
       const onMap = cctvLayer.hasLayer(marker);
-      if (visible && !onMap) add.push(marker);
-      else if (!visible && onMap) remove.push(marker);
+      if (!onMap && bounds.contains(ll)) add.push(marker);
+      else if (onMap && !keep.contains(ll)) remove.push(marker);
     });
     if (remove.length) cctvLayer.removeLayers(remove);
     if (add.length) cctvLayer.addLayers(add);
@@ -4130,8 +4143,10 @@
     const remove = [];
     const itsIds = shownItsKtictIds();
     dedupHidden.supp = 0;
+    const keepSupp = map.getBounds().pad(1.2);
     itsSupplementData.forEach(c => {
-      if (!bounds.contains([c.lat, c.lng])) return;
+      const shown = itsSupplementMarkerById.has(c.id);
+      if (!(shown ? keepSupp : bounds).contains([c.lat, c.lng])) return;
       const kid = kidOf(c);
       if (kid && itsIds.has(kid)) { dedupHidden.supp++; return; }   // ITS에 같은 카메라가 있음
       wanted.add(c.id);
@@ -4456,7 +4471,8 @@
       updateCount();
     }
   }
-  const uticMarkerById = new Map();
+  const uticMarkerById = new Map();   // 지금 지도에 올라가 있는 UTIC 마커
+  const uticMarkerPool = new Map();   // 만들어 둔 마커(다시 쓰기용)
 
   function renderUticMarkersInView() {
     if (!uticOn || map.getZoom() < UTIC_MIN_ZOOM || !uticData.length) {
@@ -4466,6 +4482,8 @@
       return;
     }
     const bounds = map.getBounds().pad(0.20);
+    const keepB = map.getBounds().pad(1.2);
+    const kS = keepB.getSouth(), kN = keepB.getNorth(), kW = keepB.getWest(), kE = keepB.getEast();
     const wanted = new Set();
     const add = [];
     const remove = [];
@@ -4474,20 +4492,24 @@
       itsSupplementData.forEach(row => { if (itsSupplementMarkerById.has(row.id)) { const k = kidOf(row); if (k) shownIds.add(k); } });
     }
     dedupHidden.utic = 0;
+    const bS = bounds.getSouth(), bN = bounds.getNorth(), bW = bounds.getWest(), bE = bounds.getEast();
     uticData.forEach(c => {
       const lat = Number(c.lat), lng = Number(c.lng);
-      if (lat < bounds.getSouth() || lat > bounds.getNorth() || lng < bounds.getWest() || lng > bounds.getEast()) return;
+      if (lat < kS || lat > kN || lng < kW || lng > kE) return;
       const kid = shownIds.size ? kidOf(c) : '';
       if (kid && shownIds.has(kid)) { dedupHidden.utic++; return; }   // ITS·보완에 같은 카메라가 있음
       const id = String(c.id || `${c.name}:${c.lat}:${c.lng}`);
+      const near = lat >= bS && lat <= bN && lng >= bW && lng <= bE;
+      if (uticMarkerById.has(id)) { wanted.add(id); return; }   // 이미 표시 중이면 화면에서 꽤 멀어질 때까지 유지
+      if (!near) return;
       wanted.add(id);
-      if (!uticMarkerById.has(id)) {
-        const marker = makeCctvMarker(c, 'UTIC');
-        if (marker) {
-          uticMarkerById.set(id, marker);
-          add.push(marker);
-        }
+      // 한 번 만든 마커는 다시 쓰고(만들 때 비용이 큼), 정보가 바뀌면 새로 만든다
+      let marker = uticMarkerPool.get(id);
+      if (!marker || marker.__src !== c) {
+        marker = makeCctvMarker(c, 'UTIC');
+        if (marker) { marker.__src = c; uticMarkerPool.set(id, marker); }
       }
+      if (marker) { uticMarkerById.set(id, marker); add.push(marker); }
     });
     uticMarkerById.forEach((marker, id) => {
       if (!wanted.has(id)) {
@@ -4726,6 +4748,7 @@
       if (marker) {
         uticCctvLayer.removeLayer(marker);
         uticMarkerById.delete(id);
+        uticMarkerPool.delete(id);
       }
       closeCam();
       updateCount();
@@ -4777,14 +4800,16 @@
   });
 
   let cctvMoveTimer = null;
+  map.on('movestart zoomstart', () => { clearTimeout(cctvMoveTimer); itsLoadSequence++; map.getContainer().classList.add('map-moving'); });   // 다시 끌기 시작하면 남은 구역 받기는 멈췄다가 놓은 뒤 이어서
   map.on('moveend zoomend', () => {
+    map.getContainer().classList.remove('map-moving');
     clearTimeout(cctvMoveTimer);
     // 지도 애니메이션이 끝난 뒤 한 번만 화면 내 마커를 갱신한다.
     cctvMoveTimer = setTimeout(() => {
       if (cctvOn) loadCctvInView();
       renderItsSupplementInView();
       if (uticOn) renderUticMarkersInView();
-    }, 220);
+    }, map.getZoom() < 11 ? 350 : 220);   // 넓게 볼 때는 조금 더 기다렸다가(이어서 끄는 중이면 건너뜀)
   });
 
   const listPanel = document.getElementById('listPanel');
