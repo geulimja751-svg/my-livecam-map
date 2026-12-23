@@ -2072,6 +2072,35 @@
   // URL 종류 판별: HLS와 일반 동영상 파일은 video로, 일반 웹페이지는 iframe으로 표시한다.
   // ITS(국토부) 영상 주소는 http로 내려오는데, https 사이트에서 http는 브라우저가 막는다(Mixed Content).
   // 같은 주소를 https로 바꾸면 playlist.m3u8로 이어지므로 HLS로 재생한다.
+  /* ITS 영상 주소에는 시간이 지나면 만료되는 인증값이 들어 있다(만료되면 401).
+     재생이 실패하면 그 카메라 주변만 ITS에 다시 물어 최신 주소를 받아 한 번 더 튼다(API 1회). */
+  const ktictFresh = new Map();           // 카메라 번호 → {url, at}
+  const KTICT_FRESH_MS = 60 * 60 * 1000;
+  function ktictIdOf(url) { const m = String(url || '').match(/^https?:\/\/cctvsec\.ktict\.co\.kr\/(\d+)\//i); return m ? m[1] : null; }
+  function freshKtictFor(url) {
+    const id = ktictIdOf(url), f = id && ktictFresh.get(id);
+    return f && Date.now() - f.at < KTICT_FRESH_MS ? f.url : null;
+  }
+  async function fetchFreshKtict(c) {
+    const id = ktictIdOf(c.cctvurl);
+    const lat = Number(c.lat), lng = Number(c.lng);
+    if (!id || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const d = 0.03;
+    const p = new URLSearchParams({ apiKey: ITS_API_KEY, type: 'all', cctvType: '1',
+      minX: lng - d, maxX: lng + d, minY: lat - d, maxY: lat + d, getType: 'json' });
+    const res = await fetch(`${ITS_ENDPOINT}?${p}`);
+    const text = await res.text();
+    if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) { const e = new Error('ITS API 할당량 초과'); e.quota = true; throw e; }
+    let data = null; try { data = JSON.parse(text); } catch (_) {}
+    let list = data?.response?.data || [];
+    if (!Array.isArray(list)) list = [list];
+    const hit = list.find(x => ktictIdOf(x.cctvurl) === id)
+      || list.find(x => x.cctvname && x.cctvname === c.cctvname);
+    if (!hit) return null;
+    const url = normalizeKtictUrl(hit.cctvurl);
+    ktictFresh.set(id, { url, at: Date.now() });
+    return url;
+  }
   function normalizeKtictUrl(value) {
     return /^http:\/\/cctvsec\.ktict\.co\.kr\//i.test(value) ? value.replace(/^http:/i, 'https:') : value;
   }
@@ -3851,7 +3880,7 @@
     try {
       // UTIC는 utic_cctv Firestore 문서의 url 필드를 그대로 사용한다.
       // .m3u8은 HLS 플레이어, .mp4 등은 브라우저 기본 비디오 플레이어로 구분한다.
-      const originalStreamUrl = normalizeKtictUrl(String(c.cctvurl || '').trim());
+      const originalStreamUrl = freshKtictFor(c.cctvurl) || normalizeKtictUrl(String(c.cctvurl || '').trim());
       const workerPlaybackUrl = getAutoWorkerPlaybackUrl(originalStreamUrl);
       let streamUrl = workerPlaybackUrl || originalStreamUrl;
       const corsFallbackUrl = getHlsCorsFallbackUrl(originalStreamUrl);
@@ -3902,8 +3931,21 @@
         corsFallbackUrl,
         state,
         () => playSeq === cctvPlaybackSequence,
-        (message) => {
+        async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
+          // ITS 주소는 인증값이 만료됐을 수 있으니 최신 주소를 받아 한 번만 다시 시도
+          if (ktictIdOf(c.cctvurl) && !c.__ktictRetried) {
+            videoWrap.innerHTML = '<div class="video-state"><div class="spin"></div><div>영상 주소가 만료돼 새 주소를 받는 중…</div></div>';
+            try {
+              const fresh = await fetchFreshKtict(c);
+              if (playSeq !== cctvPlaybackSequence) return;
+              if (fresh) { openCctv({ ...c, cctvurl: fresh, __ktictRetried: true }, marker); return; }
+              message = 'ITS 목록에서 이 카메라를 찾지 못했어요';
+            } catch (e) {
+              if (playSeq !== cctvPlaybackSequence) return;
+              message = e.quota ? '영상 주소가 만료됐는데, ITS API 할당량이 초과돼 새 주소를 받지 못했어요' : '새 주소를 받지 못했어요: ' + e.message;
+            }
+          }
           videoWrap.innerHTML = '<div class="video-state">HLS 영상 재생에 실패했습니다.<br><small>' + String(message || '알 수 없는 오류').replace(/[<>]/g, '') + '</small></div>';
         }
       );
