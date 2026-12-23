@@ -1137,7 +1137,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-06-f";
+const APP_VERSION = "2026-12-23-a";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1378,7 +1378,7 @@ function renderNavSettings(){
     i.autocomplete = "off"; i.autocapitalize = "off"; i.spellcheck = false;
     box.append(l, i); return i;
   };
-  const h = document.createElement("h4"); h.textContent = "API 키 (이 기기에만 저장)"; box.appendChild(h);
+  const h = document.createElement("h4"); h.textContent = "API 키 (Firebase에 자동 저장 — 다른 기기에서도 유지)"; box.appendChild(h);
   const kT = mk("T맵 앱키 (SK Open API)", nav.keys.tmap, "password");
   const kNI = mk("네이버 Client ID (API Key ID)", nav.keys.naverId, "password");
   const kNK = mk("네이버 Client Secret (API Key)", nav.keys.naverKey, "password");
@@ -1398,8 +1398,18 @@ function renderNavSettings(){
   const row = document.createElement("div"); row.className = "btns";
   const ok = document.createElement("button"); ok.className = "on"; ok.textContent = "저장";
   ok.onclick = () => {
-    nav.keys = {...nav.keys, tmap:kT.value.trim(), naverId:kNI.value.trim(), naverKey:kNK.value.trim(), kakao:kK.value.trim()};   // its 키는 유지
-    nav.proxy = kP.value.trim();
+    const next = {tmap:kT.value.trim(), naverId:kNI.value.trim(), naverKey:kNK.value.trim(), kakao:kK.value.trim()};
+    const names = {tmap:"T맵", naverId:"네이버 ID", naverKey:"네이버 Secret", kakao:"카카오"};
+    const cleared = Object.keys(next).filter(k => !next[k] && nav.keys[k]);
+    if (cleared.length) {
+      const del = confirm("이 키가 빈칸이에요: " + cleared.map(k => names[k]).join(", ") + "\n\n[확인] 비운 키를 삭제하고 저장\n[취소] 원래 키는 그대로 두고 나머지만 저장");
+      cleared.forEach(k => {
+        if (del) { nav.keyDel = {...(nav.keyDel || {}), [k]: Date.now()}; }
+        else next[k] = nav.keys[k];
+      });
+    }
+    nav.keys = {...nav.keys, ...next};   // its 키는 유지
+    nav.proxy = kP.value.trim() || nav.proxy || "";   // 빈칸이면 기존 워커 주소 유지
     state.routes.forEach(rt => { const f = fields[rt.id]; nav.routes[rt.id] = {o:f.o.value.trim(), d:f.d.value.trim(), v:f.ta.value.trim()}; });
     saveNav();
     box.style.display = "none";
@@ -1507,9 +1517,9 @@ $("bIts").onclick = () => {
   $("itsModal").classList.add("show");
 };
 function saveIts(){
-  nav.keys.its = $("itsKey").value.trim();
+  nav.keys.its = $("itsKey").value.trim() || nav.keys.its || DEFAULT_ITS_KEY;
   nav.bbox = $("itsBox").value.trim() || DEFAULT_BBOX;
-  nav.proxy = $("itsProxy").value.trim();
+  nav.proxy = $("itsProxy").value.trim() || nav.proxy || "";
   saveNav();
 }
 $("itsNo").onclick = () => $("itsModal").classList.remove("show");
@@ -1985,9 +1995,30 @@ const sync = { ok:false, user:true, db:null, ref:null, timer:null, busy:false, s
 function syncMeta(){ try { return JSON.parse(localStorage.getItem(SYNC_META)) || {at:0}; } catch(e){ return {at:0}; } }
 function setSyncMeta(m){ try { localStorage.setItem(SYNC_META, JSON.stringify(m)); } catch(e){} }
 function markLocalChange(){
+  // 페이지를 연 직후(서버에서 아직 못 불러온 상태)의 자동 저장이 서버의 키를 빈 값으로 덮지 않게,
+  // 첫 불러오기가 끝난 뒤의 변경만 "최신"으로 친다.
+  if (!sync.pulled) { sync.dirty = true; return; }
   setSyncMeta({...syncMeta(), at: Date.now()});
   if (sync.ok) { clearTimeout(sync.timer); sync.timer = setTimeout(pushSync, 2500); }
 }
+const KEY_FIELDS = ["tmap", "naverId", "naverKey", "kakao", "its"];
+// 서버 nav와 이 기기 nav를 합친다: 키·워커 주소·경로는 비어 있지 않은 쪽을 살린다(일부러 지운 키만 예외).
+function mergeNav(localNav, remoteNav){
+  const out = {...(remoteNav || {}), ...localNav};
+  const lk = (localNav && localNav.keys) || {}, rk = (remoteNav && remoteNav.keys) || {};
+  const del = (localNav && localNav.keyDel) || {};
+  out.keys = {...rk, ...lk};
+  KEY_FIELDS.forEach(k => { if (!lk[k] && rk[k] && !del[k]) out.keys[k] = rk[k]; });
+  if (!out.proxy && remoteNav && remoteNav.proxy) out.proxy = remoteNav.proxy;
+  out.routes = {...((remoteNav && remoteNav.routes) || {})};
+  Object.entries((localNav && localNav.routes) || {}).forEach(([id, r]) => {
+    if (r && (r.o || r.d || r.v)) out.routes[id] = r;
+  });
+  out.geo = {...((remoteNav && remoteNav.geo) || {}), ...((localNav && localNav.geo) || {})};
+  delete out.keyDel;
+  return out;
+}
+function navHasKeys(n){ return !!(n && n.keys && KEY_FIELDS.some(k => k !== "its" && n.keys[k])); }
 
 // 기존 저장 함수에 "바뀌었음" 표시를 덧붙인다(호출하는 쪽 코드는 그대로).
 const _persist = persist, _saveNav = saveNav, _saveHist = saveHist;
@@ -2029,6 +2060,7 @@ function explainFirebaseError(e){
   return (e && e.message) || String(e);
 }
 
+function isOffline(e){ return e && (e.code === "unavailable" || /offline|unavailable|network/i.test(e.message || "")); }
 function isDenied(e){ return e && (e.code === "permission-denied" || /permission/i.test(e.message || "")); }
 
 // 이전 위치(livecam·utic_cctv 등)에 남은 출퇴근 문서를 commute 로 옮기고 원래 것은 지운다.
@@ -2051,9 +2083,24 @@ async function pushSync(){
   sync.busy = true;
   try {
     const at = syncMeta().at || Date.now();
+    // 서버에 있는 키를 빈 값으로 덮어쓰지 않도록 먼저 읽어서 합친다.
+    let remoteNav = null, remoteBackup = null;
+    const cur = await sync.ref.get({source: "server"});   // 못 읽으면(오프라인 등) 저장하지 않고 다음에 다시 시도
+    if (cur.exists) {
+      const d = cur.data() || {};
+      try { remoteNav = JSON.parse(d.nav || "null"); } catch(e){}
+      try { remoteBackup = JSON.parse(d.navBackup || "null"); } catch(e){}
+    }
+    const merged = mergeNav(nav, remoteNav);
+    if (JSON.stringify(merged.keys) !== JSON.stringify(nav.keys) || merged.proxy !== nav.proxy) {
+      Object.assign(nav, merged); delete nav.keyDel; _saveNav();
+    } else if (nav.keyDel) { delete nav.keyDel; _saveNav(); }
+    // 키가 들어 있는 마지막 설정은 따로 백업해 둔다(빈 설정으로는 덮지 않음).
+    const backup = navHasKeys(merged) ? merged : remoteBackup;
     await sync.ref.set({
       state: JSON.stringify(state),
-      nav: JSON.stringify(nav),
+      nav: JSON.stringify(merged),
+      navBackup: backup ? JSON.stringify(backup) : null,
       hist: JSON.stringify(hist.slice(-HIST_MAX)),
       updatedAt: at,
       device: /iPhone|Android/i.test(navigator.userAgent) ? "mobile" : "desktop",
@@ -2062,6 +2109,7 @@ async function pushSync(){
   } catch(e){
     sync.status = "err";
     console.warn("[동기화] 저장 실패", e);
+    if (isOffline(e)) { clearTimeout(sync.timer); sync.timer = setTimeout(pushSync, 8000); return; }
     const msg = explainFirebaseError(e);
     if (msg && !sync.warned) { sync.warned = true; alert("Firebase 저장 실패: " + msg); }
   } finally {
@@ -2074,17 +2122,39 @@ async function pushSync(){
 async function pullSync(){
   if (!sync.ok || !sync.ref) return;
   let snap;
-  try { snap = await sync.ref.get(); }
+  try { snap = await sync.ref.get({source: "server"}); }
   catch(e){
     sync.status = "err"; renderSyncUi();
+    if (isOffline(e)) {
+      // 연결이 잠깐 안 될 때는 알림 없이 몇 번 다시 시도한다(그동안 서버는 절대 덮어쓰지 않음).
+      sync.retry = (sync.retry || 0) + 1;
+      if (sync.retry <= 5) setTimeout(pullSync, 2000 * sync.retry);
+      return;
+    }
     const msg = explainFirebaseError(e);
     if (msg) alert("Firebase 불러오기 실패: " + msg);
     return;
   }
+  sync.retry = 0;
   const local = syncMeta();
   let r = snap.exists ? snap.data() : await migrateOldLocation();
-  if (!r) { await pushSync(); return; }
-  r = r || {};
+  const finishFirstPull = () => {
+    if (sync.pulled) return;
+    sync.pulled = true;
+    if (sync.dirty) { sync.dirty = false; markLocalChange(); }
+  };
+  if (!r) { finishFirstPull(); await pushSync(); return; }
+  r = {...r};
+  // 서버 설정에 키가 비어 있으면 백업본에서 키를 되살린다.
+  try {
+    const rn = JSON.parse(r.nav || "null"), bk = JSON.parse(r.navBackup || "null");
+    if (bk && !navHasKeys(rn)) r.nav = JSON.stringify(mergeNav(rn || {}, bk));
+  } catch(e){}
+  // 이 기기에 키가 있는데 서버 쪽이 비어 있는 키는 이 기기 것을 살린다.
+  try {
+    const rn = JSON.parse(r.nav || "null");
+    if (rn) r.nav = JSON.stringify(mergeNav(rn, nav));
+  } catch(e){}
   let remoteHist = [];
   try { remoteHist = JSON.parse(r.hist || "[]"); } catch(e){}
   const merged = mergeHist(hist, remoteHist);
@@ -2105,8 +2175,10 @@ async function pullSync(){
     hist = merged;
   } else {
     if (histChanged) { hist = merged; _saveHist(hist); }
+    finishFirstPull();
     if ((local.at || 0) > (r.updatedAt || 0) || histChanged) await pushSync();
   }
+  finishFirstPull();
   sessionStorage.removeItem("syncReloaded");
   sync.status = ""; renderSyncUi();
 }
@@ -2116,6 +2188,7 @@ function initSync(){
   try {
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     sync.db = firebase.firestore();
+    try { sync.db.settings({experimentalAutoDetectLongPolling: true, merge: true}); } catch(e){}
     sync.ref = sync.db.collection(SYNC_COLLECTION).doc(SYNC_DOC);
     sync.ok = true;
   } catch(e){ console.warn("[동기화] 초기화 실패", e); sync.ok = false; renderSyncUi(); return; }
