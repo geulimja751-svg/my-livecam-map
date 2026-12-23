@@ -3414,8 +3414,43 @@
   // HLS 재생 순서: Safari/iOS는 네이티브 HLS 우선, Chrome/Whale 등은 HLS.js.
   // KBS :12903 기상 CCTV는 원본 직접 연결 → 반복 실패 시 Worker 폴백.
   // KHOA 해무관측소는 원본을 먼저 시도하고 실패할 때만 Worker로 한 번 전환한다.
+  // KBS 재난 CCTV(워커 /kbs/) 열리는 시간을 단계별로 재서 패널 source 줄과 콘솔에 보여 준다.
+  function trackKbsOpenTiming(video, url, hlsRef) {
+    if (!/\/kbs\/\d+\.m3u8/.test(String(url || ''))) return;
+    const t0 = performance.now();
+    const out = {};
+    const sec = ms => (ms / 1000).toFixed(1);
+    const serverSteps = () => {
+      try {
+        const e = performance.getEntriesByType('resource').reverse().find(x => /\/kbs\/\d+\.m3u8/.test(x.name) && x.startTime >= t0 - 50);
+        if (!e) return '';
+        const st = (e.serverTiming || []).filter(x => x.name !== 'total');
+        const names = { popup: '팝업', token: '토큰', playlist: '목록' };
+        return st.map(x => `${names[x.name] || x.name} ${sec(x.duration)}${x.description ? '(' + (x.description === 'api' || x.description === 'fetch' ? '새로' : '저장') + ')' : ''}`).join(' · ');
+      } catch (_) { return ''; }
+    };
+    const onFrag = (_, d) => {
+      if (out.frag) return;
+      out.frag = performance.now() - t0;
+      out.kb = Math.round(((d && d.frag && d.frag.stats && d.frag.stats.total) || 0) / 1024);
+    };
+    const attach = () => { const h = hlsRef(); if (h && !h.__kbsTiming) { h.__kbsTiming = true; h.on(Hls.Events.MANIFEST_PARSED, () => { out.manifest = performance.now() - t0; }); h.on(Hls.Events.FRAG_LOADED, onFrag); } };
+    attach(); setTimeout(attach, 0);
+    video.addEventListener('playing', () => {
+      const total = performance.now() - t0;
+      const steps = serverSteps();
+      const text = `KBS 열기 ${sec(total)}초` + (steps ? ` — 워커: ${steps}` : '')
+        + (out.manifest ? ` · 목록 도착 ${sec(out.manifest)}` : '')
+        + (out.frag ? ` · 첫 조각 ${sec(out.frag)}${out.kb ? ` (${out.kb}KB)` : ''}` : '');
+      console.log('[KBS 속도]', text);
+      const src = document.getElementById('panelSrc');
+      if (src && !/KBS 열기/.test(src.textContent)) src.textContent += ' · ' + text;
+    }, { once: true });
+  }
+
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
+    trackKbsOpenTiming(video, primaryUrl, () => activeHls);
     const onReady = () => {
       if (!isCurrentSafe()) return;
       state?.remove();
