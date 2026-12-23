@@ -1014,7 +1014,11 @@ function moveTo(id, idx){
 $("bCopy").onclick = () => {
   const otherDir = state.dir === "go" ? "back" : "go";
   const other = state.sets[state.route + "-" + otherDir];
-  cur().cams = other.cams.slice().reverse().map(c => ({id:newId(), name:c.name, url:c.url}));
+  cur().cams = other.cams.slice().reverse().map(c => {
+    const n = {id:newId(), name:c.name, url:c.url};
+    ["pos", "lat", "lng", "posSrc"].forEach(k => { if (c[k] != null) n[k] = c[k]; });   // 위치도 같이(속도 배지용)
+    return n;
+  });
   cur().cols = other.cols;
   persist(); renderSet();
 };
@@ -1147,7 +1151,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-23-c";
+const APP_VERSION = "2026-12-23-d";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -2085,7 +2089,34 @@ function renderDepart(){
 }
 
 /* ---------- CCTV 구간 속도 배지 ---------- */
+/* 같은 카메라(같은 ITS·UTIS 코드나 같은 주소)는 출근·퇴근·다른 코스 어디에 있든 위치를 같이 쓴다.
+   예전에 역순 복사로 만든 퇴근 목록은 위치가 빠져 있어서 속도 배지가 안 떴다. */
+function camKey(c){ return utisCode(c.url) || ktictId(c.url) || String(c.url || "").split("?")[0]; }
+function shareCamCoords(){
+  const known = {};
+  Object.values(state.sets).forEach(set => set.cams.forEach(c => {
+    if (Number.isFinite(c.lat) && Number.isFinite(c.lng)) {
+      const k = camKey(c);
+      // 직접 넣은 위치를 자동 위치보다 우선
+      if (k && (!known[k] || (c.pos && !known[k].pos))) known[k] = c;
+    }
+  }));
+  let n = 0;
+  Object.values(state.sets).forEach(set => set.cams.forEach(c => {
+    const src = known[camKey(c)];
+    if (!src || src === c || c.noAuto) return;
+    if (Number.isFinite(c.lat) && (c.pos || !src.pos)) return;   // 이미 있으면 그대로(직접 넣은 쪽이 있으면 그걸로 맞춤)
+    if (c.lat === src.lat && c.lng === src.lng) return;
+    c.lat = src.lat; c.lng = src.lng;
+    if (src.pos) c.pos = src.pos; else delete c.pos;
+    if (src.posSrc) c.posSrc = src.posSrc; else delete c.posSrc;
+    n++;
+  }));
+  if (n) persist();
+  return n;
+}
 function renderSpeedBadges(){
+  shareCamCoords();
   const d = dash[state.dir];
   const r = d && d.res && d.res[state.route];
   const segs = r && r.segs;
