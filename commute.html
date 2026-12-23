@@ -1066,7 +1066,7 @@ function openModal(id){
   $("eName").value = c.name;
   $("eUrl").value = c.url;
   $("ePos").value = c.pos || (Number.isFinite(c.lat) ? `${c.lat},${c.lng}` : "");
-  $("ePosMsg").textContent = Number.isFinite(c.lat) ? `현재 좌표 ${(+c.lat).toFixed(5)}, ${(+c.lng).toFixed(5)}` : "";
+  $("ePosMsg").textContent = Number.isFinite(c.lat) ? `현재 좌표 ${(+c.lat).toFixed(5)}, ${(+c.lng).toFixed(5)}` + (c.posSrc && !c.pos ? ` · 자동: ${c.posSrc} (틀리면 위치 칸에 직접 넣어 주세요)` : "") : "";
   $("editModal").classList.add("show");
   $("eName").focus();
 }
@@ -1077,11 +1077,11 @@ $("editModal").onclick = e => { if (e.target.id === "editModal") closeModal(); }
 // 위치 칸: 좌표면 바로, 장소 이름이면 T맵으로 좌표를 찾는다. 실패해도 카메라 저장은 그대로 한다.
 async function applyCamPos(c, text){
   text = (text || "").trim();
-  if (!text) { delete c.pos; delete c.lat; delete c.lng; return; }
+  if (!text) { if (c.posSrc || Number.isFinite(c.lat)) c.noAuto = true; delete c.pos; delete c.lat; delete c.lng; delete c.posSrc; return; }
   if (text === c.pos && Number.isFinite(c.lat)) return;
   try {
     const g = await geocode(text);
-    c.pos = text; c.lat = g.lat; c.lng = g.lng;
+    c.pos = text; c.lat = g.lat; c.lng = g.lng; delete c.posSrc;
   } catch(e){ alert("위치를 찾지 못했어요: " + e.message + "\n(카메라는 저장됐어요. '위도,경도' 형식으로 넣어도 돼요)"); }
   persist();
   if (typeof renderSpeedBadges === "function") renderSpeedBadges();
@@ -1147,7 +1147,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-23-b";
+const APP_VERSION = "2026-12-23-c";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1594,6 +1594,76 @@ function refreshKtict(force){
     } finally { freshBusy = null; updateItsStatus(); }
   })();
   return freshBusy;
+}
+
+
+/* ---------- 울산 UTIS 카메라 위치 자동 채우기 (구간 속도 배지용) ----------
+ * ITS 카메라는 ITS 목록에 좌표가 있어 자동으로 채워지지만, 울산시 UTIS(webcctv.its.ulsan.kr) 카메라는 좌표가 없다.
+ * 1) 메인 지도의 UTIC 목록(Firestore utic_cctv)에서 같은 카메라 코드(B0009 등)가 들어간 주소를 찾아 좌표를 쓰고
+ * 2) 없으면 울산 일대에서 이름이 똑같은 카메라가 하나뿐일 때 그 좌표를,
+ * 3) 그래도 없으면 T맵 장소 검색("울산 + 카메라 이름")으로 대략적인 위치를 쓴다(교차로 이름일 때 잘 맞음).
+ * 사용자가 위치 칸에 직접 넣은 값은 건드리지 않는다. 경로에서 150m 넘게 떨어지면 배지는 어차피 안 뜬다. */
+const UTIS_RE = /webcctv\.its\.ulsan\.kr[^/]*\/[^/]+\/live\/([A-Z]\d{3,5})(?:_\d+)?\//i;
+const UTIS_MISS_KEY = "cctvMultiview.utisMiss.v1";
+const utisCode = url => { const m = String(url || "").match(UTIS_RE); return m ? m[1].toUpperCase() : null; };
+const normName = t => String(t || "").replace(/\s+|[()\[\]·._-]/g, "").replace(/^울산(광역시)?/, "").toLowerCase();
+const inUlsan = (la, lo) => la > 35.25 && la < 35.85 && lo > 128.9 && lo < 129.55;
+let utisBusy = null;
+async function fillUtisCoords(){
+  if (utisBusy) return utisBusy;
+  const targets = [];
+  Object.values(state.sets).forEach(set => set.cams.forEach(c => {
+    if (!Number.isFinite(c.lat) && !c.pos && !c.noAuto && utisCode(c.url)) targets.push(c);
+  }));
+  if (!targets.length) return;
+  let miss = {};
+  try { miss = JSON.parse(localStorage.getItem(UTIS_MISS_KEY)) || {}; } catch(e){}
+  const WEEK = 7 * 864e5;
+  const todo = targets.filter(c => !(miss[c.url] && Date.now() - miss[c.url] < WEEK));
+  if (!todo.length) return;
+  utisBusy = (async () => {
+    let filled = 0;
+    const byCode = {}, byName = {};
+    // 1·2단계: UTIC 목록
+    try {
+      if (sync.db) {
+        const col = sync.db.collection("utic_cctv");
+        const meta = (await col.doc("meta").get()).data() || {};
+        const n = Number(meta.chunkCount || 0);
+        const snaps = await Promise.all(Array.from({length:n}, (_, i) => col.doc("chunk_" + String(i + 1).padStart(3, "0")).get()));
+        snaps.forEach(sn => ((sn.exists && sn.data().items) || []).forEach(it => {
+          const la = +(it.lat ?? it.originalLat), lo = +(it.lng ?? it.originalLng);
+          if (!Number.isFinite(la) || !Number.isFinite(lo) || !inUlsan(la, lo)) return;
+          const urls = [it.url, it.originalUrl, it.cctvurl, it.streamUrl, it.videoUrl].filter(Boolean).join(" ");
+          (urls.match(/[A-Z]\d{4}/g) || []).forEach(code => { if (!byCode[code]) byCode[code] = {lat:la, lng:lo}; });
+          const k = normName(it.name ?? it.originalName);
+          if (k) (byName[k] = byName[k] || []).push({lat:la, lng:lo});
+        }));
+      }
+    } catch(e){ console.warn("[UTIS 위치] UTIC 목록을 못 읽었어요", e); }
+    for (const c of todo) {
+      const code = utisCode(c.url);
+      let g = byCode[code], src = "UTIC 목록(코드 일치)";
+      if (!g) { const hits = byName[normName(c.name)]; if (hits && hits.length === 1) { g = hits[0]; src = "UTIC 목록(이름 일치)"; } }
+      // 3단계: 장소 검색
+      // 교차로·다리처럼 한 지점을 가리키는 이름일 때만(도로 이름·'집앞' 같은 건 엉뚱한 곳이 나올 수 있어 건너뜀)
+      const placeLike = /(교차로|사거리|삼거리|오거리|육거리|로터리|로타리|교|IC|JC|나들목|분기점|터널|육교|지하차도|고가|입구|역|광장)(\s*\d+)?$/i.test(String(c.name || "").replace(/\s*\(.*?\)\s*$/, "").trim())
+        && !/집|우리|회사/.test(c.name || "");
+      if (!g && nav.keys.tmap && c.name && placeLike) {
+        try {
+          const q = "울산 " + String(c.name).replace(/\s*\(.*?\)\s*$/, "").replace(/\s*\d+$/, "").replace(/_/g, " ").trim();
+          const r = await geocode(q);
+          if (r && inUlsan(r.lat, r.lng)) { g = r; src = "장소 검색(대략) · " + q; }
+        } catch(e){}
+      }
+      if (g) { c.lat = g.lat; c.lng = g.lng; c.posSrc = src; filled++; delete miss[c.url]; }
+      else miss[c.url] = Date.now();
+    }
+    try { localStorage.setItem(UTIS_MISS_KEY, JSON.stringify(miss)); } catch(e){}
+    if (filled) { persist(); renderSpeedBadges(); }
+    console.log(`[UTIS 위치] ${todo.length}개 중 ${filled}개 자동으로 채움`);
+  })().finally(() => { utisBusy = null; });
+  return utisBusy;
 }
 
 async function manualReload(id){
@@ -2306,6 +2376,7 @@ function initSync(){
   $("bSync").onclick = () => { sync.warned = false; markLocalChange(); pushSync(); };
 }
 initSync();
+setTimeout(() => { fillUtisCoords().catch(() => {}); }, 3000);
 
 /* ---------- 시작 ---------- */
 $("bSave").classList.toggle("on", !!state.saver);
