@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.19';
+const VERSION = '3.20';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -138,7 +138,8 @@ function makeCors(request, env) {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Range',
-    'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Server-Timing, X-KBS-Steps',
+    'Timing-Allow-Origin': '*',   // 브라우저 개발자 도구·Performance API에서 단계별 시간(Server-Timing)을 볼 수 있게
     'Vary': 'Origin',
   };
 }
@@ -1557,6 +1558,16 @@ async function handleStream(request, url, env, ctx, cors) {
 
 /* ───────────────────────── /hls ───────────────────────── */
 
+// 응답에 Server-Timing(워커가 원본에서 받아 오는 데 걸린 시간)을 붙인다. 영상 조각은 본문을 그대로 흘려보낸다.
+function withTiming(t0, response, name) {
+  try {
+    const h = new Headers(response.headers);
+    const prev = h.get('Server-Timing');
+    h.set('Server-Timing', (prev ? prev + ', ' : '') + `${name};dur=${Date.now() - t0}`);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers: h });
+  } catch (_) { return response; }
+}
+
 async function handleHls(request, url, env, cors) {
   if (!env.HLS_SECRET) {
     return json({
@@ -2003,7 +2014,7 @@ async function fetchKbsPopupState(cctvId, env, forceRefresh = false) {
 
   if (!forceRefresh) {
     const memState = memGet(stateKey);
-    if (memState && validateKbsApiUrl(memState.apiUrl, cctvId)) return memState;
+    if (memState && validateKbsApiUrl(memState.apiUrl, cctvId)) return { ...memState, __src: 'mem' };
   }
 
   if (!forceRefresh && env.STREAMS) {
@@ -2015,7 +2026,7 @@ async function fetchKbsPopupState(cctvId, env, forceRefresh = false) {
           const age = Math.max(0, Date.now() - Number(state.issuedAt || 0)) / 1000;
           const left = Math.max(60, KBS_API_STATE_TTL_SECONDS - age);
           memSet(stateKey, state, left);
-          return state;
+          return { ...state, __src: 'kv' };
         }
       }
     } catch (error) {
@@ -2077,7 +2088,7 @@ async function fetchKbsPopupState(cctvId, env, forceRefresh = false) {
     }
   }
 
-  return state;
+  return { ...state, __src: 'fetch' };
 }
 
 async function requestKbsHlsUrl(apiState) {
@@ -2090,6 +2101,7 @@ async function requestKbsHlsUrl(apiState) {
     'Origin': 'https://d.kbs.co.kr',
   };
   if (apiState.cookie) headers.Cookie = apiState.cookie;
+  delete headers.__src;
 
   const response = await fetchWithTimeout(apiState.apiUrl, {
     method: 'GET',
@@ -2111,11 +2123,18 @@ async function handleKbsCctv(request, url, env, cors, cctvId) {
     return json({ ok: false, error: 'GET only' }, 405, cors);
   }
 
+  // 단계별 소요 시간(Server-Timing 헤더로 내보내 개발자 도구에서 확인)
+  const tStart = Date.now();
+  const timing = [];
+  const mark = (name, t0, desc) => timing.push(`${name};dur=${Date.now() - t0}${desc ? `;desc="${desc}"` : ''}`);
+
   // 카메라 ID만 사용해 KBS 팝업에서 현재 cctvRequest 주소를 얻는다.
   // 구버전 HTML의 ?api= 값은 만료될 수 있으므로 인증 주소의 기준으로 사용하지 않는다.
   let apiState;
+  const tPopup = Date.now();
   try {
     apiState = await fetchKbsPopupState(cctvId, env, false);
+    mark('popup', tPopup, apiState.__src);
   } catch (error) {
     return json({
       ok: false,
@@ -2134,6 +2153,8 @@ async function handleKbsCctv(request, url, env, cors, cctvId) {
   // 4분짜리 HLS 토큰은 KV가 아닌 메모리에 둔다.
   // KV에 두면 카메라 1대만 계속 봐도 하루 360회 쓰기가 발생해 무료 한도(1,000회/일)를 금방 넘는다.
   latestUrlText = memGet(tokenCacheKey) || '';
+  const tToken = Date.now();
+  const tokenFromMem = !!latestUrlText;
 
   if (!latestUrlText) {
     let apiResult;
@@ -2171,6 +2192,7 @@ async function handleKbsCctv(request, url, env, cors, cctvId) {
     latestUrlText = apiResult.body;
     fetchedFromApi = true;
   }
+  mark('token', tToken, tokenFromMem ? 'mem' : 'api');
 
   // 일부 응답이 따옴표 또는 HTML entity로 감싸지는 경우만 정리한다.
   latestUrlText = latestUrlText
@@ -2224,12 +2246,17 @@ async function handleKbsCctv(request, url, env, cors, cctvId) {
     method: 'GET',
     headers: request.headers,
   });
+  const tHls = Date.now();
   const response = await handleHls(internalRequest, signedUrl, env, cors);
+  mark('playlist', tHls);
+  mark('total', tStart);
 
   const responseHeaders = new Headers(response.headers);
   responseHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   responseHeaders.set('Pragma', 'no-cache');
   responseHeaders.set('X-KBS-Credential-Refresh', 'cctvPopup-auto');
+  responseHeaders.set('Server-Timing', timing.join(', '));
+  responseHeaders.set('X-KBS-Steps', timing.map(t => t.replace(/;desc="([^"]*)"/, '($1)').replace(';dur=', ' ') + 'ms').join(' · '));
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -2608,12 +2635,13 @@ export default {
       }
 
       if (url.pathname === '/hls') {
-        return await handleHls(
+        const t0 = Date.now();
+        return withTiming(t0, await handleHls(
           request,
           url,
           env,
           cors
-        );
+        ), 'proxy');
       }
 
       const specialCctvMatch = url.pathname.match(/^\/special-cctv\/(\d+)\.m3u8$/);
