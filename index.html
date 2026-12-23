@@ -1039,6 +1039,10 @@
         <input type="checkbox" id="directCtrlToggle">
         직접 영상
       </label>
+      <label class="ctrl-label" id="cctvCtrlLabel" style="display:none" title="ITS·UTIC CCTV의 재생 컨트롤러 표시 (이 브라우저에 저장)">
+        <input type="checkbox" id="cctvCtrlToggle">
+        컨트롤러
+      </label>
       <label class="ctrl-label" id="soundLabel" title="켜 두면 다음에 여는 카메라도 소리가 나요 (이 브라우저에 저장)">
         <input type="checkbox" id="soundToggle">
         소리
@@ -2239,6 +2243,8 @@
     const youtubeLabel = document.getElementById('youtubeCtrlLabel');
     if (directLabel) directLabel.style.display = mode === 'direct' ? 'flex' : 'none';
     if (youtubeLabel) youtubeLabel.style.display = mode === 'youtube' ? 'flex' : 'none';
+    const cctvLabel = document.getElementById('cctvCtrlLabel');
+    if (cctvLabel) cctvLabel.style.display = mode === 'cctv' ? 'flex' : 'none';
   }
 
   // 직접 영상 / YouTube 컨트롤러 설정은 서로 다른 키로 localStorage에 저장한다.
@@ -2351,6 +2357,18 @@
   }
 
   const youtubeCtrlToggle = document.getElementById('youtubeCtrlToggle');
+
+  // ITS·UTIC CCTV 컨트롤러: 직접 영상과 따로 저장 (처음엔 PC 표시, 모바일 숨김)
+  const CCTV_CTRL_PREF_KEY = 'livecam-cctv-controls-v1';
+  const cctvCtrlToggle = document.getElementById('cctvCtrlToggle');
+  if (cctvCtrlToggle) {
+    cctvCtrlToggle.checked = readControllerPreference(CCTV_CTRL_PREF_KEY, !isMobilePlaybackViewport());
+    cctvCtrlToggle.addEventListener('change', e => {
+      saveControllerPreference(CCTV_CTRL_PREF_KEY, e.currentTarget.checked);
+      const v = document.getElementById('cctvVideo');
+      if (v) v.controls = e.currentTarget.checked;
+    });
+  }
 
   if (directCtrlToggle) {
     directCtrlToggle.checked = readControllerPreference(
@@ -4047,8 +4065,13 @@
     activeCctvForPanel = c;
     setLiveBadge(null);
     setPanelCacheInfo(null);
-    document.getElementById('videoFooter').style.display = 'none';
-    setControllerToggleMode('none');
+    // CCTV도 하단 바(컨트롤러·소리·새 탭)를 보여 준다
+    document.getElementById('videoFooter').style.display = 'flex';
+    setControllerToggleMode('cctv');
+    { const rb = document.getElementById('panelRefreshBtn'); if (rb) rb.style.display = 'none';
+      const yb = document.getElementById('openYtBtn'); if (yb) yb.style.display = 'none';
+      const ob = document.getElementById('openTabBtn'); if (ob) { ob.style.display = ''; ob.href = normalizeKtictUrl(String(c.cctvurl || '')) || '#'; }
+      const pv = document.getElementById('panelViewers'); if (pv) pv.textContent = ''; }
     document.getElementById('panelTitle').textContent = c.cctvname || 'CCTV';
     const delBtn = document.getElementById('panelDeleteBtn');
     if (delBtn) delBtn.style.display = 'none';
@@ -4107,7 +4130,7 @@
       videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline></video>';
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
-      video.controls = shouldShowNativeControls(streamType, true);
+      video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : shouldShowNativeControls(streamType, true);
       video.muted = !getSoundOn();
       video.playsInline = true;
 
