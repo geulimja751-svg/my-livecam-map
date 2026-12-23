@@ -942,6 +942,7 @@
         <button class="add-btn" id="uticBtn">📡 UTIC</button>
       </div>
       <button class="add-btn" id="addBtn">+ 추가</button>
+      <button class="add-btn" id="suppDedupBtn" title="ITS와 같은 영상인 ITS 보완 카메라를 보완 목록에서 지워요">🧹 중복 정리</button>
       <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
     </div>
   </div>
@@ -3916,6 +3917,98 @@
     updateCount();
     if (uticOn) renderUticMarkersInView();
   }
+
+  /* ===== ITS 보완 목록에서 ITS와 겹치는 카메라를 실제로 지우기 =====
+     보완 카메라가 있는 구역의 ITS 목록(저장본이 있으면 그걸, 없으면 구역당 1번 조회)과 카메라 번호를 비교해
+     같은 영상이면 보완 목록(Firestore its_supplement)에서 지운다. 지우기 전에 목록을 보여 주고 확인을 받으며,
+     지운 항목은 its_supplement/dedup_backup_<시각> 문서에 그대로 백업한다. */
+  async function runSuppDedup() {
+    const btn = document.getElementById('suppDedupBtn');
+    const label = btn ? btn.textContent : '';
+    const setLabel = t => { if (btn) btn.textContent = t; };
+    if (btn) btn.disabled = true;
+    try {
+      setLabel('🧹 보완 목록 읽는 중…');
+      const col = db.collection('its_supplement');
+      const meta = (await col.doc('meta').get()).data() || {};
+      const n = Number(meta.chunkCount || 0);
+      if (!n) throw new Error('its_supplement/meta 의 chunkCount 가 없어요');
+      const chunks = [];
+      for (let i = 1; i <= n; i++) {
+        const id = `chunk_${String(i).padStart(3, '0')}`;
+        const snap = await col.doc(id).get();
+        if (snap.exists) chunks.push({ id, items: (snap.data() || {}).items || [] });
+      }
+      const all = [];
+      chunks.forEach(ch => ch.items.forEach(it => all.push({ ch, it })));
+
+      // 보완 카메라가 있는 ITS 구역만 확인
+      const cells = new Map();
+      all.forEach(({ it }) => {
+        const lat = Number(it.lat), lng = Number(it.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !ktictIdOf(it.url)) return;
+        const x = Math.floor(lng / CCTV_GRID_DEG), y = Math.floor(lat / CCTV_GRID_DEG);
+        cells.set(itsCellKey(x, y), [x, y]);
+      });
+      const itsName = new Map();   // 카메라 번호 → ITS 이름
+      let checked = 0, skipped = 0, quota = false;
+      for (const [key, [x, y]] of cells) {
+        setLabel(`🧹 ITS 비교 중 ${++checked}/${cells.size}`);
+        let list = readItsCellStore(key)?.list;
+        if (!list && !quota && Date.now() >= itsBlockedUntil) {
+          try {
+            const b = L.latLngBounds([y * CCTV_GRID_DEG, x * CCTV_GRID_DEG], [(y + 1) * CCTV_GRID_DEG, (x + 1) * CCTV_GRID_DEG]);
+            const res = await fetch(itsUrl(b));
+            const text = await res.text();
+            if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) quota = true;
+            else {
+              const resp = JSON.parse(text)?.response;
+              let l = resp?.data;
+              if (l == null && Number(resp?.datacount) === 0) l = [];
+              if (l && !Array.isArray(l)) l = [l];
+              if (Array.isArray(l)) { list = l; writeItsCellStore(key, l); rememberKtictList(l); }
+            }
+          } catch (_) {}
+        }
+        if (!list) { skipped++; continue; }
+        list.forEach(c => { const id = ktictIdOf(c.cctvurl); if (id) itsName.set(id, c.cctvname || ''); });
+      }
+
+      const dups = all.filter(({ it }) => { const id = ktictIdOf(it.url); return id && itsName.has(id); });
+      const note = skipped ? `\n\n※ ${skipped}개 구역은 ${quota ? 'ITS 할당량 초과로' : 'ITS 목록을 못 받아'} 확인하지 못했어요. 나중에 다시 하면 나머지도 정리돼요.` : '';
+      if (!dups.length) { alert('ITS와 겹치는 보완 카메라가 없어요.' + note); return; }
+      const lines = dups.slice(0, 15).map(({ it }) => `· ${it.name || '(이름 없음)'}  →  ITS: ${itsName.get(ktictIdOf(it.url)) || '?'}`).join('\n');
+      const ok = confirm(`ITS와 같은 영상인 보완 카메라 ${dups.length}개를 보완 목록에서 지울까요? (전체 보완 ${all.length}개)\n\n${lines}${dups.length > 15 ? `\n… 외 ${dups.length - 15}개` : ''}\n\n지우면 이 카메라들은 ITS 이름으로만 보여요. ITS 버튼을 끄고 UTIC만 켜면 이 카메라들은 안 보여요.\n지운 항목은 its_supplement/dedup_backup 문서에 백업돼요.${note}`);
+      if (!ok) return;
+
+      setLabel('🧹 백업·정리 중…');
+      const at = Date.now();
+      await col.doc(`dedup_backup_${at}`).set({
+        at, count: dups.length,
+        items: dups.map(({ ch, it }) => ({ ...it, __chunk: ch.id, __itsName: itsName.get(ktictIdOf(it.url)) || '' })),
+      });
+      const drop = new Set(dups.map(d => d.it));
+      for (const ch of chunks) {
+        const keep = ch.items.filter(it => !drop.has(it));
+        if (keep.length !== ch.items.length) await col.doc(ch.id).update({ items: keep });
+      }
+      // 화면에도 바로 반영
+      const dropIds = new Set(dups.map(({ it }) => String(it.id || '')));
+      itsSupplementData = itsSupplementData.filter(c => !dropIds.has(String(c.id)));
+      itsSupplementMarkerById.forEach((m, id) => { if (dropIds.has(String(id))) itsSupplementLayer.removeLayer(m); });
+      dropIds.forEach(id => itsSupplementMarkerById.delete(id));
+      renderItsSupplementInView();
+      alert(`보완 목록에서 ${dups.length}개를 지웠어요. (백업: its_supplement/dedup_backup_${at})${note}`);
+    } catch (e) {
+      const denied = /permission|insufficient/i.test(e && (e.code || e.message) || '');
+      alert(denied
+        ? 'Firebase 보안 규칙 때문에 보완 목록을 고칠 수 없어요.\nFirestore 규칙에 its_supplement 쓰기 허용이 필요해요:\n\nmatch /its_supplement/{doc} { allow read, write: if true; }'
+        : '중복 정리 실패: ' + (e && e.message || e));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+  }
+  document.getElementById('suppDedupBtn')?.addEventListener('click', () => runSuppDedup());
 
   let cctvPlaybackSequence = 0;
   let activeCctvForPanel = null;
