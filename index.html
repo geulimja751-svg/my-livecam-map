@@ -2086,20 +2086,40 @@
     const lat = Number(c.lat), lng = Number(c.lng);
     if (!id || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
     const d = 0.03;
-    const p = new URLSearchParams({ apiKey: ITS_API_KEY, type: 'all', cctvType: '1',
-      minX: lng - d, maxX: lng + d, minY: lat - d, maxY: lat + d, getType: 'json' });
-    const res = await fetch(`${ITS_ENDPOINT}?${p}`);
-    const text = await res.text();
-    if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) { const e = new Error('ITS API 할당량 초과'); e.quota = true; throw e; }
-    let data = null; try { data = JSON.parse(text); } catch (_) {}
-    let list = data?.response?.data || [];
-    if (!Array.isArray(list)) list = [list];
-    const hit = list.find(x => ktictIdOf(x.cctvurl) === id)
-      || list.find(x => x.cctvname && x.cctvname === c.cctvname);
-    if (!hit) return null;
-    const url = normalizeKtictUrl(hit.cctvurl);
-    ktictFresh.set(id, { url, at: Date.now() });
-    return url;
+    const norm = t => String(t || '').replace(/\s+|[\[\]()]/g, '');
+    const near = x => {
+      const la = Number(x.coordy), lo = Number(x.coordx);
+      if (!Number.isFinite(la) || !Number.isFinite(lo)) return Infinity;
+      return Math.hypot((la - lat) * 111000, (lo - lng) * 111000 * Math.cos(lat * Math.PI / 180));
+    };
+    // 'all'에 안 나오는 카메라가 있어(ITS 보완 목록이 그런 카메라) 국도(its)·고속도로(ex)도 차례로 본다.
+    let lastErr = null;
+    for (const type of ['all', 'its', 'ex']) {
+      try {
+        const p = new URLSearchParams({ apiKey: ITS_API_KEY, type, cctvType: '1',
+          minX: lng - d, maxX: lng + d, minY: lat - d, maxY: lat + d, getType: 'json' });
+        const res = await fetch(`${ITS_ENDPOINT}?${p}`);
+        const text = await res.text();
+        if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) { const e = new Error('ITS API 할당량 초과'); e.quota = true; throw e; }
+        let data = null; try { data = JSON.parse(text); } catch (_) {}
+        let list = data?.response?.data || [];
+        if (!Array.isArray(list)) list = [list];
+        const hit = list.find(x => ktictIdOf(x.cctvurl) === id)
+          || list.find(x => x.cctvname && norm(x.cctvname) === norm(c.cctvname) && near(x) < 500)
+          || list.filter(x => near(x) < 60).sort((a, b) => near(a) - near(b))[0];
+        if (hit && hit.cctvurl) {
+          const url = normalizeKtictUrl(hit.cctvurl);
+          ktictFresh.set(id, { url, at: Date.now() });
+          console.log('[ITS] 새 영상 주소 받음', c.cctvname, '(type=' + type + ')');
+          return url;
+        }
+      } catch (e) {
+        if (e.quota) throw e;
+        lastErr = e;
+      }
+    }
+    if (lastErr) throw lastErr;
+    return null;
   }
   function normalizeKtictUrl(value) {
     return /^http:\/\/cctvsec\.ktict\.co\.kr\//i.test(value) ? value.replace(/^http:/i, 'https:') : value;
