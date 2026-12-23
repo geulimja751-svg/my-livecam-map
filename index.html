@@ -942,7 +942,6 @@
         <button class="add-btn" id="uticBtn">📡 UTIC</button>
       </div>
       <button class="add-btn" id="addBtn">+ 추가</button>
-      <button class="add-btn" id="suppDedupBtn" title="ITS와 같은 영상인 ITS 보완 카메라를 보완 목록에서 지워요">🧹 중복 정리</button>
       <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
     </div>
   </div>
@@ -3922,7 +3921,7 @@
      보완 카메라가 있는 구역의 ITS 목록(저장본이 있으면 그걸, 없으면 구역당 1번 조회)과 카메라 번호를 비교해
      같은 영상이면 보완 목록(Firestore its_supplement)에서 지운다. 지우기 전에 목록을 보여 주고 확인을 받으며,
      지운 항목은 its_supplement/dedup_backup_<시각> 문서에 그대로 백업한다. */
-  async function runSuppDedup() {
+  async function runSuppDedup(auto = false) {
     const btn = document.getElementById('suppDedupBtn');
     const label = btn ? btn.textContent : '';
     const setLabel = t => { if (btn) btn.textContent = t; };
@@ -3931,6 +3930,7 @@
       setLabel('🧹 보완 목록 읽는 중…');
       const col = db.collection('its_supplement');
       const meta = (await col.doc('meta').get()).data() || {};
+      if (auto && meta.dedupDoneAt) return;   // 이미 한 번 정리함
       const n = Number(meta.chunkCount || 0);
       if (!n) throw new Error('its_supplement/meta 의 chunkCount 가 없어요');
       const chunks = [];
@@ -3976,9 +3976,10 @@
 
       const dups = all.filter(({ it }) => { const id = ktictIdOf(it.url); return id && itsName.has(id); });
       const note = skipped ? `\n\n※ ${skipped}개 구역은 ${quota ? 'ITS 할당량 초과로' : 'ITS 목록을 못 받아'} 확인하지 못했어요. 나중에 다시 하면 나머지도 정리돼요.` : '';
-      if (!dups.length) { alert('ITS와 겹치는 보완 카메라가 없어요.' + note); return; }
+      const markDone = () => { if (!skipped) col.doc('meta').set({ dedupDoneAt: Date.now() }, { merge: true }).catch(() => {}); };
+      if (!dups.length) { if (auto) markDone(); else alert('ITS와 겹치는 보완 카메라가 없어요.' + note); return; }
       const lines = dups.slice(0, 15).map(({ it }) => `· ${it.name || '(이름 없음)'}  →  ITS: ${itsName.get(ktictIdOf(it.url)) || '?'}`).join('\n');
-      const ok = confirm(`ITS와 같은 영상인 보완 카메라 ${dups.length}개를 보완 목록에서 지울까요? (전체 보완 ${all.length}개)\n\n${lines}${dups.length > 15 ? `\n… 외 ${dups.length - 15}개` : ''}\n\n지우면 이 카메라들은 ITS 이름으로만 보여요. ITS 버튼을 끄고 UTIC만 켜면 이 카메라들은 안 보여요.\n지운 항목은 its_supplement/dedup_backup 문서에 백업돼요.${note}`);
+      const ok = auto || confirm(`ITS와 같은 영상인 보완 카메라 ${dups.length}개를 보완 목록에서 지울까요? (전체 보완 ${all.length}개)\n\n${lines}${dups.length > 15 ? `\n… 외 ${dups.length - 15}개` : ''}\n\n지우면 이 카메라들은 ITS 이름으로만 보여요. ITS 버튼을 끄고 UTIC만 켜면 이 카메라들은 안 보여요.\n지운 항목은 its_supplement/dedup_backup 문서에 백업돼요.${note}`);
       if (!ok) return;
 
       setLabel('🧹 백업·정리 중…');
@@ -3998,9 +3999,13 @@
       itsSupplementMarkerById.forEach((m, id) => { if (dropIds.has(String(id))) itsSupplementLayer.removeLayer(m); });
       dropIds.forEach(id => itsSupplementMarkerById.delete(id));
       renderItsSupplementInView();
-      alert(`보완 목록에서 ${dups.length}개를 지웠어요. (백업: its_supplement/dedup_backup_${at})${note}`);
+      markDone();
+      console.log(`[ITS 보완] 중복 ${dups.length}개 정리 (백업: its_supplement/dedup_backup_${at})`, dups.map(d => d.it.name));
+      if (auto) showItsNotice(`ITS와 겹치던 보완 카메라 ${dups.length}개를 정리했어요. 이제 ITS 이름으로만 보여요.`);
+      else alert(`보완 목록에서 ${dups.length}개를 지웠어요. (백업: its_supplement/dedup_backup_${at})${note}`);
     } catch (e) {
       const denied = /permission|insufficient/i.test(e && (e.code || e.message) || '');
+      if (auto) { console.warn('[ITS 보완] 중복 정리 실패', e); if (denied) showItsNotice('보완 목록 중복 정리를 못 했어요: Firestore 규칙에 its_supplement 쓰기 허용이 필요해요.'); return; }
       alert(denied
         ? 'Firebase 보안 규칙 때문에 보완 목록을 고칠 수 없어요.\nFirestore 규칙에 its_supplement 쓰기 허용이 필요해요:\n\nmatch /its_supplement/{doc} { allow read, write: if true; }'
         : '중복 정리 실패: ' + (e && e.message || e));
@@ -4008,7 +4013,8 @@
       if (btn) { btn.disabled = false; btn.textContent = label; }
     }
   }
-  document.getElementById('suppDedupBtn')?.addEventListener('click', () => runSuppDedup());
+  // 한 번만 자동 실행(meta.dedupDoneAt 이 생기면 다시 안 함). 할당량 등으로 못 본 구역이 있으면 다음 접속 때 이어서.
+  setTimeout(() => { runSuppDedup(true); }, 6000);
 
   let cctvPlaybackSequence = 0;
   let activeCctvForPanel = null;
