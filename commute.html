@@ -217,6 +217,7 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 .tno{position:absolute;left:7px;bottom:6px;width:20px;height:20px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;pointer-events:none;z-index:2}
 .tspd{position:absolute;right:7px;bottom:6px;font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;color:#07090d;pointer-events:none;z-index:2;display:none}
 .tspd.show{display:block}
+.tspd.c0{background:rgba(255,255,255,.28);color:#fff;font-weight:600}
 .tspd.c1{background:var(--good)} .tspd.c2{background:var(--mid)} .tspd.c3{background:var(--delay)} .tspd.c4{background:var(--bad)}
 #grid[data-cols="5"] .tspd,#grid[data-cols="6"] .tspd,#grid[data-cols="7"] .tspd{font-size:9px;padding:2px 5px}
 #grid[data-cols="5"] .tno,#grid[data-cols="6"] .tno,#grid[data-cols="7"] .tno{display:none}
@@ -1070,7 +1071,15 @@ function openModal(id){
   $("eName").value = c.name;
   $("eUrl").value = c.url;
   $("ePos").value = c.pos || (Number.isFinite(c.lat) ? `${c.lat},${c.lng}` : "");
-  $("ePosMsg").textContent = Number.isFinite(c.lat) ? `현재 좌표 ${(+c.lat).toFixed(5)}, ${(+c.lng).toFixed(5)}` + (c.posSrc && !c.pos ? ` · 자동: ${c.posSrc} (틀리면 위치 칸에 직접 넣어 주세요)` : "") : "";
+  let why = "";
+  if (id && typeof camSpeedInfo === "function") {
+    const inf = camSpeedInfo(c);
+    why = inf.s ? (inf.nolv ? " · 경로와 일치, 교통 정보 없음" : ` · 경로와 ${Math.round(inf.m)}m, 속도 표시 중`)
+      : inf.why === "far" && Number.isFinite(inf.nearest) ? ` · 경로에서 ${Math.round(inf.nearest)}m 떨어져 속도 표시 안 됨(${inf.limit}m 이내여야 함) — 위치가 맞는지 확인해 주세요`
+      : inf.why === "noroute" ? " · 지금 판단을 한 번 조회하면 속도가 붙어요" : "";
+  }
+  $("ePosMsg").textContent = Number.isFinite(c.lat) ? `현재 좌표 ${(+c.lat).toFixed(5)}, ${(+c.lng).toFixed(5)}` + (c.posSrc && !c.pos ? ` · 자동: ${c.posSrc}` : "") + why
+    : "위치가 없어 속도를 표시할 수 없어요 — 카메라가 비추는 도로 위 좌표를 넣어 주세요";
   $("editModal").classList.add("show");
   $("eName").focus();
 }
@@ -1151,7 +1160,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-23-d";
+const APP_VERSION = "2026-12-23-e";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1862,11 +1871,12 @@ function saveDash(){
   Object.entries(dash).forEach(([dir, d]) => {
     slim[dir] = {at:d.at, res:{}};
     Object.entries(d.res || {}).forEach(([rid, r]) => {
-      slim[dir].res[rid] = {...r, segs: r.segs ? r.segs.map(x => ({...x, pts:x.pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)])})) : null};
+      const sl = a => a ? a.map(x => ({...x, pts:x.pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)])})) : null;
+      slim[dir].res[rid] = {...r, segs: sl(r.segs), segsAlt: sl(r.segsAlt)};
     });
   });
   try { localStorage.setItem(DASH_KEY, JSON.stringify(slim)); }
-  catch(e){ try { Object.values(slim).forEach(d => Object.values(d.res).forEach(r => { r.segs = null; })); localStorage.setItem(DASH_KEY, JSON.stringify(slim)); } catch(e2){} }
+  catch(e){ try { Object.values(slim).forEach(d => Object.values(d.res).forEach(r => { r.segsAlt = null; })); localStorage.setItem(DASH_KEY, JSON.stringify(slim)); } catch(e2){} }
 }
 let dashBusy = false;
 
@@ -1880,11 +1890,13 @@ async function queryRoute(rid, dir){
   const usable = {tmap:!!nav.keys.tmap, naver:!!(nav.keys.naverId && nav.keys.naverKey), kakao:!!nav.keys.kakao};
   const apps = {};
   let segs = null, segFrom = "";
+  const segsBy = {};
   await Promise.all(APPS.map(async ([a]) => {
     if (!usable[a]) { apps[a] = {off:true}; return; }
     try {
       const r = await fns[a](o, d, vs);
       apps[a] = {min: r.sec / 60, dist: r.dist};
+      if (r.segs && r.segs.length) segsBy[a] = r.segs;
       if (r.segs && r.segs.length && (!segs || a === "kakao")) { segs = r.segs; segFrom = a; }
     } catch(e){ apps[a] = {err: e.message}; }
   }));
@@ -1892,7 +1904,7 @@ async function queryRoute(rid, dir){
   if (!mins.length) return {error: (Object.values(apps).find(x => x.err) || {}).err || "경로를 받지 못했어요", apps};
   const best = Math.min(...mins.map(x => x.min));
   const dist = (mins.find(x => x.min === best) || mins[0]).dist;
-  return {best, dist, apps, segs, segFrom, runs: segs ? congestionRuns(segs) : null, share: segs ? jamShare(segs) : null,
+  return {best, dist, apps, segs, segFrom, segsAlt: segFrom === "kakao" ? (segsBy.tmap || null) : null, runs: segs ? congestionRuns(segs) : null, share: segs ? jamShare(segs) : null,
     o, d, vs, names:{o:plan.o, d:plan.d, v:plan.v}};
 }
 
@@ -2115,11 +2127,40 @@ function shareCamCoords(){
   if (n) persist();
   return n;
 }
+/* 카메라 위치에서 가장 가까운 경로 구간을 찾는다.
+   - 선택한 코스 → 같은 방향의 다른 코스 순서로, 카카오·T맵 구간을 모두 본다.
+   - 교통 정보가 있는 구간(lv>0)을 우선하고, 카카오에 정보가 없으면 T맵 것을 쓴다.
+   - 허용 거리: 직접·ITS 좌표 150m, 장소 검색으로 추정한 좌표 300m */
+function camSpeedInfo(c, dir = state.dir){
+  const d = dash[dir];
+  if (!d || !d.res || !Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return {why: !d || !d.res ? "noroute" : "nopos"};
+  const limit = /장소 검색/.test(c.posSrc || "") ? 300 : 150;
+  const p = [c.lng, c.lat];
+  const order = [state.route, ...Object.keys(d.res).filter(k => k !== state.route)];
+  let nearest = Infinity;
+  for (const rid of order) {
+    const r = d.res[rid];
+    if (!r) continue;
+    const cands = [];
+    [[r.segs, r.segFrom], [r.segsAlt, "tmap"]].forEach(([arr, from]) => {
+      if (!arr) return;
+      let best = null;
+      arr.forEach(s => {
+        for (let i = 1; i < s.pts.length; i++) {
+          const m = pointToSegMeters(p, s.pts[i - 1], s.pts[i]);
+          if (!best || m < best.m) best = {m, s, from};
+        }
+      });
+      if (best) { nearest = Math.min(nearest, best.m); if (best.m <= limit) cands.push(best); }
+    });
+    const withLv = cands.find(x => x.s.lv);
+    if (withLv) return {...withLv, at:d.at};
+    if (cands.length) return {...cands[0], at:d.at, nolv:true};
+  }
+  return {why:"far", nearest, limit};
+}
 function renderSpeedBadges(){
   shareCamCoords();
-  const d = dash[state.dir];
-  const r = d && d.res && d.res[state.route];
-  const segs = r && r.segs;
   cur().cams.forEach(c => {
     const t = tiles[c.id];
     if (!t) return;
@@ -2127,20 +2168,16 @@ function renderSpeedBadges(){
     if (!el) return;
     el.className = "tspd";
     el.textContent = "";
-    if (!segs || !Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return;
-    const p = [c.lng, c.lat];
-    let best = null;
-    segs.forEach(s => {
-      for (let i = 1; i < s.pts.length; i++) {
-        const m = pointToSegMeters(p, s.pts[i - 1], s.pts[i]);
-        if (!best || m < best.m) best = {m, s};
-      }
-    });
-    // 카메라가 경로에서 150m 넘게 떨어져 있으면 다른 도로로 보고 표시하지 않는다.
-    if (!best || best.m > 150 || !best.s.lv) return;
-    el.textContent = best.s.spd ? `${Math.round(best.s.spd)}km/h` : LV_NAME[best.s.lv];
-    el.title = `${LV_NAME[best.s.lv]}${best.s.name ? " · " + best.s.name : ""} (${r.segFrom === "kakao" ? "카카오" : "T맵"} ${agoText(d.at)})`;
-    el.classList.add("show", "c" + best.s.lv);
+    const info = camSpeedInfo(c);
+    if (!info.s) return;
+    const src = (info.from === "kakao" ? "카카오" : "T맵") + " " + agoText(info.at);
+    if (info.nolv) {
+      el.textContent = "정보없음"; el.title = "이 구간은 교통 정보가 없어요 (" + src + ")";
+      el.classList.add("show", "c0"); return;
+    }
+    el.textContent = info.s.spd ? `${Math.round(info.s.spd)}km/h` : LV_NAME[info.s.lv];
+    el.title = `${LV_NAME[info.s.lv]}${info.s.name ? " · " + info.s.name : ""} (${src})`;
+    el.classList.add("show", "c" + info.s.lv);
   });
 }
 
