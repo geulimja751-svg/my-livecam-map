@@ -2074,7 +2074,7 @@
   // 같은 주소를 https로 바꾸면 playlist.m3u8로 이어지므로 HLS로 재생한다.
   /* ITS 영상 주소에는 시간이 지나면 만료되는 인증값이 들어 있다(만료되면 401).
      재생이 실패하면 그 카메라 주변만 ITS에 다시 물어 최신 주소를 받아 한 번 더 튼다(API 1회). */
-  const KTICT_FRESH_MS = 60 * 60 * 1000;
+  const KTICT_FRESH_MS = 50 * 60 * 1000;   // ITS 주소 인증값 유효시간을 넉넉히 안쪽으로
   const KTICT_FRESH_KEY = 'ktict-fresh-v1';
   const ktictFresh = new Map((() => {     // 카메라 번호 → {url, at} (새로고침해도 1시간 유지)
     try {
@@ -2107,46 +2107,64 @@
     const id = ktictIdOf(url), f = id && ktictFresh.get(id);
     return f && Date.now() - f.at < KTICT_FRESH_MS ? f.url : null;
   }
+  // 카메라 번호 → 그 카메라가 나온 ITS 유형(all/its/ex). 다음엔 그 유형만 바로 조회한다.
+  const KTICT_TYPE_KEY = 'ktict-type-v1';
+  const ktictType = (() => { try { return JSON.parse(localStorage.getItem(KTICT_TYPE_KEY) || '{}'); } catch (_) { return {}; } })();
+  const saveKtictType = () => { try { localStorage.setItem(KTICT_TYPE_KEY, JSON.stringify(ktictType)); } catch (_) {} };
   async function fetchFreshKtict(c) {
     const id = ktictIdOf(c.cctvurl);
     const lat = Number(c.lat), lng = Number(c.lng);
     if (!id || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    const d = 0.03;
+    // 조회 범위: 카메라 주변 ±0.03°, 지도를 적당히 확대해 보고 있으면 지금 화면 전체(화면 속 다른 카메라도 한 번에 갱신)
+    let minX = lng - 0.03, maxX = lng + 0.03, minY = lat - 0.03, maxY = lat + 0.03;
+    try {
+      const b = map.getBounds();
+      if (b.getEast() - b.getWest() <= 0.6 && b.getNorth() - b.getSouth() <= 0.6) {
+        minX = Math.min(minX, b.getWest()); maxX = Math.max(maxX, b.getEast());
+        minY = Math.min(minY, b.getSouth()); maxY = Math.max(maxY, b.getNorth());
+      }
+    } catch (_) {}
     const norm = t => String(t || '').replace(/\s+|[\[\]()]/g, '');
     const near = x => {
       const la = Number(x.coordy), lo = Number(x.coordx);
       if (!Number.isFinite(la) || !Number.isFinite(lo)) return Infinity;
       return Math.hypot((la - lat) * 111000, (lo - lng) * 111000 * Math.cos(lat * Math.PI / 180));
     };
-    // 'all'에 안 나오는 카메라가 있어(ITS 보완 목록이 그런 카메라) 국도(its)·고속도로(ex)도 차례로 본다.
-    let lastErr = null;
-    for (const type of ['all', 'its', 'ex']) {
-      try {
-        const p = new URLSearchParams({ apiKey: ITS_API_KEY, type, cctvType: '1',
-          minX: lng - d, maxX: lng + d, minY: lat - d, maxY: lat + d, getType: 'json' });
-        const res = await fetch(`${ITS_ENDPOINT}?${p}`);
-        const text = await res.text();
-        if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) { const e = new Error('ITS API 할당량 초과'); e.quota = true; throw e; }
-        let data = null; try { data = JSON.parse(text); } catch (_) {}
-        let list = data?.response?.data || [];
-        if (!Array.isArray(list)) list = [list];
-        rememberKtictList(list);
-        const hit = list.find(x => ktictIdOf(x.cctvurl) === id)
-          || list.find(x => x.cctvname && norm(x.cctvname) === norm(c.cctvname) && near(x) < 500)
-          || list.filter(x => near(x) < 60).sort((a, b) => near(a) - near(b))[0];
-        if (hit && hit.cctvurl) {
-          const url = normalizeKtictUrl(hit.cctvurl);
-          ktictFresh.set(id, { url, at: Date.now() });
-          rememberKtictList([]);
-          console.log('[ITS] 새 영상 주소 받음', c.cctvname, '(type=' + type + ')');
-          return url;
-        }
-      } catch (e) {
-        if (e.quota) throw e;
-        lastErr = e;
-      }
-    }
-    if (lastErr) throw lastErr;
+    const ask = async (type) => {
+      const p = new URLSearchParams({ apiKey: ITS_API_KEY, type, cctvType: '1', minX, maxX, minY, maxY, getType: 'json' });
+      const res = await fetch(`${ITS_ENDPOINT}?${p}`);
+      const text = await res.text();
+      if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) { const e = new Error('ITS API 할당량 초과'); e.quota = true; throw e; }
+      let data = null; try { data = JSON.parse(text); } catch (_) {}
+      let list = data?.response?.data || [];
+      if (!Array.isArray(list)) list = [list];
+      rememberKtictList(list);
+      if (type !== 'all') list.forEach(x => { const k = ktictIdOf(x.cctvurl); if (k) ktictType[k] = type; });
+      const hit = list.find(x => ktictIdOf(x.cctvurl) === id)
+        || list.find(x => x.cctvname && norm(x.cctvname) === norm(c.cctvname) && near(x) < 500)
+        || list.filter(x => near(x) < 60).sort((a, b) => near(a) - near(b))[0];
+      return hit && hit.cctvurl ? normalizeKtictUrl(hit.cctvurl) : null;
+    };
+    const done = (url, type) => {
+      ktictFresh.set(id, { url, at: Date.now() });
+      ktictType[id] = type; saveKtictType();
+      rememberKtictList([]);
+      console.log('[ITS] 새 영상 주소 받음', c.cctvname, '(type=' + type + ')');
+      return url;
+    };
+    // 1) 전에 찾았던 유형이 있으면 그것만(호출 1번)
+    const known = ktictType[id];
+    if (known) { const u = await ask(known); if (u) return done(u, known); }
+    // 2) all → 없으면 국도·고속도로를 동시에(기다리는 시간 단축)
+    if (known !== 'all') { const u = await ask('all'); if (u) return done(u, 'all'); }
+    const rest = ['its', 'ex'].filter(t => t !== known);
+    const rs = await Promise.allSettled(rest.map(ask));
+    const q = rs.find(r => r.status === 'rejected' && r.reason && r.reason.quota);
+    for (let i = 0; i < rs.length; i++) if (rs[i].status === 'fulfilled' && rs[i].value) return done(rs[i].value, rest[i]);
+    saveKtictType();
+    if (q) throw q.reason;
+    const err = rs.find(r => r.status === 'rejected');
+    if (err) throw err.reason;
     return null;
   }
   function normalizeKtictUrl(value) {
@@ -4053,7 +4071,20 @@
     try {
       // UTIC는 utic_cctv Firestore 문서의 url 필드를 그대로 사용한다.
       // .m3u8은 HLS 플레이어, .mp4 등은 브라우저 기본 비디오 플레이어로 구분한다.
-      const originalStreamUrl = freshKtictFor(c.cctvurl) || normalizeKtictUrl(String(c.cctvurl || '').trim());
+      let originalStreamUrl = freshKtictFor(c.cctvurl) || normalizeKtictUrl(String(c.cctvurl || '').trim());
+      // ITS 주소인데 최근(50분 안)에 받은 주소가 없으면, 만료된 주소로 먼저 틀어 실패를 기다리지 않고 바로 새 주소를 받는다.
+      if (ktictIdOf(c.cctvurl) && !freshKtictFor(c.cctvurl) && !c.__ktictRetried) {
+        const st = document.getElementById('cctvState');
+        if (st) st.lastElementChild.textContent = '최신 영상 주소 확인 중…';
+        try {
+          const fresh = await fetchFreshKtict(c);
+          if (playSeq !== cctvPlaybackSequence) return;
+          if (fresh) { originalStreamUrl = fresh; c = { ...c, cctvurl: fresh, __ktictRetried: true }; }
+        } catch (e) {
+          if (playSeq !== cctvPlaybackSequence) return;
+          console.warn('[ITS] 새 주소 받기 실패, 저장된 주소로 시도', e.message);
+        }
+      }
       const workerPlaybackUrl = getAutoWorkerPlaybackUrl(originalStreamUrl);
       let streamUrl = workerPlaybackUrl || originalStreamUrl;
       const corsFallbackUrl = getHlsCorsFallbackUrl(originalStreamUrl);
