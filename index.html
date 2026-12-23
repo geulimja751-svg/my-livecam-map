@@ -3285,7 +3285,6 @@
     const bb = b.pad(0.1);
     const list = [...types];
     let done = 0, got = 0, quota = false;
-    showMapToast(`ITS 영상 주소 미리 받는 중… (카메라 ${lacking}개, 0/${list.length})`, 0);
     await Promise.all(list.map(async type => {
       try {
         const p = new URLSearchParams({ apiKey: ITS_API_KEY, type, cctvType: '1',
@@ -3300,17 +3299,14 @@
         got += rows.length;
       } catch (_) {
       } finally {
-        showMapToast(`ITS 영상 주소 미리 받는 중… (카메라 ${lacking}개, ${++done}/${list.length})`, 0);
+        done++;
       }
     }));
     saveKtictType();
     prefetchBusy = false;
-    // 결과: 화면 안에서 이제 바로 재생되는 카메라 수
-    let ready = 0;
-    itsMarkerById.forEach((m, url) => { if (b.contains(m.getLatLng()) && freshKtictFor(url)) ready++; });
-    itsSupplementData.forEach(c => { if (b.contains([c.lat, c.lng]) && freshKtictFor(c.cctvurl)) ready++; });
-    if (quota) { itsBlockedUntil = Date.now() + ITS_BLOCK_MS; showMapToast('ITS API 할당량이 초과돼 영상 주소를 미리 받지 못했어요', 4500); }
-    else showMapToast(`ITS 영상 주소 준비 완료 — 화면 안 ${ready}개 카메라는 바로 재생돼요`, 3000);
+    // 진행 상황은 화면에 띄우지 않고(거슬림) 콘솔에만 남긴다
+    if (quota) itsBlockedUntil = Date.now() + ITS_BLOCK_MS;
+    console.log(`[ITS] 영상 주소 미리 받기 ${quota ? '— 할당량 초과' : '완료'} (카메라 ${lacking}개, 조회 ${done}회)`);
   }
 
   function showItsNotice(text) {
