@@ -2074,8 +2074,34 @@
   // 같은 주소를 https로 바꾸면 playlist.m3u8로 이어지므로 HLS로 재생한다.
   /* ITS 영상 주소에는 시간이 지나면 만료되는 인증값이 들어 있다(만료되면 401).
      재생이 실패하면 그 카메라 주변만 ITS에 다시 물어 최신 주소를 받아 한 번 더 튼다(API 1회). */
-  const ktictFresh = new Map();           // 카메라 번호 → {url, at}
   const KTICT_FRESH_MS = 60 * 60 * 1000;
+  const KTICT_FRESH_KEY = 'ktict-fresh-v1';
+  const ktictFresh = new Map((() => {     // 카메라 번호 → {url, at} (새로고침해도 1시간 유지)
+    try {
+      const o = JSON.parse(localStorage.getItem(KTICT_FRESH_KEY) || '{}');
+      return Object.entries(o).filter(([, v]) => v && Date.now() - v.at < KTICT_FRESH_MS);
+    } catch (_) { return []; }
+  })());
+  let ktictSaveTimer = null;
+  // ITS 응답에 들어 있는 모든 카메라의 최신 주소를 저장해 둔다(같은 동네 다른 카메라는 다시 조회할 필요 없음).
+  function rememberKtictList(list, at = Date.now()) {
+    let n = 0;
+    (list || []).forEach(x => {
+      const id = ktictIdOf(x && x.cctvurl);
+      if (!id) return;
+      const prev = ktictFresh.get(id);
+      if (!prev || prev.at < at) { ktictFresh.set(id, { url: normalizeKtictUrl(x.cctvurl), at }); n++; }
+    });
+    if (!n) return;
+    clearTimeout(ktictSaveTimer);
+    ktictSaveTimer = setTimeout(() => {
+      try {
+        const o = {};
+        ktictFresh.forEach((v, k) => { if (Date.now() - v.at < KTICT_FRESH_MS) o[k] = v; });
+        localStorage.setItem(KTICT_FRESH_KEY, JSON.stringify(o));
+      } catch (_) {}
+    }, 800);
+  }
   function ktictIdOf(url) { const m = String(url || '').match(/^https?:\/\/cctvsec\.ktict\.co\.kr\/(\d+)\//i); return m ? m[1] : null; }
   function freshKtictFor(url) {
     const id = ktictIdOf(url), f = id && ktictFresh.get(id);
@@ -2104,12 +2130,14 @@
         let data = null; try { data = JSON.parse(text); } catch (_) {}
         let list = data?.response?.data || [];
         if (!Array.isArray(list)) list = [list];
+        rememberKtictList(list);
         const hit = list.find(x => ktictIdOf(x.cctvurl) === id)
           || list.find(x => x.cctvname && norm(x.cctvname) === norm(c.cctvname) && near(x) < 500)
           || list.filter(x => near(x) < 60).sort((a, b) => near(a) - near(b))[0];
         if (hit && hit.cctvurl) {
           const url = normalizeKtictUrl(hit.cctvurl);
           ktictFresh.set(id, { url, at: Date.now() });
+          rememberKtictList([]);
           console.log('[ITS] 새 영상 주소 받음', c.cctvname, '(type=' + type + ')');
           return url;
         }
@@ -3696,7 +3724,7 @@
     const task = (async () => {
       try {
         // 1) 최근에 받아 둔 구역이면 API를 부르지 않는다.
-        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); return; }
+        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); rememberKtictList(stored.list, stored.at); return; }
         // 2) 할당량 초과 등으로 잠시 막아 둔 동안에는 저장본만 쓴다.
         if (Date.now() < itsBlockedUntil) { if (stored) addList(stored.list); return; }
 
@@ -3716,6 +3744,7 @@
         }
         addList(list);
         writeItsCellStore(key, list);
+        rememberKtictList(list);
       } catch (e) {
         console.warn('[ITS] 구역 조회 실패', key, e.message, e.body || '');
         const quota = /초과|limit|exceed|quota|429/i.test(String(e.body || '') + e.message);
@@ -3763,7 +3792,7 @@
       if (!cctvOn || seq !== itsLoadSequence) break;
       await Promise.all(jobs.slice(i, i + 2).map(([x, y]) => loadItsCell(x, y)));
     }
-    if (cctvOn) renderItsMarkersInView();
+    if (cctvOn) { renderItsMarkersInView(); renderItsSupplementInView(); }
   }
 
   // ITS는 조회한 셀을 캐시하되, 지도에는 현재 화면 주변 마커만 올린다.
@@ -3836,6 +3865,15 @@
     }
   }
 
+  /* 중복 제거: ITS·ITS 보완·UTIC에 같은 카메라가 이름·좌표만 조금 다르게 들어 있는 경우가 있다.
+     영상 주소의 카메라 번호(cctvsec.ktict.co.kr/<번호>/…)가 같으면 같은 카메라로 보고
+     ITS(최신 주소) > ITS 보완 > UTIC 순서로 하나만 표시한다. */
+  function shownItsKtictIds() {
+    const ids = new Set();
+    if (cctvOn) itsMarkerById.forEach((m, key) => { const id = ktictIdOf(key); if (id) ids.add(id); });
+    return ids;
+  }
+  let dedupHidden = { supp: 0, utic: 0 };
   function renderItsSupplementInView() {
     const shouldShow = (cctvOn || uticOn) && map.getZoom() >= Math.max(ITS_MIN_ZOOM, UTIC_MIN_ZOOM);
     if (!shouldShow || !itsSupplementData.length) {
@@ -3851,8 +3889,12 @@
     const wanted = new Set();
     const add = [];
     const remove = [];
+    const itsIds = shownItsKtictIds();
+    dedupHidden.supp = 0;
     itsSupplementData.forEach(c => {
       if (!bounds.contains([c.lat, c.lng])) return;
+      const kid = ktictIdOf(c.cctvurl);
+      if (kid && itsIds.has(kid)) { dedupHidden.supp++; return; }   // ITS에 같은 카메라가 있음
       wanted.add(c.id);
       if (!itsSupplementMarkerById.has(c.id)) {
         // 보완 데이터는 ITS URL을 직접 사용하므로 UTIC Worker Resolver를 호출하지 않는다.
@@ -3872,6 +3914,7 @@
     if (remove.length) itsSupplementLayer.removeLayers(remove);
     if (add.length) itsSupplementLayer.addLayers(add);
     updateCount();
+    if (uticOn) renderUticMarkersInView();
   }
 
   let cctvPlaybackSequence = 0;
@@ -4063,9 +4106,18 @@
     const wanted = new Set();
     const add = [];
     const remove = [];
+    const shownIds = shownItsKtictIds();
+    if (map.hasLayer(itsSupplementLayer)) itsSupplementMarkerById.forEach((m, sid) => {
+      const row = itsSupplementData.find(x => x.id === sid);
+      const kid = row && ktictIdOf(row.cctvurl);
+      if (kid) shownIds.add(kid);
+    });
+    dedupHidden.utic = 0;
     uticData.forEach(c => {
       const lat = Number(c.lat), lng = Number(c.lng);
       if (lat < bounds.getSouth() || lat > bounds.getNorth() || lng < bounds.getWest() || lng > bounds.getEast()) return;
+      const kid = ktictIdOf(c.url || c.originalUrl);
+      if (kid && shownIds.has(kid)) { dedupHidden.utic++; return; }   // ITS·보완에 같은 카메라가 있음
       const id = String(c.id || `${c.name}:${c.lat}:${c.lng}`);
       wanted.add(id);
       if (!uticMarkerById.has(id)) {
@@ -4344,7 +4396,7 @@
       map.removeLayer(cctvLayer);
       itsLoadSequence++;
     }
-    renderItsSupplementInView();
+    renderItsSupplementInView();   // ITS를 끄면 숨겼던 보완·UTIC 카메라가 다시 보인다
     updateCount();
   });
 
