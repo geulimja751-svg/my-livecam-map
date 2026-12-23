@@ -2070,9 +2070,15 @@
   }
 
   // URL 종류 판별: HLS와 일반 동영상 파일은 video로, 일반 웹페이지는 iframe으로 표시한다.
+  // ITS(국토부) 영상 주소는 http로 내려오는데, https 사이트에서 http는 브라우저가 막는다(Mixed Content).
+  // 같은 주소를 https로 바꾸면 playlist.m3u8로 이어지므로 HLS로 재생한다.
+  function normalizeKtictUrl(value) {
+    return /^http:\/\/cctvsec\.ktict\.co\.kr\//i.test(value) ? value.replace(/^http:/i, 'https:') : value;
+  }
   function getExternalUrlType(value) {
     try {
       const u = new URL(String(value || '').trim(), location.href);
+      if (/^cctvsec\.ktict\.co\.kr$/i.test(u.hostname)) return 'hls';
       if (!/^https?:$/.test(u.protocol)) return 'unsupported';
       const path = u.pathname.toLowerCase();
       if (path.endsWith('.m3u8')) return 'hls';
@@ -3638,7 +3644,11 @@
         const text = await res.text();
         let data = null;
         try { data = JSON.parse(text); } catch (_) {}
-        const list = data?.response?.data;
+        const resp = data?.response;
+        let list = resp?.data;
+        // CCTV가 없는 구역(바다 등)은 data 없이 datacount:0 만 온다 → 실패가 아니라 빈 목록
+        if (res.ok && resp && list == null && Number(resp.datacount) === 0) list = [];
+        if (list && !Array.isArray(list)) list = [list];   // 1개일 때 배열이 아닌 객체로 올 수 있음
         if (!res.ok || !Array.isArray(list)) {
           const err = new Error(res.ok ? 'unexpected response' : 'http ' + res.status);
           err.body = text.slice(0, 300);
@@ -3648,9 +3658,9 @@
         writeItsCellStore(key, list);
       } catch (e) {
         console.warn('[ITS] 구역 조회 실패', key, e.message, e.body || '');
-        // 계속 실패하는 동안 API를 두드리지 않도록 30분 쉬고, 그사이에는 저장본을 쓴다.
-        itsBlockedUntil = Date.now() + ITS_BLOCK_MS;
         const quota = /초과|limit|exceed|quota|429/i.test(String(e.body || '') + e.message);
+        // 할당량 초과·서버 오류일 때만 30분 쉬고(그사이 저장본 사용), 한 구역의 이상한 응답 때문에 다른 구역까지 막지는 않는다.
+        if (quota || /^http /.test(e.message)) itsBlockedUntil = Date.now() + ITS_BLOCK_MS;
         if (stored) {
           addList(stored.list);
           showItsNotice((quota ? 'ITS API 할당량이 초과되어' : 'ITS API 응답이 없어')
@@ -3841,7 +3851,7 @@
     try {
       // UTIC는 utic_cctv Firestore 문서의 url 필드를 그대로 사용한다.
       // .m3u8은 HLS 플레이어, .mp4 등은 브라우저 기본 비디오 플레이어로 구분한다.
-      const originalStreamUrl = String(c.cctvurl || '').trim();
+      const originalStreamUrl = normalizeKtictUrl(String(c.cctvurl || '').trim());
       const workerPlaybackUrl = getAutoWorkerPlaybackUrl(originalStreamUrl);
       let streamUrl = workerPlaybackUrl || originalStreamUrl;
       const corsFallbackUrl = getHlsCorsFallbackUrl(originalStreamUrl);
