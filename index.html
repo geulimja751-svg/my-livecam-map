@@ -1044,15 +1044,15 @@
     <span class="viewers-label" id="panelViewers"></span>
     <div class="footer-actions">
       <!-- 컨트롤러 체크박스는 영상 종류별로 하나씩 있지만 이름·설정은 하나로 통일(어느 걸 바꿔도 모두 같이 바뀜) -->
-      <label class="ctrl-label" id="directCtrlLabel" style="display:none" title="재생 컨트롤러 표시 (모든 카메라 공통, 이 브라우저에 저장)">
+      <label class="ctrl-label" id="directCtrlLabel" style="display:none" title="재생 컨트롤러 표시 (직접 영상·ITS·UTIC 공통, 이 브라우저에 저장)">
         <input type="checkbox" id="directCtrlToggle">
         컨트롤러
       </label>
-      <label class="ctrl-label" id="youtubeCtrlLabel" style="display:none" title="재생 컨트롤러 표시 (모든 카메라 공통, 이 브라우저에 저장)">
+      <label class="ctrl-label" id="youtubeCtrlLabel" style="display:none" title="YouTube 플레이어 컨트롤러 표시 (YouTube 카메라만, 이 브라우저에 저장)">
         <input type="checkbox" id="youtubeCtrlToggle" checked>
         컨트롤러
       </label>
-      <label class="ctrl-label" id="cctvCtrlLabel" style="display:none" title="재생 컨트롤러 표시 (모든 카메라 공통, 이 브라우저에 저장)">
+      <label class="ctrl-label" id="cctvCtrlLabel" style="display:none" title="재생 컨트롤러 표시 (직접 영상·ITS·UTIC 공통, 이 브라우저에 저장)">
         <input type="checkbox" id="cctvCtrlToggle">
         컨트롤러
       </label>
@@ -2385,22 +2385,23 @@
   }
 
   // 컨트롤러 표시는 직접 영상·YouTube·CCTV 모두 하나의 설정으로 통일한다.
-  const CTRL_PREF_KEY = 'livecam-controls-v2';
-  const ctrlBoxes = () => ['directCtrlToggle', 'youtubeCtrlToggle', 'cctvCtrlToggle'].map(id => document.getElementById(id)).filter(Boolean);
-  const unifiedCtrlOn = readControllerPreference(CTRL_PREF_KEY,
+  // 컨트롤러 설정은 두 가지: YouTube(플레이어 방식이 달라 따로) / 그 외 영상(직접 영상·ITS·UTIC 공유)
+  const CTRL_PREF_KEY = 'livecam-controls-v2';   // 그 외 영상 공통
+  const videoCtrlBoxes = () => ['directCtrlToggle', 'cctvCtrlToggle'].map(id => document.getElementById(id)).filter(Boolean);
+  const videoCtrlOn = readControllerPreference(CTRL_PREF_KEY,
     readControllerPreference(DIRECT_CTRL_PREF_KEY, !isMobilePlaybackViewport()));
-  function syncCtrlPref(on) {
+  function syncVideoCtrlPref(on) {
     saveControllerPreference(CTRL_PREF_KEY, on);
-    [DIRECT_CTRL_PREF_KEY, YOUTUBE_CTRL_PREF_KEY, CCTV_CTRL_PREF_KEY].forEach(k => saveControllerPreference(k, on));
-    ctrlBoxes().forEach(b => { b.checked = on; });
+    [DIRECT_CTRL_PREF_KEY, CCTV_CTRL_PREF_KEY].forEach(k => saveControllerPreference(k, on));
+    videoCtrlBoxes().forEach(b => { b.checked = on; });
   }
-  ctrlBoxes().forEach(b => { b.checked = unifiedCtrlOn; b.addEventListener('change', e => syncCtrlPref(e.currentTarget.checked), true); });
+  videoCtrlBoxes().forEach(b => { b.checked = videoCtrlOn; b.addEventListener('change', e => syncVideoCtrlPref(e.currentTarget.checked), true); });
 
   if (directCtrlToggle) {
-    directCtrlToggle.checked = unifiedCtrlOn;
+    directCtrlToggle.checked = videoCtrlOn;
   }
   if (youtubeCtrlToggle) {
-    youtubeCtrlToggle.checked = unifiedCtrlOn;
+    youtubeCtrlToggle.checked = readControllerPreference(YOUTUBE_CTRL_PREF_KEY, true);
   }
 
   const FAST_LIVE_HLS_CONFIG = {
@@ -3216,12 +3217,12 @@
       return row && Array.isArray(row.list) ? row : null;
     } catch (_) { return null; }
   }
-  function writeItsCellStore(key, list) {
+  function writeItsCellStore(key, list, types = ['all']) {
     const slim = list.map(c => ({
       cctvname: c.cctvname, cctvurl: c.cctvurl, coordx: c.coordx, coordy: c.coordy,
       roadsectionid: c.roadsectionid, cctvformat: c.cctvformat, cctvtype: c.cctvtype,
     }));
-    const value = JSON.stringify({ at: Date.now(), list: slim });
+    const value = JSON.stringify({ at: Date.now(), list: slim, types });
     try {
       localStorage.setItem(ITS_LS_PREFIX + key, value);
     } catch (_) {
@@ -3862,6 +3863,75 @@
 
   function itsCellKey(x, y) { return `${x}:${y}`; }
 
+  /* ITS 보완 카메라는 ITS 'all' 목록에는 없고 국도(its)·고속도로(ex) 목록에만 있는 카메라다.
+     보완 카메라가 있는 구역은 ITS 목록을 받을 때 its·ex 도 같이 받아 일반 ITS 카메라로 표시한다
+     (이름·최신 주소가 ITS와 같아지고, 같은 영상의 보완 마커는 중복 제거로 숨겨진다). */
+  let suppCellCache = { n: -1, set: new Set() };
+  function suppCellKeys() {
+    if (suppCellCache.n === itsSupplementData.length) return suppCellCache.set;
+    const set = new Set();
+    itsSupplementData.forEach(c => set.add(itsCellKey(Math.floor(c.lng / CCTV_GRID_DEG), Math.floor(c.lat / CCTV_GRID_DEG))));
+    suppCellCache = { n: itsSupplementData.length, set };
+    return set;
+  }
+  function addItsMarkers(list, key) {
+    (list || []).forEach(c => {
+      const id = String(c.cctvurl || `${c.cctvname || ''}:${c.coordy}:${c.coordx}`);
+      if (itsMarkerById.has(id)) return;
+      const marker = makeCctvMarker(c, 'ITS');
+      if (!marker) return;
+      itsMarkerById.set(id, marker);
+      const kid = ktictIdOf(id);
+      if (kid) itsKtictIdSet.add(kid);
+    });
+    if (key) itsCellCache.set(key, true);
+    updateCount();
+  }
+  async function ensureSuppTypes(key, x, y, row) {
+    if (!suppCellKeys().has(key) || Date.now() < itsBlockedUntil) return;
+    const have = (row && row.types) || ['all'];
+    const need = ['its', 'ex'].filter(t => !have.includes(t));
+    if (!need.length) return;
+    const bounds = L.latLngBounds([y * CCTV_GRID_DEG, x * CCTV_GRID_DEG], [(y + 1) * CCTV_GRID_DEG, (x + 1) * CCTV_GRID_DEG]);
+    const got = [], ok = [];
+    await Promise.all(need.map(async type => {
+      try {
+        const p = new URLSearchParams({ apiKey: ITS_API_KEY, type, cctvType: '1',
+          minX: bounds.getWest(), maxX: bounds.getEast(), minY: bounds.getSouth(), maxY: bounds.getNorth(), getType: 'json' });
+        const res = await fetch(`${ITS_ENDPOINT}?${p}`);
+        const text = await res.text();
+        if (/초과|limit|exceed|quota/i.test(text) || res.status === 429) { itsBlockedUntil = Date.now() + ITS_BLOCK_MS; return; }
+        const resp = JSON.parse(text)?.response;
+        let l = resp?.data;
+        if (l == null && Number(resp?.datacount) === 0) l = [];
+        if (l && !Array.isArray(l)) l = [l];
+        if (!Array.isArray(l)) return;
+        l.forEach(c => { const k = ktictIdOf(c.cctvurl); if (k && !ktictType[k]) ktictType[k] = type; });
+        got.push(...l); ok.push(type);
+      } catch (_) {}
+    }));
+    if (!ok.length) return;
+    saveKtictType();
+    const base = (row && row.list) || [];
+    const seen = new Set(base.map(c => c.cctvurl));
+    const extra = got.filter(c => c.cctvurl && !seen.has(c.cctvurl) && (seen.add(c.cctvurl), true));
+    writeItsCellStore(key, base.concat(extra), have.concat(ok));
+    rememberKtictList(got);
+    if (extra.length) {
+      addItsMarkers(extra, key);
+      if (cctvOn) { renderItsMarkersInView(); renderItsSupplementInView(); if (uticOn) renderUticMarkersInView(); }
+    }
+  }
+  // 보완 목록이 늦게 도착한 경우: 이미 받아 둔 ITS 구역 중 보완 카메라가 있는 곳을 채운다.
+  function ensureSuppTypesForLoadedCells() {
+    if (!cctvOn) return;
+    itsCellCache.forEach((_, key) => {
+      if (!suppCellKeys().has(key)) return;
+      const [x, y] = key.split(':').map(Number);
+      ensureSuppTypes(key, x, y, readItsCellStore(key));
+    });
+  }
+
   async function loadItsCell(x, y) {
     const key = itsCellKey(x, y);
     if (itsCellCache.has(key)) return;
@@ -3891,7 +3961,7 @@
     const task = (async () => {
       try {
         // 1) 최근에 받아 둔 구역이면 API를 부르지 않는다.
-        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); rememberKtictList(stored.list, stored.at); return; }
+        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); rememberKtictList(stored.list, stored.at); await ensureSuppTypes(key, x, y, stored); return; }
         // 2) 할당량 초과 등으로 잠시 막아 둔 동안에는 저장본만 쓴다.
         if (Date.now() < itsBlockedUntil) { if (stored) addList(stored.list); return; }
 
@@ -3912,6 +3982,7 @@
         addList(list);
         writeItsCellStore(key, list);
         rememberKtictList(list);
+        await ensureSuppTypes(key, x, y, { list, types: ['all'] });
       } catch (e) {
         console.warn('[ITS] 구역 조회 실패', key, e.message, e.body || '');
         const quota = /초과|limit|exceed|quota|429/i.test(String(e.body || '') + e.message);
@@ -4026,6 +4097,7 @@
       itsSupplementData = rows;
       itsSupplementLoaded = true;
       renderItsSupplementInView();
+      ensureSuppTypesForLoadedCells();
       console.log(`[ITS 보완] ${rows.length.toLocaleString()}개 로드 완료`);
     } catch (e) {
       console.warn('[ITS 보완] 로드 실패:', e.message);
@@ -4175,7 +4247,15 @@
       else alert(`보완 목록에서 ${dups.length}개를 지웠어요. (백업: its_supplement/dedup_backup_${at})${note}`);
     } catch (e) {
       const denied = /permission|insufficient/i.test(e && (e.code || e.message) || '');
-      if (auto) { console.warn('[ITS 보완] 중복 정리 실패', e); if (denied) showItsNotice('보완 목록 중복 정리를 못 했어요: Firestore 규칙에 its_supplement 쓰기 허용이 필요해요.'); return; }
+      if (auto) {
+        console.warn('[ITS 보완] 중복 정리 실패', e);
+        let last = 0; try { last = +localStorage.getItem('supp-dedup-warned') || 0; } catch (_) {}
+        if (denied && Date.now() - last > 864e5) {
+          try { localStorage.setItem('supp-dedup-warned', String(Date.now())); } catch (_) {}
+          showItsNotice('보완 목록 중복 정리를 못 했어요: Firestore 규칙에 its_supplement 쓰기 허용이 필요해요.');
+        }
+        return;
+      }
       alert(denied
         ? 'Firebase 보안 규칙 때문에 보완 목록을 고칠 수 없어요.\nFirestore 규칙에 its_supplement 쓰기 허용이 필요해요:\n\nmatch /its_supplement/{doc} { allow read, write: if true; }'
         : '중복 정리 실패: ' + (e && e.message || e));
