@@ -3465,6 +3465,17 @@
         if (!data.fatal || !isCurrentSafe() || activeHls !== hls) return;
 
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          // 0) 401·403·404·410은 다시 시도해도 같은 결과(주소 만료·삭제) → 바로 실패로 넘겨 주소 갱신 등을 하게 한다.
+          //    (예전에는 startLoad() 재시도가 목록 요청을 다시 보내지 않아 '연결 중'에서 멈춰 있었다)
+          const httpCode = Number(data.response && data.response.code);
+          if ([401, 403, 404, 410].includes(httpCode) && !directKbsWeather) {
+            if (!fallbackUsed && fallbackUrl && fallbackUrl !== primaryUrl) { switchToFallback(); return; }
+            destroyHls(hls);
+            onFailure(httpCode === 401 || httpCode === 403
+              ? `영상 주소의 인증이 만료됐어요 (HTTP ${httpCode})`
+              : `영상 주소를 찾을 수 없어요 (HTTP ${httpCode})`);
+            return;
+          }
           // 1) KBS 기상 CCTV 직접 연결: 먼저 재시작, 그래도 안 되면 Worker 폴백
           if (directKbsWeather && !onFallback) {
             if (networkRecoveries < 3) {
