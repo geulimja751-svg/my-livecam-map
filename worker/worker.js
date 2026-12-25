@@ -1131,8 +1131,13 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
   att.found = cands.length;
 
   if (/^E61/.test(cctvId) && !cands.some(c => isFloodStream(c.url))) {
-    att.floodHint = (normalizeHtml(html).match(/.{0,160}nakdong.{0,200}/gi) || [])
+    att.floodFields = Object.fromEntries(Object.entries(info || {})
+      .filter(([k, v]) => !/pass|pwd|key/i.test(k) && /^(?:cctv)?[\w.:\/-]{0,60}\d{3,}[\w.:\/-]{0,40}$/i.test(String(v ?? '')) && !/@/.test(String(v)))
+      .map(([k, v]) => [k, String(v).slice(0, 100)]));
+    att.floodHint = (normalizeHtml(html).match(/.{0,120}["']AB["'].{0,260}/g) || [])
       .slice(0, 4).map(t => sanitizeText(t, secrets).slice(0, 380));
+    att.hls = (normalizeHtml(html).match(/.{0,120}(?:hls|\.m3u8|<iframe|<video|<source).{0,160}/gi) || [])
+      .slice(0, 10).map(t => sanitizeText(t.trim(), secrets).slice(0, 280));
     att.cameraIp = /^[A-Za-z0-9_.-]{1,40}$/.test(ip) ? ip : null;
   }
 
