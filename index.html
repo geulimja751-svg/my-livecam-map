@@ -161,6 +161,9 @@
     background:#ff4d5e; border-color:#3a1017;
     box-shadow:0 0 0 3px rgba(255,77,94,0.38), 0 0 10px rgba(255,77,94,0.45);
   }
+  /* 선택한 카메라 위치 고리: 마커와 따로 그려서 확대·축소·묶음과 상관없이 창을 닫을 때까지 남는다 */
+  .select-ring{ border-radius:50%; border:3px solid #22c55e; box-sizing:border-box; pointer-events:none !important;
+    box-shadow:0 0 0 1.5px rgba(0,0,0,.55), inset 0 0 0 1.5px rgba(0,0,0,.4), 0 0 14px rgba(34,197,94,.75); }
   /* 현재 선택한 CCTV는 초록색으로 표시 (URL 없음 표시보다 우선) */
   .cctv-marker.active{
     background:#22c55e; border-color:#073b1d;
@@ -2052,6 +2055,25 @@
   const panel = document.getElementById('panel');
   const hint = document.getElementById('hint');
   let activeMarker = null;
+  /* 선택 표시 유지: 확대·축소하면 마커가 새로 그려지거나 묶음에 들어가 초록 표시가 사라지므로, 고리를 지도에 따로 둔다. */
+  let selectRing = null;
+  function showSelectRing(latlng) {
+    if (selectRing) { map.removeLayer(selectRing); selectRing = null; }
+    if (!latlng) return;
+    if (!map.getPane('selectPane')) { const p = map.createPane('selectPane'); p.style.zIndex = 640; p.style.pointerEvents = 'none'; }
+    selectRing = L.marker(latlng, { icon: L.divIcon({ className: 'select-ring', iconSize: [30, 30] }), pane: 'selectPane', interactive: false, keyboard: false }).addTo(map);
+  }
+  // 새로 그려진 마커가 선택한 카메라면 초록색도 다시 입힌다
+  map.on('layeradd', e => {
+    const m = e.layer;
+    if (!selectRing || !activeMarker || m === selectRing || !(m instanceof L.Marker) || typeof m.getChildCount === 'function') return;
+    if (m !== activeMarker) {
+      const name = x => x.getTooltip?.()?.getContent?.();
+      if (!m.getLatLng().equals(selectRing.getLatLng()) || !name(m) || name(m) !== name(activeMarker)) return;
+      activeMarker = m;
+    }
+    m.getElement()?.classList.add('active');
+  });
   let activeHls = null;
   const camMarkers = new Map();
   const lastAutoReopen = new Map(); // camKey -> ts (패널 열 때 자동 재탐색 throttle)
@@ -2438,6 +2460,7 @@
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
     marker?.getElement()?.classList.add('active');
+    showSelectRing(marker?.getLatLng?.() || (Number.isFinite(Number(cam.lat)) && Number.isFinite(Number(cam.lng)) ? L.latLng(Number(cam.lat), Number(cam.lng)) : null));
 
     stopVideo();
     activeCamForPanel = cam;
@@ -2796,6 +2819,7 @@
     document.getElementById('videoFooter').style.display = 'none';
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = null;
+    showSelectRing(null);
     activeCamForPanel = null;
     activeCctvForPanel = null;
   }
@@ -4331,6 +4355,7 @@
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
     marker.getElement()?.classList.add('active');
+    showSelectRing(marker.getLatLng());
     stopVideo();
     activeCamForPanel = null;
     activeCctvForPanel = c;
