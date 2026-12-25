@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.33';
+const VERSION = '3.34';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2485,11 +2485,16 @@ async function ggStreamUrl(id) {
   const view = await fetchWithTimeout('https:' + m[0], {
     headers: { 'User-Agent': UA, 'Referer': `${GG_BASE}/`, 'Origin': GG_BASE },
   }, 12000);
-  const body = (await view.text()).trim();
+  const body = (await view.text()).replace(/^\uFEFF/, '').trim();
   let url = '';
-  if (/^https?:\/\/\S+\.m3u8/i.test(body)) url = body.split(/\s+/)[0];
+  const found = body.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
+  if (found) url = found[0].replace(/\\\//g, '/');
   else if (/^#EXTM3U/.test(body)) url = view.url;
-  if (!url) throw new Error('gitsview_' + view.status);
+  if (!url) {
+    const e = new Error('gitsview_' + view.status);
+    e.peek = body.slice(0, 160).replace(/[A-Za-z0-9+/=!_%-]{24,}/g, m => m.slice(0, 6) + '…') + ' | type ' + (view.headers.get('content-type') || '');
+    throw e;
+  }
   memSet(key, url, GG_TTL_MS);
   return { url, cached: false };
 }
@@ -2501,7 +2506,7 @@ async function handleGg(request, url, cors, id, asJson) {
     h.set('Location', r.url); h.set('Cache-Control', 'no-store');
     return new Response(null, { status: 302, headers: h });
   } catch (e) {
-    return json({ ok: false, id, error: String(e?.message || e) }, 502, cors);
+    return json({ ok: false, id, error: String(e?.message || e), peek: e?.peek }, 502, cors);
   }
 }
 /* 경기도 지도 페이지 구조 확인용(임시) */
