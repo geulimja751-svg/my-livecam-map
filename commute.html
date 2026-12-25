@@ -759,6 +759,7 @@ function attach(id){
   if (!t || !c) return Promise.resolve();
   if (t.hls) { try { t.hls.destroy(); } catch(e){} t.hls = null; }
   t.el.classList.remove("err");
+  { const m = t.el.querySelector(".msg"); if (m && m.firstChild && m.firstChild.nodeType === 3) m.firstChild.nodeValue = "영상을 불러오지 못했어요"; }
   t.playing = false; t.lastUrl = c.url;
   const v = t.video;
   v.removeAttribute("src"); v.load();
@@ -773,6 +774,19 @@ function attach(id){
         if (ktictId(c.url) && nav.keys.its) refreshKtict(true).then(() => attach(id));
         else setTimeout(() => attach(id), 1500);
         return;
+      }
+      // 실패 이유를 칸에 표시(ITS 카메라는 주소 갱신 상태까지)
+      const msgEl = t.el.querySelector(".msg");
+      if (msgEl && msgEl.firstChild && msgEl.firstChild.nodeType === 3) {
+        let why = "영상을 불러오지 못했어요";
+        const kid = ktictId(c.url);
+        if (kid) {
+          if (!nav.keys.its) why = "ITS 인증키가 없어 최신 주소를 못 받았어요";
+          else if (/^갱신 실패/.test(itsStatus)) why = "ITS " + itsStatus.split("\n")[0];
+          else if (freshMap && !freshMap[kid]) why = "ITS 목록에서 이 카메라를 못 찾았어요";
+          else why = "ITS 영상을 불러오지 못했어요 (최신 주소로 다시 시도해도 실패)";
+        }
+        msgEl.firstChild.nodeValue = why;
       }
       t.el.classList.add("err"); fin();
     };
@@ -1160,7 +1174,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-23-e";
+const APP_VERSION = "2026-12-25-a";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1538,7 +1552,7 @@ $("nvAll").onclick = async () => {
 const DEFAULT_BBOX = "129.0,129.6,35.2,35.8";   // 울산 일대
 const ktictRe = /^https?:\/\/cctvsec\.ktict\.co\.kr\/(\d+)\//;
 const ktictId = url => { const m = (url || "").match(ktictRe); return m ? m[1] : null; };
-let freshMap = null, freshAt = 0, freshBusy = null, itsStatus = "";
+let freshMap = null, freshAt = 0, freshBusy = null, itsStatus = "", freshFailAt = 0;
 
 function updateItsStatus(){ const el = $("itsStatus"); if (el) el.textContent = itsStatus; }
 
@@ -1547,6 +1561,8 @@ function refreshKtict(force){
   if (freshBusy) return freshBusy;
   const age = Date.now() - freshAt;
   if (freshMap && age < (force ? 20 * 1000 : 3 * 60 * 1000)) return Promise.resolve(true);
+  // 방금 실패했으면(할당량 초과 등) 1분 동안은 다시 조회하지 않는다 — 칸마다 재시도하며 호출이 쌓이는 걸 막음
+  if (Date.now() - freshFailAt < 60 * 1000) return Promise.resolve(false);
   freshBusy = (async () => {
     try {
       const [minX, maxX, minY, maxY] = (nav.bbox || DEFAULT_BBOX).split(",").map(x => x.trim());
@@ -1581,6 +1597,26 @@ function refreshKtict(force){
         if ([...wanted].every(id => map[id])) break;
       }
       if (!okAny) throw lastErr || new Error("목록을 받지 못했어요");
+      // 설정한 조회 범위 밖에 있어 못 찾은 카메라: 위치를 알면 그 주변(±0.03°)만 다시 조회
+      const lost = [];
+      Object.values(state.sets).forEach(set => set.cams.forEach(c => {
+        const id = ktictId(c.url);
+        if (id && !map[id] && Number.isFinite(c.lat) && Number.isFinite(c.lng) && !lost.some(x => x.id === id)) lost.push({id, lat:c.lat, lng:c.lng});
+      }));
+      for (const L0 of lost.slice(0, 6)) {
+        for (const type of ["all", "its", "ex"]) {
+          try {
+            const d = 0.03;
+            const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
+              + "&type=" + type + "&cctvType=1&minX=" + (L0.lng - d) + "&maxX=" + (L0.lng + d) + "&minY=" + (L0.lat - d) + "&maxY=" + (L0.lat + d) + "&getType=json";
+            const j = await xfetch(url);
+            let data = j && j.response && j.response.data;
+            if (data && !Array.isArray(data)) data = [data];
+            (data || []).forEach(x => { const k = x && x.cctvurl && ktictId(x.cctvurl); if (k && !map[k]) map[k] = x.cctvurl.replace(/^http:/, "https:"); });
+          } catch(e){}
+          if (map[L0.id]) break;
+        }
+      }
       freshMap = map; freshAt = Date.now();
       nav.itsAt = freshAt; saveNav();   // 마지막으로 최신 주소를 받은 시각 (다음 접속 때 바로 시작할지 판단)
 
@@ -1603,6 +1639,7 @@ function refreshKtict(force){
       return true;
     } catch(e){
       itsStatus = "갱신 실패: " + e.message;
+      freshFailAt = Date.now();
       return false;
     } finally { freshBusy = null; updateItsStatus(); }
   })();
