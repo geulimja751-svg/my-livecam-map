@@ -3824,7 +3824,7 @@
       camera?.originalUrl
     ];
     const isUtic = String(source || '').toUpperCase() === 'UTIC';
-    const isFloodControl = isUtic && (urls.some(isFloodControlCctvUrl) || /^E6[0-3]/.test(camera?.uticId || ''));
+    const isFloodControl = isUtic && (urls.some(isFloodControlCctvUrl) || (isFloodId(camera?.uticId) && !String(url || '').trim()));
     // 홍수통제소만 UTIC 내부의 별도 유형으로 표시한다. KBS는 사용자가 추가하는 일반 카메라다.
     if (isFloodControl) classes.push('flood-control');
     if (!String(url || '').trim() && !camera?.uticId) classes.push('unavailable');
@@ -4444,6 +4444,21 @@
     let n = 0; x.forEach(g => { if (y.has(g)) n++; });
     return n / Math.min(x.size, y.size);
   }
+  const isFloodId = id => /^E6[0-3]/.test(id || '');
+  // 홍수통제소 이름 '울산시(신답교)(저해상도)'에서 지점 이름 '신답교'만
+  const floodSpot = name => { const m = String(name).replace(/\(저해상도\)/, '').match(/\((.+)\)\s*$/); return uticNameKey(m ? m[1] : name); };
+  // 두 카메라가 같은 카메라라고 볼 수 있는지(0이면 아님). 홍수통제소는 지점 이름까지 같아야 한다.
+  // ('울산신답사거리'와 '울산시(신답교)'는 지역 이름이 같고 가깝지만 다른 카메라)
+  function uticSameScore(c, o, m) {
+    if (isFloodId(o[0])) {
+      const url = String(c.url || '').trim();
+      if (url && !/(hrfco|geumriver|yeongsanriver|nakdongriver)\.go\.kr/i.test(url)) return 0;   // 이미 다른 기관 영상이 있는 카메라
+      if (/(거리|교차로|로터리|로타리|IC|JC|나들목)/i.test(c.name || '')) return 0;
+      return uticNameKey(c.name).includes(floodSpot(o[1])) ? 1 : (m <= 5 && !url ? 0.5 : 0);
+    }
+    const sim = uticNameSim(c.name, o[1]);
+    return sim >= 0.5 ? sim : (m <= 5 && !String(c.url || '').trim() ? 0.4 : 0);
+  }
   function mergeUticOpenList(items, open) {
     const CELL = 0.002;                                    // 약 200m 칸으로 나눠 가까운 것만 비교
     const key = (la, lo) => Math.floor(la / CELL) + ':' + Math.floor(lo / CELL);
@@ -4464,8 +4479,8 @@
       around(openGrid, la, lo).forEach(o => {
         const m = dist(la, lo, o[2], o[3]);
         if (m > 100) return;
-        const sim = uticNameSim(c.name, o[1]);
-        if (sim < 0.4 && !(m <= 5 && !hasUrl(c))) return;  // 이름이 다르면 사실상 같은 자리일 때만(주소 없는 카메라 한정)
+        const sim = uticSameScore(c, o, m);
+        if (!sim) return;
         const score = sim * 100 - m;
         if (!best || score > best.score) best = { o, score };
       });
@@ -4482,7 +4497,8 @@
     const linked = new Set(out.map(c => c.uticId).filter(Boolean));
     open.forEach(([id, name, lat, lng]) => {
       if (linked.has(id)) return;
-      if (around(itemGrid, lat, lng).some(c => dist(lat, lng, Number(c.lat), Number(c.lng)) <= 60)) return;
+      // 홍수통제소는 옆에 도로 카메라가 있어도 다른 카메라이므로 추가한다
+      if (!isFloodId(id) && around(itemGrid, lat, lng).some(c => dist(lat, lng, Number(c.lat), Number(c.lng)) <= 60)) return;
       out.push({ id: 'utic:' + id, name, lat, lng, url: '', uticId: id, originalName: name, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: 'utic:' + id, __openOnly: true });
       st.added++;
     });
