@@ -634,6 +634,9 @@
   .video-wrap video{ object-fit:contain; background:#000; }
   .video-state{ background:radial-gradient(ellipse at center, #10151e 0%, #05070a 70%); }
   .video-state .spin{ border-color:rgba(255,255,255,.08); border-top-color:var(--accent); }
+  .mjpeg-view{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070a; }
+  .mjpeg-again{ position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:rgba(0,0,0,.55); color:#fff; font-size:12.5px; text-align:center; }
+  .mjpeg-again button{ padding:9px 18px; border-radius:999px; border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.14); color:#fff; font-size:14px; cursor:pointer; }
   #cctvState, #directHlsState{ z-index:1; }   /* 빈 플레이어가 안내를 가리지 않게 */
   /* 홍수통제소: 영상이 켜지는 동안 지난번 마지막 장면을 깔고 안내는 아래쪽에 작게 */
   .video-state.has-still{ justify-content:flex-end; padding:0; background:#05070a; }
@@ -2054,6 +2057,7 @@
   const lastAutoReopen = new Map(); // camKey -> ts (패널 열 때 자동 재탐색 throttle)
 
   function stopVideo() {
+    try { window.__stopJeonju?.(); } catch (_) {}
     try { document.getElementById('cctvVideo')?.__saveStill?.(); } catch (_) {}
     if (activeHls) { try { activeHls.destroy(); } catch (e) {} activeHls = null; }
     // KBS 기상 CCTV 재시도 타이머가 이전 카메라 패널에 남지 않도록 정리한다.
@@ -4395,6 +4399,8 @@
         return;
       }
 
+      if (jeonjuIdOf(streamUrl)) { playJeonju(videoWrap, jeonjuIdOf(streamUrl), () => playSeq === cctvPlaybackSequence); return; }
+
       const streamType = getExternalUrlType(streamUrl);
       if (streamType === 'unsupported') {
         videoWrap.innerHTML = '<div class="video-state">지원하지 않는 영상 주소입니다.<br><small>HTTP/HTTPS 방식의 .m3u8, .mp4 등의 주소를 사용해 주세요.</small></div>';
@@ -4622,6 +4628,93 @@
     });
     if (n || left.length) console.log(`[옹진군] ${n}개 연결, 못 맞춘 ${left.length}개` + (left.length ? ': ' + left.join(' / ') : ''));
   }
+  /* 전주시 교통정보센터: 영상이 m3u8이 아니라 웹소켓으로 오는 JPEG 사진이다. 이름으로 카메라 번호를 찾아 전용 재생기로 보여 준다.
+     주소 칸에는 공식 페이지 + #cctv=번호 를 넣어 '새 탭에서 열기'는 공식 페이지로 간다. */
+  const JEONJU_PAGE = 'https://its.jeonju.go.kr/its/traffic2.view';
+  const JEONJU_CAMS = {
+    '호남제일문': 6,
+  };
+  const JEONJU_LIMIT_MS = 30000;      // 공식 사이트의 제공 시간(30초)을 그대로 지킨다
+  const jeonjuKey = n => String(n || '').replace(/^\s*(전북특별자치도|전라북도|전북)?\s*전주시?\s*/, '').replace(/[^가-힣A-Za-z0-9]/g, '');
+  function fillJeonjuUrls(items) {
+    const left = [];
+    let n = 0;
+    items.forEach(c => {
+      if (String(c.url || '').trim() || c.uticId || !/^\s*(전북특별자치도|전라북도|전북)?\s*전주시?\s/.test(c.name || '')) return;
+      const id = JEONJU_CAMS[jeonjuKey(c.name)];
+      if (!id) { left.push(c.name); return; }
+      c.url = `${JEONJU_PAGE}#cctv=${id}`;
+      n++;
+    });
+    if (n || left.length) console.log(`[전주] ${n}개 연결, 못 맞춘 ${left.length}개` + (left.length ? ': ' + left.join(' / ') : ''));
+  }
+  const jeonjuIdOf = u => { const m = /^https:\/\/its\.jeonju\.go\.kr\/its\/traffic2\.view#cctv=(\d+)$/.exec(u || ''); return m ? Number(m[1]) : 0; };
+  function playJeonju(wrap, id, isCurrent) {
+    window.__stopJeonju?.();
+    wrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>전주시 영상 연결 중…</div></div><img class="mjpeg-view" alt="" style="visibility:hidden">';
+    const img = wrap.querySelector('img'), state = wrap.querySelector('#cctvState');
+    let ws = null, done = false, first = false, loading = false, next = null, limitTimer = 0;
+    const stop = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(firstTimer); clearTimeout(limitTimer);
+      if (window.__stopJeonju === stop) window.__stopJeonju = null;
+      try { ws && ws.close(); } catch (_) {}
+    };
+    const alive = () => !done && isCurrent() && img.isConnected;
+    const fail = msg => {
+      const show = alive();
+      stop();
+      if (show) wrap.innerHTML = `<div class="video-state">전주시 영상을 열지 못했습니다.<br><small>${msg}<br>'새 탭에서 열기'를 누르면 공식 사이트에서 볼 수 있어요.</small></div>`;
+    };
+    const pause = () => {
+      const show = alive();
+      stop();
+      if (!show) return;
+      const box = document.createElement('div');
+      box.className = 'mjpeg-again';
+      box.innerHTML = '<div>전주시는 영상을 30초씩 제공해요</div><button type="button">다시 보기</button>';
+      box.querySelector('button').onclick = () => { if (isCurrent()) playJeonju(wrap, id, isCurrent); };
+      wrap.appendChild(box);
+    };
+    // 앞 사진을 그리는 동안 온 사진은 가장 새것만 남긴다(밀려서 늦어지지 않게)
+    const draw = blob => {
+      if (loading) { next = blob; return; }
+      loading = true;
+      const src = URL.createObjectURL(blob);
+      const end = ok => {
+        URL.revokeObjectURL(src);
+        loading = false;
+        if (ok && !first && !done) {
+          first = true;
+          clearTimeout(firstTimer);
+          state?.remove(); img.style.visibility = '';
+          limitTimer = setTimeout(pause, JEONJU_LIMIT_MS);
+        }
+        const n = next; next = null;
+        if (n && !done) draw(n);
+      };
+      img.onload = () => end(true);
+      img.onerror = () => end(false);
+      img.src = src;
+    };
+    const firstTimer = setTimeout(() => fail('카메라가 응답하지 않아요. 꺼져 있을 수 있어요.'), 12000);
+    window.__stopJeonju = stop;
+    ws = new WebSocket('wss://its.jeonju.go.kr/xeus-gate/stream');
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => ws.send(JSON.stringify({   // 공식 페이지가 보내는 것과 같은 내용
+      cmd: 'open', cctvMgrNo: 'CTV' + String(id).padStart(7, '0'), size: '1280x720', bitrate: '100k', framerate: 'undefined',
+      userId: 'tester1', evtType: '112', timestamp: '', speed: 'undefined', codec: 'mjpeg', src: '' }));
+    ws.onmessage = e => {
+      if (!alive()) { stop(); return; }
+      if (typeof e.data === 'string') { console.log('[전주] 서버 메시지:', e.data.slice(0, 200)); return; }
+      const b = new Uint8Array(e.data);
+      let i = 0;                                   // 사진 앞에 머리말이 붙어 있으면 건너뛴다
+      while (i < Math.min(b.length - 2, 512) && !(b[i] === 0xFF && b[i + 1] === 0xD8 && b[i + 2] === 0xFF)) i++;
+      if (b[i] === 0xFF && b[i + 1] === 0xD8) draw(new Blob([b.subarray(i)], { type: 'image/jpeg' }));
+    };
+    ws.onclose = () => { if (!done) first ? pause() : fail('서버가 연결을 끊었어요.'); };
+  }
   function mergeUticOpenList(items, open) {
     fillOngjinUrls(items);
     const CELL = 0.002;                                    // 약 200m 칸으로 나눠 가까운 것만 비교
@@ -4744,6 +4837,7 @@
       const openList = await openListP;
       const merged = mergeUticOpenList(itemsAll, Array.isArray(openList) ? openList : []);
       uticData = merged.items;
+      fillJeonjuUrls(uticData);
       console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
       uticLoaded = true;
       renderUticMarkersInView();
