@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.36';
+const VERSION = '3.37';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2498,23 +2498,29 @@ async function handleGg(request, url, cors, id, asJson) {
     return json({ ok: false, id, error: String(e?.message || e) }, 502, cors);
   }
 }
-/* 경기도 지도 페이지 구조 확인용(임시) */
-async function handleGgProbe(path, cors, url_re) {
-  const mask = t => String(t).replace(/[A-Za-z0-9+=!_%-]{28,}/g, m => m.slice(0, 6) + '…');
-  const out = { path };
-  try {
-    const res = await fetchWithTimeout(GG_BASE + path, { headers: { 'User-Agent': UA, 'Referer': GG_BASE + '/' } }, 12000);
-    const html = await res.text();
-    out.status = res.status; out.length = html.length; out.type = res.headers.get('content-type');
-    if (url_re === 'head') { out.head = mask(html.slice(0, 600)); return json(out, 200, cors); }
-    const hits = [];
-    const re = new RegExp(url_re || "searchCctv =|outCctvUrl =|webLoad[A-Za-z]*Cctv[A-Za-z]*\\.do", 'g');
-    let m;
-    while ((m = re.exec(html)) && hits.length < 40) hits.push(mask(html.slice(Math.max(0, m.index - 90), m.index + 140)).replace(/\s+/g, ' '));
-    out.hits = hits;
-    out.scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/gi)].map(x => x[1]);
-  } catch (e) { out.error = String(e?.message || e); }
-  return json(out, 200, cors);
+// 경기도 CCTV 목록(번호/이름/경도/위도/…@…) → [[번호, 이름, 위도, 경도], …]. 6시간 메모리에 둔다.
+async function handleGgList(cors) {
+  let list = memGet('GG_LIST');
+  if (!list) {
+    const res = await fetchWithTimeout(`${GG_BASE}/web/map/webLoadCCTVData.do`, {
+      headers: { 'User-Agent': UA, 'Referer': `${GG_BASE}/web/map/webMap.do?opt=3` },
+    }, 15000);
+    const text = await res.text();
+    list = [];
+    for (const row of text.split('@')) {
+      const f = row.trim().split('/');
+      if (f.length < 6 || !/^\d{1,6}$/.test(f[0])) continue;
+      const lng = Number(f[f.length - 5]), lat = Number(f[f.length - 4]);
+      if (!(lat > 33 && lat < 39 && lng > 124 && lng < 132)) continue;
+      list.push([Number(f[0]), f.slice(1, -5).join('/').trim(), lat, lng]);
+    }
+    if (list.length < 100) return json({ ok: false, error: 'gg_list_empty', n: list.length }, 502, cors);
+    memSet('GG_LIST', list, 6 * 3600);
+  }
+  const h = new Headers(cors);
+  h.set('Content-Type', 'application/json; charset=utf-8');
+  h.set('Cache-Control', 'public, max-age=21600');
+  return new Response(JSON.stringify(list), { headers: h });
 }
 
 /* ───────────────────────── 길찾기 API 중계 ─────────────────────────
@@ -2917,11 +2923,7 @@ export default {
 
       const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
-      if (url.pathname === '/gg/probe') {
-        const p = url.searchParams.get('p') || '';
-        if (!/^\/(web|gtdb)\/[A-Za-z0-9_/.-]+(\?[A-Za-z0-9_=&.-]*)?$/.test(p)) return json({ ok: false }, 400, cors);
-        return await handleGgProbe(p, cors, url.searchParams.get('re'));
-      }
+      if (url.pathname === '/gg/list.json') return await handleGgList(cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);

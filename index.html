@@ -4432,6 +4432,7 @@
         return;
       }
 
+      if (isGgStream(streamUrl)) { playGg(videoWrap, streamUrl, () => playSeq === cctvPlaybackSequence); return; }
       if (jeonjuIdOf(streamUrl)) { playJeonju(videoWrap, jeonjuIdOf(streamUrl), () => playSeq === cctvPlaybackSequence); return; }
 
       const streamType = getExternalUrlType(streamUrl);
@@ -4777,6 +4778,64 @@
     };
     ws.onclose = () => { if (!done) first ? pause() : fail('서버가 연결을 끊었어요.'); };
   }
+  /* 경기도교통정보센터 카메라: 주소가 비어 있는 경기도 카메라를 위치·이름으로 찾아 워커(/gg/번호.mp4)로 연결한다.
+     목록은 하루 동안 이 브라우저에 둔다. 워커가 누를 때마다 경기도 공개 팝업에서 영상 주소를 받는다(사용자 허용). */
+  const GG_LIST_KEY = 'gg-cctv-list-v1';
+  async function loadGgList() {
+    try { const o = JSON.parse(localStorage.getItem(GG_LIST_KEY) || 'null'); if (o && Date.now() - o.at < 864e5) return o.list; } catch (_) {}
+    try {
+      const list = await (await fetch(`${KBS_AUTO_WORKER_ORIGIN}/gg/list.json`)).json();
+      if (Array.isArray(list) && list.length > 100) { try { localStorage.setItem(GG_LIST_KEY, JSON.stringify({ at: Date.now(), list })); } catch (_) {} return list; }
+    } catch (e) { console.warn('[경기도] 목록을 받지 못했어요', e.message); }
+    return [];
+  }
+  const isGgStream = u => /^https:\/\/utic-cctv-proxy\.soop-proxy\.workers\.dev\/gg\/\d+\.mp4$/.test(u || '');
+  function fillGgUrls(items, ggList) {
+    if (!ggList.length) return;
+    const grid = new Map(), cell = 0.003, key = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
+    ggList.forEach(g => { const k = key(g[2], g[3]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(g); });
+    const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
+    const used = new Set();
+    let n = 0;
+    const left = [];
+    items.forEach(c => {
+      if (String(c.url || '').trim() || c.uticId) return;
+      const la = Number(c.lat), lo = Number(c.lng);
+      if (!(la > 36.8 && la < 38.4 && lo > 126.3 && lo < 127.9)) return;   // 경기·인천·서울 범위
+      let best = null;
+      const a = Math.floor(la / cell), b = Math.floor(lo / cell);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((a + i) + ':' + (b + j)) || []).forEach(g => {
+        const m = dist(la, lo, g[2], g[3]);
+        if (m > 200 || used.has(g[0])) return;
+        const nameOk = uticCoreSame(c.name, g[1]) || uticNameSim(c.name, g[1]) >= 0.5 || uticNameKey(c.name).includes(uticNameKey(g[1]));
+        if (!nameOk && m > 30) return;
+        const score = (nameOk ? 1000 : 0) - m;
+        if (!best || score > best.score) best = { g, score };
+      });
+      if (!best) { if (/^\s*경기/.test(c.name || '')) left.push(c.name); return; }
+      used.add(best.g[0]);
+      c.url = `${KBS_AUTO_WORKER_ORIGIN}/gg/${best.g[0]}.mp4`;
+      n++;
+    });
+    console.log(`[경기도] ${n}개 연결, 못 맞춘 경기 카메라 ${left.length}개` + (left.length ? ': ' + left.slice(0, 30).join(' / ') : ''));
+  }
+  function playGg(wrap, url, isCurrent) {
+    wrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>경기도 영상 연결 중…</div></div><video id="cctvVideo" muted playsinline></video>';
+    const video = wrap.querySelector('video'), state = wrap.querySelector('#cctvState');
+    video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : true;
+    video.muted = !getSoundOn();
+    const ready = () => { if (isCurrent()) { state?.remove(); video.play().catch(() => {}); } };
+    const fail = () => { if (isCurrent()) wrap.innerHTML = '<div class="video-state"><div>경기도 영상을 열지 못했어요</div><a href="https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3" target="_blank" rel="noopener" style="color:var(--accent)">경기도교통정보센터에서 보기 ↗</a></div>'; };
+    // 서버가 HLS 목록을 주면 hls.js, 영상 파일(mp4)을 주면 그대로 재생
+    const direct = () => { video.addEventListener('loadeddata', ready, { once: true }); video.addEventListener('error', fail, { once: true }); video.src = url; video.load(); };
+    if (window.Hls && Hls.isSupported()) {
+      const hls = new Hls(FAST_LIVE_HLS_CONFIG);
+      activeHls = hls;
+      hls.on(Hls.Events.MANIFEST_PARSED, ready);
+      hls.on(Hls.Events.ERROR, (_, d) => { if (!d.fatal || activeHls !== hls) return; try { hls.destroy(); } catch (_) {} activeHls = null; if (isCurrent()) direct(); });
+      hls.loadSource(url); hls.attachMedia(video);
+    } else direct();
+  }
   function mergeUticOpenList(items, open) {
     fillOngjinUrls(items);
     const CELL = 0.002;                                    // 약 200m 칸으로 나눠 가까운 것만 비교
@@ -4871,6 +4930,7 @@
         chunks.push(col.doc(id).get());
       }
       const openListP = fetch('utic_open.json').then(r => r.ok ? r.json() : []).catch(() => []);
+      const ggListP = loadGgList();
       const snapshots = await Promise.all(chunks);
       const seen = new Set();
       const itemsAll = [];
@@ -4901,6 +4961,7 @@
       const merged = mergeUticOpenList(itemsAll, Array.isArray(openList) ? openList : []);
       uticData = merged.items;
       fillJeonjuUrls(uticData);
+      fillGgUrls(uticData, await ggListP);
       console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
       uticLoaded = true;
       renderUticMarkersInView();
