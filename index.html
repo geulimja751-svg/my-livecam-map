@@ -4577,6 +4577,12 @@
   const floodSpot = name => { const m = String(name).replace(/\(저해상도\)/, '').match(/\((.+)\)\s*$/); return uticNameKey(m ? m[1] : name); };
   // 두 카메라가 같은 카메라라고 볼 수 있는지(0이면 아님). 홍수통제소는 지점 이름까지 같아야 한다.
   // ('울산신답사거리'와 '울산시(신답교)'는 지역 이름이 같고 가깝지만 다른 카메라)
+  // '서울 중구 회현사거리'와 'UTIC 회현R'처럼 끝의 교차로 표기만 다른 이름은 핵심(회현)이 같으면 같은 곳으로 본다
+  const uticCore = t => {
+    const last = String(t || '').replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).pop() || '';
+    return last.replace(/(사거리|네거리|오거리|삼거리|교차로|로터리|로타리|앞|R)$/i, '').replace(/[^0-9a-z가-힣]/gi, '').toLowerCase();
+  };
+  const uticCoreSame = (a, b) => { const x = uticCore(a); return x.length >= 2 && x === uticCore(b); };
   function uticSameScore(c, o, m) {
     if (isFloodId(o[0])) {
       const url = String(c.url || '').trim();
@@ -4584,7 +4590,9 @@
       if (/(거리|교차로|로터리|로타리|IC|JC|나들목)/i.test(c.name || '')) return 0;
       return uticNameKey(c.name).includes(floodSpot(o[1])) ? 1 : (m <= 5 && !url ? 0.5 : 0);
     }
-    const sim = uticNameSim(c.name, o[1]);
+    const core = uticCoreSame(c.name, o[1]);
+    if (m > 100) return core ? 0.9 : 0;
+    const sim = core ? 1 : uticNameSim(c.name, o[1]);
     return sim >= 0.5 ? sim : (m <= 5 && !String(c.url || '').trim() ? 0.4 : 0);
   }
   /* 옹진군 재난 CCTV(http://218.148.169.193): UTIC 목록에 주소가 비어 있는 섬 카메라를 이름으로 찾아 영상 번호를 채운다.
@@ -4756,7 +4764,8 @@
       let best = null;
       around(openGrid, la, lo).forEach(o => {
         const m = dist(la, lo, o[2], o[3]);
-        if (m > 100) return;
+        // 100m 안에서 찾고, 주소가 비어 있는데 핵심 이름이 같으면 250m까지 본다
+        if (m > 100 && (m > 250 || hasUrl(c) || isFloodId(o[0]))) return;
         const sim = uticSameScore(c, o, m);
         if (!sim) return;
         const score = sim * 100 - m;
