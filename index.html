@@ -4489,11 +4489,16 @@
   // 홍수통제소 영상 서버는 보는 사람이 생기면 그때 영상을 켜서 첫 응답이 10초쯤 걸린다
   const isFloodControlStream = u => /^https:\/\/[^/]*(hrfco|geumriver|yeongsanriver|nakdongriver)\.go\.kr\//i.test(u || '');
   const isFloodId = id => /^E6[0-3]/.test(id || '');
-  /* 낙동강: 공식 사이트의 카메라 팝업을 열면 영상이 바로 나온다 → 영상을 요청하기 전에 같은 팝업 주소를 한 번 부른다.
-     응답 내용은 읽지 않고, 느리거나 실패해도 0.8초 뒤에는 그대로 재생을 시작한다. */
+  /* 낙동강·한강: 공식 사이트의 카메라 팝업을 열면 영상이 바로 나온다 → 영상을 요청하기 전에 같은 팝업 주소를 한 번 부른다.
+     영상 주소와 팝업 주소의 카메라 번호가 같다. 응답 내용은 읽지 않고, 느리거나 실패해도 0.8초 뒤에는 그대로 재생을 시작한다. */
+  const FLOOD_POPUPS = {
+    'cctvlo.nakdongriver.go.kr': 'https://www.nakdongriver.go.kr/sumun/popup/cctvView.do?Obscd=',
+    'lw.hrfco.go.kr': 'https://hrfco.go.kr/sumun/cctvPopup.do?Obscd=',
+  };
   const floodPopupUrl = u => {
-    const m = /^https:\/\/cctvlo\.nakdongriver\.go\.kr\/live\/cctv(\d+)\//i.exec(u || '');
-    return m ? `https://www.nakdongriver.go.kr/sumun/popup/cctvView.do?Obscd=${m[1]}` : '';
+    const m = /^https:\/\/([^/]+)\/live\/cctv(\d+)\//i.exec(u || '');
+    const base = m && FLOOD_POPUPS[m[1].toLowerCase()];
+    return base ? base + m[2] : '';
   };
   function wakeFloodCam(u) {
     const popup = floodPopupUrl(u);
