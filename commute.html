@@ -713,6 +713,9 @@ function load(){
 function persist(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} }
 
 const state = load();
+// 절전(5초 뒤 멈춤) 설정은 기기마다 따로: 다른 기기에서 켠 게 Firebase로 넘어와 이 기기 자동 재생을 멈추지 않게
+const SAVER_KEY = "cctvMultiview.saver.local.v1";
+try { state.saver = localStorage.getItem(SAVER_KEY) === "1"; } catch(e){ state.saver = false; }
 state.route = state.routes.some(r => r.id === "1") ? "1" : state.routes[0].id;   // 항상 첫 경로(이예로) · 출근으로 시작
 state.dir = "go";
 const key = () => state.route + "-" + state.dir;
@@ -1168,7 +1171,11 @@ $("bCols").onchange = () => {
   state.pcCols = $("bCols").value === "auto" ? "auto" : +$("bCols").value;
   persist(); applyCols();
 };
-$("bSave").onclick = () => { state.saver = !state.saver; $("bSave").classList.toggle("on", state.saver); persist(); refreshAll(); };
+$("bSave").onclick = () => {
+  state.saver = !state.saver;
+  try { localStorage.setItem(SAVER_KEY, state.saver ? "1" : "0"); } catch(e){}
+  $("bSave").classList.toggle("on", state.saver); refreshAll();
+};
 $("bRef").onclick = () => refreshAll();
 function refreshAll(){ loadQueue(cur().cams.map(c => c.id), true); }
 
@@ -1199,7 +1206,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-25-c";
+const APP_VERSION = "2026-12-25-d";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -2361,6 +2368,7 @@ function settingsSig(st, nv){
     sets[k] = {...set, cams: (set.cams || []).map(c => [c.id, c.name, camKeyOf(c), c.pos || "", c.noAuto ? 1 : 0])};
   });
   const s2 = {...(st || {}), sets};
+  delete s2.saver; delete s2.route; delete s2.dir;   // 기기별·화면 상태는 비교에서 제외
   const n2 = {...(nv || {})};
   delete n2.itsAt; delete n2.geo; delete n2.keyDel;
   return JSON.stringify([s2, n2]);
