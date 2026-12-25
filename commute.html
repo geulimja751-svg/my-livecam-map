@@ -750,7 +750,7 @@ window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer
 /* ---------- 재생 ---------- */
 const LOAD_TIMEOUT = 2000;     // attach()가 '재생 시작'을 기다리는 최대 시간(ms)
 const LOAD_GAP = 100;          // 카메라를 한 칸씩 시작하는 간격(ms): 0.1초
-const ITS_FRESH_MS = 5 * 60 * 1000;   // 마지막 주소 갱신이 이 시간 안이면 ITS 응답을 기다리지 않고 바로 시작
+const ITS_FRESH_MS = 40 * 60 * 1000;  // 마지막 주소 갱신이 이 시간 안이면 ITS 응답을 기다리지 않고 저장된 주소로 바로 시작(만료돼 있으면 실패 시 새 주소로 다시)
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let loadToken = 0;
 
@@ -1174,7 +1174,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-25-a";
+const APP_VERSION = "2026-12-25-b";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1556,6 +1556,32 @@ let freshMap = null, freshAt = 0, freshBusy = null, itsStatus = "", freshFailAt 
 
 function updateItsStatus(){ const el = $("itsStatus"); if (el) el.textContent = itsStatus; }
 
+// 조회 범위 밖이라 못 찾은 카메라: 카메라 주변(±0.03°)을 유형 셋 동시에 조회해 주소를 채우고, 실패한 칸만 다시 붙인다.
+async function lookupLostKtict(lost){
+  if (!nav.keys.its) return;
+  let changed = 0;
+  await Promise.all(lost.map(async L0 => {
+    const d = 0.03;
+    await Promise.all(["all", "its", "ex"].map(async type => {
+      try {
+        const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
+          + "&type=" + type + "&cctvType=1&minX=" + (L0.lng - d) + "&maxX=" + (L0.lng + d) + "&minY=" + (L0.lat - d) + "&maxY=" + (L0.lat + d) + "&getType=json";
+        const j = await xfetch(url);
+        let data = j && j.response && j.response.data;
+        if (data && !Array.isArray(data)) data = [data];
+        (data || []).forEach(x => { const k = x && x.cctvurl && ktictId(x.cctvurl); if (k && freshMap && !freshMap[k]) freshMap[k] = x.cctvurl.replace(/^http:/, "https:"); });
+      } catch(e){}
+    }));
+  }));
+  Object.values(state.sets).forEach(set => set.cams.forEach(c => {
+    const id = ktictId(c.url);
+    if (id && freshMap && freshMap[id] && freshMap[id] !== c.url) { c.url = freshMap[id]; changed++; }
+  }));
+  if (!changed) return;
+  persist();
+  cur().cams.forEach(c => { const t = tiles[c.id]; if (t && ktictId(c.url) && t.el.classList.contains("err")) { t.retried = false; attach(c.id); } });
+}
+
 function refreshKtict(force){
   if (!nav.keys.its) return Promise.resolve(false);
   if (freshBusy) return freshBusy;
@@ -1569,19 +1595,22 @@ function refreshKtict(force){
       const wanted = new Set();
       Object.values(state.sets).forEach(set => set.cams.forEach(c => { const id = ktictId(c.url); if (id) wanted.add(id); }));
 
-      // 도로유형을 바꿔가며 조회: 내 카메라가 전부 찾아질 때까지
+      // 도로유형(all/its/ex) 조회: 지난번에 내 카메라가 나온 유형만 동시에 부르고(처음엔 셋 다 동시에),
+      // 그래도 못 찾은 카메라가 있으면 나머지 유형을 이어서 부른다. 순서대로 기다리지 않아 빠르다.
       const map = {}, coords = {};
       let total = 0, sample = "", okAny = false, lastErr = null;
-      for (const type of ["all", "its", "ex"]) {
+      const ask = async type => {
+        const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
+          + "&type=" + type + "&cctvType=1&minX=" + minX + "&maxX=" + maxX + "&minY=" + minY + "&maxY=" + maxY + "&getType=json";
         try {
-          const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
-            + "&type=" + type + "&cctvType=1&minX=" + minX + "&maxX=" + maxX + "&minY=" + minY + "&maxY=" + maxY + "&getType=json";
           const j = await xfetch(url);
           let data = j && j.response && j.response.data;
           if (!data && j) data = j.data;
+          if (!data && j && j.response && Number(j.response.datacount) === 0) data = [];
           if (data && !Array.isArray(data)) data = [data];
           if (!data) throw new Error((j && (j.message || (j.response && j.response.message))) || "목록을 받지 못했어요");
           okAny = true; total += data.length;
+          const hit = [];
           data.forEach(x => {
             const u = x && x.cctvurl;
             if (!u) return;
@@ -1589,13 +1618,25 @@ function refreshKtict(force){
             const id = ktictId(u);
             if (id) {
               map[id] = u.replace(/^http:/, "https:");
+              if (wanted.has(id)) hit.push(id);
               const la = +x.coordy, lo = +x.coordx;
               if (Number.isFinite(la) && Number.isFinite(lo) && la && lo) coords[id] = {lat:la, lng:lo};
             }
           });
-        } catch(e){ lastErr = e; }
-        if ([...wanted].every(id => map[id])) break;
+          return hit.length > 0;
+        } catch(e){ lastErr = e; return false; }
+      };
+      let useful = [];
+      try { useful = JSON.parse(localStorage.getItem("cctvMultiview.itsTypes.v1") || "[]"); } catch(e){}
+      const first = useful.length ? useful : ["all", "its", "ex"];
+      const r1 = await Promise.all(first.map(ask));
+      let foundTypes = first.filter((_, i) => r1[i]);
+      const rest = ["all", "its", "ex"].filter(t => !first.includes(t));
+      if (rest.length && ![...wanted].every(id => map[id])) {
+        const r2 = await Promise.all(rest.map(ask));
+        foundTypes = foundTypes.concat(rest.filter((_, i) => r2[i]));
       }
+      if (foundTypes.length) { try { localStorage.setItem("cctvMultiview.itsTypes.v1", JSON.stringify(foundTypes)); } catch(e){} }
       if (!okAny) throw lastErr || new Error("목록을 받지 못했어요");
       // 설정한 조회 범위 밖에 있어 못 찾은 카메라: 위치를 알면 그 주변(±0.03°)만 다시 조회
       const lost = [];
@@ -1603,20 +1644,7 @@ function refreshKtict(force){
         const id = ktictId(c.url);
         if (id && !map[id] && Number.isFinite(c.lat) && Number.isFinite(c.lng) && !lost.some(x => x.id === id)) lost.push({id, lat:c.lat, lng:c.lng});
       }));
-      for (const L0 of lost.slice(0, 6)) {
-        for (const type of ["all", "its", "ex"]) {
-          try {
-            const d = 0.03;
-            const url = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its)
-              + "&type=" + type + "&cctvType=1&minX=" + (L0.lng - d) + "&maxX=" + (L0.lng + d) + "&minY=" + (L0.lat - d) + "&maxY=" + (L0.lat + d) + "&getType=json";
-            const j = await xfetch(url);
-            let data = j && j.response && j.response.data;
-            if (data && !Array.isArray(data)) data = [data];
-            (data || []).forEach(x => { const k = x && x.cctvurl && ktictId(x.cctvurl); if (k && !map[k]) map[k] = x.cctvurl.replace(/^http:/, "https:"); });
-          } catch(e){}
-          if (map[L0.id]) break;
-        }
-      }
+      if (lost.length) setTimeout(() => lookupLostKtict(lost.slice(0, 6)), 0);   // 기다리지 않음
       freshMap = map; freshAt = Date.now();
       nav.itsAt = freshAt; saveNav();   // 마지막으로 최신 주소를 받은 시각 (다음 접속 때 바로 시작할지 판단)
 
