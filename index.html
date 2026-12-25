@@ -4370,7 +4370,7 @@
         return;
       }
 
-      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline></video>';
+      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (isFloodControlStream(streamUrl) ? '홍수통제소 서버가 영상을 켜는 중…<br><small>처음 열 때 10초 정도 걸려요</small>' : streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline></video>';
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
       video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : shouldShowNativeControls(streamType, true);
@@ -4444,6 +4444,8 @@
     let n = 0; x.forEach(g => { if (y.has(g)) n++; });
     return n / Math.min(x.size, y.size);
   }
+  // 홍수통제소 영상 서버는 보는 사람이 생기면 그때 영상을 켜서 첫 응답이 10초쯤 걸린다
+  const isFloodControlStream = u => /^https:\/\/[^/]*(hrfco|geumriver|yeongsanriver|nakdongriver)\.go\.kr\//i.test(u || '');
   const isFloodId = id => /^E6[0-3]/.test(id || '');
   // 홍수통제소 이름 '울산시(신답교)(저해상도)'에서 지점 이름 '신답교'만
   const floodSpot = name => { const m = String(name).replace(/\(저해상도\)/, '').match(/\((.+)\)\s*$/); return uticNameKey(m ? m[1] : name); };
