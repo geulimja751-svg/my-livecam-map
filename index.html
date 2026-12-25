@@ -4405,7 +4405,7 @@
         return;
       }
 
-      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (isFloodControlStream(streamUrl) ? '홍수통제소 서버가 영상을 켜는 중…<br><small>처음 열 때 10초 정도 걸려요</small>' : streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline></video>';
+      videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>' + (floodPopupUrl(streamUrl) ? '교량 카메라 연결 중…' : isFloodControlStream(streamUrl) ? '홍수통제소 서버가 영상을 켜는 중…<br><small>처음 열 때 10초 정도 걸려요</small>' : streamType === 'hls' ? 'HLS 영상 연결 중…' : '동영상 연결 중…') + '</div></div><video id="cctvVideo" muted playsinline></video>';
       const video = document.getElementById('cctvVideo');
       const state = document.getElementById('cctvState');
       video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : shouldShowNativeControls(streamType, true);
