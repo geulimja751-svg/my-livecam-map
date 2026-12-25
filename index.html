@@ -132,7 +132,7 @@
     cursor:pointer; transition:transform 0.15s ease;
   }
   .cam-marker:hover{ transform:scale(1.25); }
-  .cam-marker.active{ background:#ffb020; box-shadow:0 0 0 5px rgba(255,176,32,0.5), 0 0 18px rgba(255,176,32,0.6); }
+  .cam-marker.active{ background:#22c55e; box-shadow:0 0 0 5px rgba(34,197,94,0.5), 0 0 18px rgba(34,197,94,0.6); }
   /* KBS 재난 포털 스트림을 일반 추가 카메라(블루)와 구분: 로즈 핑크 */
   .cam-marker.kbs-disaster,
   .cam-marker.kbs-disaster.active{
@@ -581,7 +581,7 @@
     --m:#4fb3ff; --g:rgba(79,179,255,.22); --g2:rgba(79,179,255,.07);
     background:transparent !important; border:none !important; box-shadow:none !important; overflow:visible;
   }
-  .cam-marker.active{ --m:#ffb020; --g:rgba(255,176,32,.3); --g2:rgba(255,176,32,.1); }
+  .cam-marker.active{ --m:#22c55e; --g:rgba(34,197,94,.34); --g2:rgba(34,197,94,.12); }   /* 선택: UTIC·ITS와 같은 초록 */
   .cam-marker.kbs-disaster{ --m:#f472b6; --g:rgba(244,114,182,.22); --g2:rgba(244,114,182,.07); }
   .cam-marker.kbs-disaster.active{ --m:#ff9fd0; --g:rgba(255,159,208,.3); --g2:rgba(255,159,208,.1); }
   .cam-marker::before{
@@ -2209,7 +2209,7 @@
       if (/^cctvsec\.ktict\.co\.kr$/i.test(u.hostname)) return 'hls';
       if (!/^https?:$/.test(u.protocol)) return 'unsupported';
       const path = u.pathname.toLowerCase();
-      if (path.endsWith('.m3u8') || (u.origin === KBS_AUTO_WORKER_ORIGIN && path === '/tcp-hls')) return 'hls';
+      if (path.endsWith('.m3u8') || (u.origin === KBS_AUTO_WORKER_ORIGIN && (path === '/tcp-hls' || path === '/hls'))) return 'hls';
       if (/\.(mp4|m4v|webm|ogv|ogg|mov)$/i.test(path)) return 'video';
       return 'page';
     } catch (_) {
@@ -3480,7 +3480,7 @@
         return `${KBS_AUTO_WORKER_ORIGIN}/busan-safecity.m3u8?u=${encodeURIComponent(u.toString())}`;
       }
 
-      if (/^218\.148\.169\.19[34]$/.test(host) && u.protocol === 'http:' && u.port === '1935' &&
+      if (/^(218\.148\.169\.19[34]|210\.179\.218\.52|211\.236\.72\.94)$/.test(host) && u.protocol === 'http:' && u.port === '1935' &&
           /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname)) {
         return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(u.toString())}`;
       }
