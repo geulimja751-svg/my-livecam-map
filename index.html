@@ -3476,7 +3476,7 @@
         return `${KBS_AUTO_WORKER_ORIGIN}/busan-safecity.m3u8?u=${encodeURIComponent(u.toString())}`;
       }
 
-      if (host === '218.148.169.194' && u.protocol === 'http:' && u.port === '1935' &&
+      if (/^218\.148\.169\.19[34]$/.test(host) && u.protocol === 'http:' && u.port === '1935' &&
           /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname)) {
         return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(u.toString())}`;
       }
@@ -4606,7 +4606,10 @@
       const k = ongjinKey(c.name);
       const spot = ongjinSpots.find(s => k.endsWith(s) && k.length - s.length <= 6);
       if (!spot) { left.push(c.name); return; }
-      c.url = `http://218.148.169.194:1935/live/${ONGJIN_STREAMS[spot]}.stream/playlist.m3u8`;
+      const id = ONGJIN_STREAMS[spot];
+      // 영상 서버가 둘이다: 1~44번은 …193, 45번부터와 38번은 …194
+      const host = id <= 44 && id !== 38 ? '218.148.169.193' : '218.148.169.194';
+      c.url = `http://${host}:1935/live/${id}.stream/playlist.m3u8`;
       n++;
     });
     if (n || left.length) console.log(`[옹진군] ${n}개 연결, 못 맞춘 ${left.length}개` + (left.length ? ': ' + left.join(' / ') : ''));
