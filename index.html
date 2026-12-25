@@ -3554,8 +3554,14 @@
     // Native HLS를 지원하는 Safari/iOS에서는 HLS.js를 사용하지 않는다.
     if (!(window.Hls && Hls.isSupported()) && video.canPlayType('application/vnd.apple.mpegurl')) {
       let fallbackUsedNative = false;
+      let nativeFloodRetries = 0;
       const onNativeError = () => {
         if (!isCurrentSafe()) return;
+        if (!fallbackUsedNative && isFloodControlStream(primaryUrl) && nativeFloodRetries < 2) {
+          nativeFloodRetries++;
+          setTimeout(() => { if (isCurrentSafe() && !fallbackUsedNative) { video.src = primaryUrl; video.load(); } }, 300);
+          return;
+        }
         if (!fallbackUsedNative && fallbackUrl && fallbackUrl !== primaryUrl) {
           fallbackUsedNative = true;
           video.src = fallbackUrl;
@@ -3578,6 +3584,7 @@
 
     const directKbsWeather = isKbsMeteorologicalDirectUrl(primaryUrl);
     let fallbackUsed = false;
+    let floodRetries = 0;          // 홍수통제소 같은 주소 재요청 횟수
     let onFallback = false;        // 현재 Worker 폴백 주소를 재생 중인지
     let networkRecoveries = 0;     // KBS 직접 연결 재시작 횟수
     let fallbackRecoveries = 0;    // KBS 폴백 구간 재시도 횟수
@@ -3656,6 +3663,19 @@
 
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal || !isCurrentSafe() || activeHls !== hls) return;
+
+        // 홍수통제소: 영상을 켜다 실패하면 404(또는 시간 초과)를 준다. 곧바로 다시 요청하면 켜지는 일이 많아
+        // 해외망에서 막히는 워커 우회로 가기 전에 같은 주소를 두 번까지 다시 요청한다.
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && /^manifest/i.test(data.details || '')
+            && !onFallback && isFloodControlStream(primaryUrl) && floodRetries < 2) {
+          floodRetries++;
+          console.log(`[홍수통제소] 영상 켜기 실패 → 다시 요청 ${floodRetries}/2`);
+          retryTimer = window.__liveCamHlsRetryTimer = setTimeout(() => {
+            window.__liveCamHlsRetryTimer = null;
+            if (isCurrentSafe() && activeHls === hls) hls.loadSource(primaryUrl);
+          }, 300);
+          return;
+        }
 
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           // 0) 401·403·404·410은 다시 시도해도 같은 결과(주소 만료·삭제) → 바로 실패로 넘겨 주소 갱신 등을 하게 한다.
@@ -4403,6 +4423,7 @@
         () => playSeq === cctvPlaybackSequence,
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
+          if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
           if (c.uticId && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
           // ITS 주소는 인증값이 만료됐을 수 있으니 최신 주소를 받아 한 번만 다시 시도
@@ -4508,14 +4529,26 @@
   }
   // 카메라 번호 → 최신 영상 주소(워커). 4분 동안 다시 쓴다.
   const uticStreamCache = new Map();
+  // 홍수통제소 주소는 바뀌지 않는 형식이라 이 브라우저에 7일 기억해 0.4초를 아낀다(재생에 실패하면 지움).
+  const FLOOD_URL_KEY = 'flood-stream-url-v1';
+  const readFloodUrls = () => { try { return JSON.parse(localStorage.getItem(FLOOD_URL_KEY) || '{}'); } catch (_) { return {}; } };
+  const writeFloodUrls = o => { try { localStorage.setItem(FLOOD_URL_KEY, JSON.stringify(o)); } catch (_) {} };
+  function forgetUticStream(id) {
+    uticStreamCache.delete(id);
+    const o = readFloodUrls();
+    if (o[id]) { delete o[id]; writeFloodUrls(o); }
+  }
   async function resolveUticStream(id) {
     const hit = uticStreamCache.get(id);
     if (hit && Date.now() - hit.at < 4 * 60 * 1000) return hit;
+    const saved = isFloodId(id) && readFloodUrls()[id];
+    if (saved && Date.now() - saved.at < 7 * 864e5) return saved;
     const res = await fetch(`${KBS_AUTO_WORKER_ORIGIN}/stream?cctvId=${encodeURIComponent(id)}`);
     const j = await res.json().catch(() => null);
     if (!j || !j.ok || !j.url) throw new Error(j && j.busy ? 'UTIC 접속량이 많아요. 잠시 뒤 다시 열어 주세요' : 'UTIC에서 재생할 수 있는 주소를 받지 못했어요');
     const v = { url: j.url, fallback: j.fallbackUrl || '', at: Date.now() };
     uticStreamCache.set(id, v);
+    if (isFloodId(id)) { const o = readFloodUrls(); o[id] = v; writeFloodUrls(o); }
     return v;
   }
 
