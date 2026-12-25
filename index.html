@@ -4420,6 +4420,14 @@
       const corsFallbackUrl = uticFallback || getHlsCorsFallbackUrl(originalStreamUrl);
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
       if (!streamUrl) {
+        // 경기도 시내 카메라: 영상이 기관별 인증 주소로만 나와 여기서 틀 수 없다 → 공식 지도로 안내(카메라별 바로가기 주소는 없음)
+        if (/^\s*경기(도)?\s/.test(c.cctvname || '')) {
+          const page = 'https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3';
+          const word = escapeHtml(String(c.cctvname).trim().replace(/^경기(도)?\s+/, '').split(/\s+/).slice(1).join(' ') || c.cctvname);
+          videoWrap.innerHTML = `<div class="video-state"><div>경기도 공식 사이트에서만 볼 수 있는 카메라예요</div><a href="${page}" target="_blank" rel="noopener" style="color:var(--accent)">경기도교통정보센터 열기 ↗</a><small>열린 지도에서 '${word}'을(를) 검색하세요</small></div>`;
+          const ob = document.getElementById('openTabBtn'); if (ob) ob.href = page;
+          return;
+        }
         videoWrap.innerHTML = '<div class="video-state">등록된 스트림 URL이 없습니다</div>';
         return;
       }
