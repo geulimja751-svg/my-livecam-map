@@ -599,6 +599,9 @@
   .cam-marker.active::after{ inset:-7px; animation-duration:3s; }
   @keyframes breathe{ 0%,100%{ transform:scale(.9); opacity:.6; } 50%{ transform:scale(1.05); opacity:.9; } }
   .cctv-marker{ box-shadow:0 0 0 3px rgba(255,197,138,.22), 0 0 10px rgba(255,197,138,.35); }
+  /* 점은 작게 보이되, 손가락으로 누르는 영역은 넓게(보이지 않는 테두리). 터치 화면은 더 넓게 */
+  .cctv-marker::after{ content:''; position:absolute; inset:-6px; border-radius:50%; }
+  @media (pointer:coarse){ .cctv-marker::after{ inset:-12px; } }
   .marker-cluster-custom{ background:rgba(255,197,138,.18); border-color:rgba(255,197,138,.45); }
   .marker-cluster-custom span{ background:var(--warm); }
 
@@ -3874,6 +3877,8 @@
     (list || []).forEach(c => {
       const id = String(c.cctvurl || `${c.cctvname || ''}:${c.coordy}:${c.coordx}`);
       if (itsMarkerById.has(id)) return;
+      const k0 = ktictIdOf(id);
+      if (k0 && itsKtictIdSet.has(k0)) return;   // 같은 카메라가 이미 점으로 있음
       const marker = makeCctvMarker(c, 'ITS');
       if (!marker) return;
       itsMarkerById.set(id, marker);
@@ -3943,6 +3948,8 @@
       list.forEach(c => {
           const id = String(c.cctvurl || `${c.cctvname || ''}:${c.coordy}:${c.coordx}`);
           if (itsMarkerById.has(id)) return;
+          const k0 = ktictIdOf(id);
+          if (k0 && itsKtictIdSet.has(k0)) return;   // 같은 카메라가 이미 점으로 있음(인증값만 다른 주소)
           const marker = makeCctvMarker(c, 'ITS');
           if (!marker) return;
           // 데이터/마커 객체만 보관하고 실제 지도에는 현재 화면 근처만 표시한다.
