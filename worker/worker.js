@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.20';
+const VERSION = '3.21';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2429,7 +2429,9 @@ async function handleRelay(request, url, cors) {
   const target = url.searchParams.get('url') || '';
   let t;
   try { t = new URL(target); } catch { return json({ ok: false, error: 'invalid_url' }, 400, cors); }
-  if (t.protocol !== 'https:' || !RELAY_HOSTS.has(t.hostname.toLowerCase()) || t.username || t.password || t.port) {
+  // 포트는 막되, ITS 오픈API의 공식 포트(9443)만 예외로 허용
+  const portOk = !t.port || (t.hostname.toLowerCase() === 'openapi.its.go.kr' && t.port === '9443');
+  if (t.protocol !== 'https:' || !RELAY_HOSTS.has(t.hostname.toLowerCase()) || t.username || t.password || !portOk) {
     return json({ ok: false, error: 'relay_host_not_allowed', host: t.hostname }, 403, cors);
   }
   const headers = new Headers();
