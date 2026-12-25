@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.28';
+const VERSION = '3.29';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1141,10 +1141,14 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
     };
   }
 
-  const cands = extractPlaylists(html).map(url => ({
-    url,
-    resolver: 'UTIC_OPEN_DATA',
-  }));
+  // 서울 교통 CCTV: 워커가 받는 주소의 서버(211.236.72.94)는 해외에서 연결되지 않는다.
+  // 국내 브라우저가 받는 같은 번호의 서버(210.179.218.52)를 먼저 시도한다.
+  const cands = extractPlaylists(html).flatMap(url => {
+    const list = url.startsWith('http://211.236.72.94:1935/')
+      ? [url.replace('211.236.72.94', '210.179.218.52'), url]
+      : [url];
+    return list.map(u => ({ url: u, resolver: 'UTIC_OPEN_DATA' }));
+  });
 
   att.found = cands.length;
 
@@ -1352,6 +1356,7 @@ async function resolveAll(env, cctvId, probeOrigin) {
         attempts.push({
           step: name + ':probe',
           host: new URL(c.url).host,
+          path: /^\/live\/\d+\.stream\//.test(new URL(c.url).pathname) ? new URL(c.url).pathname : undefined,
           status: p.status,
           playable: p.ok,
         });
