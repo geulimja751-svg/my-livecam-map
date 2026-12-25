@@ -3709,6 +3709,20 @@
             switchToFallback();
             return;
           }
+          // 첫 목록(manifest)을 못 받은 경우 startLoad()는 목록을 다시 요청하지 않는다 → 직접 한 번 더 받고, 그래도 안 되면 실패로 넘긴다
+          if (/^manifest/i.test(data.details || '')) {
+            if (genericRecoveries >= 1) {
+              destroyHls(hls);
+              onFailure('스트림 서버에 연결하지 못했습니다. 카메라가 꺼져 있거나 주소가 바뀌었을 수 있습니다.');
+              return;
+            }
+            genericRecoveries++;
+            retryTimer = window.__liveCamHlsRetryTimer = setTimeout(() => {
+              window.__liveCamHlsRetryTimer = null;
+              if (isCurrentSafe() && activeHls === hls) hls.loadSource(onFallback || fallbackUsed ? fallbackUrl : primaryUrl);
+            }, 1000);
+            return;
+          }
           if (genericRecoveries >= GENERIC_MAX_RECOVERIES) {
             onFailure('스트림 서버에 연결하지 못했습니다. 카메라가 꺼져 있거나 주소가 바뀌었을 수 있습니다.');
             destroyHls(hls);
@@ -3810,10 +3824,10 @@
       camera?.originalUrl
     ];
     const isUtic = String(source || '').toUpperCase() === 'UTIC';
-    const isFloodControl = isUtic && urls.some(isFloodControlCctvUrl);
+    const isFloodControl = isUtic && (urls.some(isFloodControlCctvUrl) || /^E6[0-3]/.test(camera?.uticId || ''));
     // 홍수통제소만 UTIC 내부의 별도 유형으로 표시한다. KBS는 사용자가 추가하는 일반 카메라다.
     if (isFloodControl) classes.push('flood-control');
-    if (!String(url || '').trim()) classes.push('unavailable');
+    if (!String(url || '').trim() && !camera?.uticId) classes.push('unavailable');
     return classes.join(' ');
   }
 
@@ -3836,6 +3850,7 @@
     });
     marker.on('click', () => openCctv({
       cctvid: source === 'UTIC' ? getUticStableId(c) : '',
+      uticId: source === 'UTIC' ? (c.uticId || '') : '',
       cctvname: name,
       cctvurl: source === 'UTIC' ? (c.url || '') : (c.cctvurl || ''),
       originalName: source === 'UTIC' ? (c.originalName ?? c.name ?? 'UTIC CCTV') : '',
@@ -4296,8 +4311,10 @@
     if (editBtnCctv) editBtnCctv.style.display = 'none';
     const uticEditBtn = document.getElementById('panelCctvEditBtn');
     const uticDeleteBtn = document.getElementById('panelCctvDeleteBtn');
-    if (uticEditBtn) uticEditBtn.style.display = c.source === 'UTIC' ? '' : 'none';
-    if (uticDeleteBtn) uticDeleteBtn.style.display = c.source === 'UTIC' ? '' : 'none';
+    // 공개 목록에서만 온 카메라는 Firestore 원본이 없어 수정·삭제할 수 없다
+    const uticEditable = c.source === 'UTIC' && !c.uticDataItem?.__openOnly;
+    if (uticEditBtn) uticEditBtn.style.display = uticEditable ? '' : 'none';
+    if (uticDeleteBtn) uticDeleteBtn.style.display = uticEditable ? '' : 'none';
     document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : `${c.source || 'ITS'} CCTV`;
     document.getElementById('panelSrc').textContent = `source: ${c.source || 'ITS'}`;
     // UTIC/ITS CCTV는 YouTube 영상 제목 대신 실제 카메라 이름을 표시한다.
@@ -4325,9 +4342,18 @@
           console.warn('[ITS] 새 주소 받기 실패, 저장된 주소로 시도', e.message);
         }
       }
+      // 저장된 주소가 없거나(홍수통제소 등) 방금 실패한 UTIC 카메라는 번호로 최신 주소를 받는다
+      let uticFallback = '';
+      if (c.uticId && (!originalStreamUrl || c.__uticRetried)) {
+        const r = await resolveUticStream(c.uticId);
+        if (playSeq !== cctvPlaybackSequence) return;
+        originalStreamUrl = r.url; uticFallback = r.fallback;
+        c = { ...c, __uticRetried: true };
+        const ob = document.getElementById('openTabBtn'); if (ob) ob.href = r.url;
+      }
       const workerPlaybackUrl = getAutoWorkerPlaybackUrl(originalStreamUrl);
       let streamUrl = workerPlaybackUrl || originalStreamUrl;
-      const corsFallbackUrl = getHlsCorsFallbackUrl(originalStreamUrl);
+      const corsFallbackUrl = uticFallback || getHlsCorsFallbackUrl(originalStreamUrl);
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
       if (!streamUrl) {
         videoWrap.innerHTML = '<div class="video-state">등록된 스트림 URL이 없습니다</div>';
@@ -4377,6 +4403,8 @@
         () => playSeq === cctvPlaybackSequence,
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
+          // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
+          if (c.uticId && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
           // ITS 주소는 인증값이 만료됐을 수 있으니 최신 주소를 받아 한 번만 다시 시도
           if (ktictIdOf(c.cctvurl) && !c.__ktictRetried) {
             videoWrap.innerHTML = '<div class="video-state"><div class="spin"></div><div>영상 주소가 만료돼 새 주소를 받는 중…</div></div>';
@@ -4401,6 +4429,78 @@
     }
   }
 
+  /* ===== UTIC 공개 목록(utic_open.json: [번호, 이름, 위도, 경도]) 합치기 =====
+     Firestore 목록에는 UTIC 카메라 번호가 없고 홍수통제소는 영상 주소가 비어 있다.
+     위치와 이름으로 짝을 찾아 번호를 붙이고(화면에서만, Firestore는 바꾸지 않음), 영상 주소는 열 때 워커가 받아 온다.
+     - 주소가 있는 기존 카메라: 그대로 두고, 재생이 실패할 때만 번호로 새 주소를 받는다.
+     - 주소가 없는 기존 카메라: 번호로 재생한다. 같은 카메라가 두 번 있으면 하나만 남긴다.
+     - 근처에 기존 카메라가 없는 새 카메라: 지도에 추가한다.
+     국도·고속도로는 UTIC 번호가 자주 바뀌고 ITS에서 이미 나오므로 이 목록에서 뺐다. */
+  const uticNameKey = t => String(t || '').replace(/저해상도|전남광주|광역시|특별시/g, '').replace(/[^0-9a-z가-힣]/gi, '').toLowerCase();
+  function uticNameSim(a, b) {
+    const grams = t => { const s = new Set(); for (let i = 0; i < t.length - 1; i++) s.add(t.slice(i, i + 2)); return s; };
+    const x = grams(uticNameKey(a)), y = grams(uticNameKey(b));
+    if (!x.size || !y.size) return 0;
+    let n = 0; x.forEach(g => { if (y.has(g)) n++; });
+    return n / Math.min(x.size, y.size);
+  }
+  function mergeUticOpenList(items, open) {
+    const CELL = 0.002;                                    // 약 200m 칸으로 나눠 가까운 것만 비교
+    const key = (la, lo) => Math.floor(la / CELL) + ':' + Math.floor(lo / CELL);
+    const around = (grid, la, lo) => {
+      const r = [], a = Math.floor(la / CELL), b = Math.floor(lo / CELL);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const g = grid.get((a + i) + ':' + (b + j)); if (g) r.push(...g); }
+      return r;
+    };
+    const put = (grid, la, lo, v) => { const k = key(la, lo); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(v); };
+    const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
+    const openGrid = new Map();
+    open.forEach(o => put(openGrid, o[2], o[3], o));
+    const hasUrl = c => !!String(c.url || '').trim();
+    const usedByEmpty = new Set(), out = [], itemGrid = new Map(), st = { filled: 0, linked: 0, dup: 0, added: 0 };
+    items.forEach(c => {
+      const la = Number(c.lat), lo = Number(c.lng);
+      let best = null;
+      around(openGrid, la, lo).forEach(o => {
+        const m = dist(la, lo, o[2], o[3]);
+        if (m > 100) return;
+        const sim = uticNameSim(c.name, o[1]);
+        if (sim < 0.4 && !(m <= 5 && !hasUrl(c))) return;  // 이름이 다르면 사실상 같은 자리일 때만(주소 없는 카메라 한정)
+        const score = sim * 100 - m;
+        if (!best || score > best.score) best = { o, score };
+      });
+      if (best) {
+        if (!hasUrl(c)) {
+          if (usedByEmpty.has(best.o[0])) { st.dup++; return; }
+          usedByEmpty.add(best.o[0]); st.filled++;
+        } else st.linked++;
+        c.uticId = best.o[0];
+      }
+      out.push(c);
+      put(itemGrid, la, lo, c);
+    });
+    const linked = new Set(out.map(c => c.uticId).filter(Boolean));
+    open.forEach(([id, name, lat, lng]) => {
+      if (linked.has(id)) return;
+      if (around(itemGrid, lat, lng).some(c => dist(lat, lng, Number(c.lat), Number(c.lng)) <= 60)) return;
+      out.push({ id: 'utic:' + id, name, lat, lng, url: '', uticId: id, originalName: name, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: 'utic:' + id, __openOnly: true });
+      st.added++;
+    });
+    return { items: out, st };
+  }
+  // 카메라 번호 → 최신 영상 주소(워커). 4분 동안 다시 쓴다.
+  const uticStreamCache = new Map();
+  async function resolveUticStream(id) {
+    const hit = uticStreamCache.get(id);
+    if (hit && Date.now() - hit.at < 4 * 60 * 1000) return hit;
+    const res = await fetch(`${KBS_AUTO_WORKER_ORIGIN}/stream?cctvId=${encodeURIComponent(id)}`);
+    const j = await res.json().catch(() => null);
+    if (!j || !j.ok || !j.url) throw new Error(j && j.busy ? 'UTIC 접속량이 많아요. 잠시 뒤 다시 열어 주세요' : 'UTIC에서 재생할 수 있는 주소를 받지 못했어요');
+    const v = { url: j.url, fallback: j.fallbackUrl || '', at: Date.now() };
+    uticStreamCache.set(id, v);
+    return v;
+  }
+
   // UTIC 원본 데이터는 한 번만 읽고, 현재 화면 주변의 마커만 생성/표시한다.
   // 전체 1.4만 개를 한꺼번에 MarkerCluster에 넣지 않아 확대/축소 부담을 줄인다.
   let uticData = [];
@@ -4422,6 +4522,7 @@
         const id = `chunk_${String(i).padStart(3, '0')}`;
         chunks.push(col.doc(id).get());
       }
+      const openListP = fetch('utic_open.json').then(r => r.ok ? r.json() : []).catch(() => []);
       const snapshots = await Promise.all(chunks);
       const seen = new Set();
       const itemsAll = [];
@@ -4448,7 +4549,10 @@
           if (Number.isFinite(lat) && Number.isFinite(lng) && lat && lng) itemsAll.push(item);
         });
       });
-      uticData = itemsAll;
+      const openList = await openListP;
+      const merged = mergeUticOpenList(itemsAll, Array.isArray(openList) ? openList : []);
+      uticData = merged.items;
+      console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
       uticLoaded = true;
       renderUticMarkersInView();
       const urlFields = c => [c.url, c.cctvurl, c.streamUrl, c.stream_url, c.videoUrl, c.originalUrl];
