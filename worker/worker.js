@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.25';
+const VERSION = '3.26';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -464,7 +464,9 @@ async function* decodeChunkedBody(reader, initial) {
   }
 }
 
-function makeTcpBodyStream(reader, initial, socket, chunked) {
+// length: Content-Length(모르면 null). 서버가 응답 뒤에도 연결을 9초쯤 열어 두므로
+// 연결이 끊기기를 기다리지 않고 그 크기만큼 받으면 바로 끝낸다.
+function makeTcpBodyStream(reader, initial, socket, chunked, length = null) {
   if (chunked) {
     const iterator = decodeChunkedBody(reader, initial);
     return new ReadableStream({
@@ -490,22 +492,32 @@ function makeTcpBodyStream(reader, initial, socket, chunked) {
   }
 
   let first = initial || new Uint8Array(0);
+  let left = length === null ? Infinity : length;
+  const finish = (controller) => {
+    controller.close();
+    Promise.resolve().then(() => socket.close()).catch(() => {});
+  };
   return new ReadableStream({
     async pull(controller) {
       try {
+        if (left <= 0) { finish(controller); return; }
+        let data;
         if (first.length) {
-          const part = first;
+          data = first;
           first = new Uint8Array(0);
-          controller.enqueue(part);
-          return;
-        }
-        const part = await reader.read();
-        if (part.done) {
-          controller.close();
-          try { await socket.close(); } catch {}
         } else {
-          controller.enqueue(part.value);
+          const part = await reader.read();
+          if (part.done) {
+            if (left !== Infinity) throw new Error('tcp_body_truncated');
+            finish(controller);
+            return;
+          }
+          data = part.value;
         }
+        if (data.length > left) data = data.subarray(0, left);
+        left -= data.length;
+        if (data.length) controller.enqueue(data);
+        if (left <= 0) finish(controller);
       } catch (error) {
         controller.error(error);
         try { await socket.close(); } catch {}
@@ -594,7 +606,10 @@ async function fetchSpecialTcpHttp(target, init = {}) {
       return new Response(null, { status, headers });
     }
 
-    const body = makeTcpBodyStream(reader, parsed.body, socket, chunked);
+    const body = makeTcpBodyStream(
+      reader, parsed.body, socket, chunked,
+      /^\d+$/.test(headers.get('content-length') || '') ? Number(headers.get('content-length')) : null
+    );
     return new Response(body, { status, headers });
   } catch (error) {
     try { await socket.close(); } catch {}
