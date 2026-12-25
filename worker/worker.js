@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.34';
+const VERSION = '3.35';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2482,8 +2482,12 @@ async function ggStreamUrl(id) {
   const html = await page.text();
   const m = html.match(/\/\/gitsview\.gg\.go\.kr\/\d+\/[^"'\s<>]+/);
   if (!m) throw new Error('popup_without_stream');
+  // 팝업은 아이폰이면 이 주소를 영상(mp4)으로 바로 틀고, 그 밖에는 $.get 으로 받은 HLS 주소를 쓴다 → PC 브라우저처럼 요청한다
   const view = await fetchWithTimeout('https:' + m[0], {
-    headers: { 'User-Agent': UA, 'Referer': `${GG_BASE}/`, 'Origin': GG_BASE },
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+      'Accept': '*/*', 'Referer': `${GG_BASE}/`, 'Origin': GG_BASE,
+    },
   }, 12000);
   const body = (await view.text()).replace(/^\uFEFF/, '').trim();
   let url = '';
@@ -2510,15 +2514,16 @@ async function handleGg(request, url, cors, id, asJson) {
   }
 }
 /* 경기도 지도 페이지 구조 확인용(임시) */
-async function handleGgProbe(path, cors) {
-  const mask = t => String(t).replace(/[A-Za-z0-9+/=!_%-]{24,}/g, m => m.slice(0, 6) + '…');
+async function handleGgProbe(path, cors, url_re) {
+  const mask = t => String(t).replace(/[A-Za-z0-9+=!_%-]{28,}/g, m => m.slice(0, 6) + '…');
   const out = { path };
   try {
     const res = await fetchWithTimeout(GG_BASE + path, { headers: { 'User-Agent': UA, 'Referer': GG_BASE + '/' } }, 12000);
     const html = await res.text();
-    out.status = res.status; out.length = html.length;
+    out.status = res.status; out.length = html.length; out.type = res.headers.get('content-type');
+    if (url_re === 'head') { out.head = mask(html.slice(0, 600)); return json(out, 200, cors); }
     const hits = [];
-    const re = /iframe|\.do['"?]|\.json|ajax|\$\.post|\$\.get|cctv[A-Za-z]*List|getCctv/gi;
+    const re = new RegExp(url_re || "searchCctv =|outCctvUrl =|webLoad[A-Za-z]*Cctv[A-Za-z]*\\.do", 'g');
     let m;
     while ((m = re.exec(html)) && hits.length < 40) hits.push(mask(html.slice(Math.max(0, m.index - 90), m.index + 140)).replace(/\s+/g, ' '));
     out.hits = hits;
@@ -2930,7 +2935,7 @@ export default {
       if (url.pathname === '/gg/probe') {
         const p = url.searchParams.get('p') || '';
         if (!/^\/(web|gtdb)\/[A-Za-z0-9_/.-]+(\?[A-Za-z0-9_=&.-]*)?$/.test(p)) return json({ ok: false }, 400, cors);
-        return await handleGgProbe(p, cors);
+        return await handleGgProbe(p, cors, url.searchParams.get('re'));
       }
 
       if (url.pathname === '/tcp-hls') {
