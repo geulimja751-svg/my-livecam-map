@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.24';
+const VERSION = '3.25';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -108,7 +108,7 @@ function validateGenericTcpHlsUrl(raw) {
     return u.protocol === 'http:' &&
       u.hostname === '218.148.169.194' &&
       u.port === '1935' &&
-      /^\/live\/\d+\.stream\/chunklist_[A-Za-z0-9_-]+\.m3u8$/i.test(u.pathname);
+      /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname);
   } catch (_) {
     return false;
   }
@@ -2427,7 +2427,7 @@ async function handleGenericTcpHls(request, url, env, cors) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ ok: false, error: 'GET only' }, 405, cors);
   const raw = url.searchParams.get('u') || '';
   if (!validateGenericTcpHlsUrl(raw)) {
-    return json({ ok: false, error: 'invalid_tcp_hls_url', allowedHost: '218.148.169.194:1935', pathPattern: '/live/{id}.stream/chunklist_{name}.m3u8' }, 400, cors);
+    return json({ ok: false, error: 'invalid_tcp_hls_url', allowedHost: '218.148.169.194:1935', pathPattern: '/live/{id}.stream/playlist.m3u8 | chunklist_{name}.m3u8' }, 400, cors);
   }
   const target = new URL(raw).toString();
   const signedUrl = new URL('/hls', url.origin);
