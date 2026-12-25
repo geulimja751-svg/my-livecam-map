@@ -3477,7 +3477,7 @@
       }
 
       if (host === '218.148.169.194' && u.protocol === 'http:' && u.port === '1935' &&
-          /^\/live\/\d+\.stream\/chunklist_[A-Za-z0-9_-]+\.m3u8$/i.test(u.pathname)) {
+          /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname)) {
         return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(u.toString())}`;
       }
 
@@ -4573,7 +4573,19 @@
     const sim = uticNameSim(c.name, o[1]);
     return sim >= 0.5 ? sim : (m <= 5 && !String(c.url || '').trim() ? 0.4 : 0);
   }
+  /* 옹진군 재난 CCTV(218.148.169.193): UTIC 목록에 주소가 비어 있는 섬 카메라를 이름으로 찾아 영상 번호를 채운다.
+     이름은 '인천 옹진'과 띄어쓰기·기호를 뺀 형태. 영상은 http라서 워커(/tcp-hls)를 거쳐 재생된다. */
+  const ONGJIN_STREAMS = {
+    '덕적도헬기장인근한전주': 118,
+  };
+  const ongjinKey = n => String(n || '').replace(/인천(광역시)?|옹진군?/g, '').replace(/[^가-힣A-Za-z0-9]/g, '');
+  function fillOngjinUrl(c) {
+    if (String(c.url || '').trim() || !/옹진/.test(c.name || '')) return;
+    const id = ONGJIN_STREAMS[ongjinKey(c.name)];
+    if (id) c.url = `http://218.148.169.194:1935/live/${id}.stream/playlist.m3u8`;
+  }
   function mergeUticOpenList(items, open) {
+    items.forEach(fillOngjinUrl);
     const CELL = 0.002;                                    // 약 200m 칸으로 나눠 가까운 것만 비교
     const key = (la, lo) => Math.floor(la / CELL) + ':' + Math.floor(lo / CELL);
     const around = (grid, la, lo) => {
