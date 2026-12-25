@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.22';
+const VERSION = '3.23';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1130,6 +1130,12 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
 
   att.found = cands.length;
 
+  if (/^E61/.test(cctvId) && !cands.some(c => isFloodStream(c.url))) {
+    att.floodHint = (normalizeHtml(html).match(/.{0,160}nakdong.{0,200}/gi) || [])
+      .slice(0, 4).map(t => sanitizeText(t, secrets).slice(0, 380));
+    att.cameraIp = /^[A-Za-z0-9_.-]{1,40}$/.test(ip) ? ip : null;
+  }
+
   if (!cands.length) {
     att.preview = sanitizeText(
       normalizeHtml(html),
@@ -1226,6 +1232,13 @@ function stepBusan(env, info, cctvId) {
 
 /* ───────────────────────── 기존 UTIC Resolver 전체 ───────────────────────── */
 
+// 홍수통제소 영상 서버: 해외망(워커)에서는 접속이 막히는 일이 많아 워커가 미리 재생해 보지 않고
+// UTIC 공식 페이지가 알려 준 주소를 그대로 브라우저에 넘긴다.
+const FLOOD_HOST_RE = /(^|\.)(hrfco|geumriver|yeongsanriver|nakdongriver)\.go\.kr$/i;
+function isFloodStream(u) {
+  try { return FLOOD_HOST_RE.test(new URL(u).hostname); } catch { return false; }
+}
+
 async function resolveAll(env, cctvId, probeOrigin) {
   const attempts = [];
   let info;
@@ -1291,6 +1304,20 @@ async function resolveAll(env, cctvId, probeOrigin) {
       });
 
       continue;
+    }
+
+    const flood = cands.find(c => isFloodStream(c.url));
+    if (flood) {
+      return {
+        ok: true,
+        ...meta,
+        resolver: 'FLOOD_DIRECT',
+        upstream: flood.url,
+        https: flood.url.startsWith('https:'),
+        acao: null,
+        probeOrigin,
+        attempts,
+      };
     }
 
     for (const c of cands.slice(0, 3)) {
@@ -1528,6 +1555,7 @@ async function handleStream(request, url, env, ctx, cors) {
     rec.https &&
     (
       rec.resolver === 'CLOUDFLARE_KV_DIRECT' ||
+      rec.resolver === 'FLOOD_DIRECT' ||
       corsOk
     );
 
@@ -1541,6 +1569,8 @@ async function handleStream(request, url, env, ctx, cors) {
     name: rec.name || null,
     url: playUrl,
     playUrl,
+    // 직접 재생이 안 될 때(CORS 등) 한 번 쓸 워커 경유 주소
+    fallbackUrl: direct ? await proxied(url.origin, env, rec.upstream) : null,
     mode: direct ? 'direct' : 'proxy',
     streamHost: safeHost(rec.upstream),
     resolver: rec.resolver,
