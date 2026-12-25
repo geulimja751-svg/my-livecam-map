@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.32';
+const VERSION = '3.33';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2468,20 +2468,54 @@ async function handleGenericTcpHls(request, url, env, cors) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-/* 경기도교통정보센터 팝업 구조 확인용(임시): 영상 주소가 어디서 오는지 찾는다. 긴 값은 가린다. */
-async function handleGgProbe(id, cors) {
-  const mask = t => String(t).replace(/[A-Za-z0-9+/=!_%-]{20,}/g, m => m.slice(0, 6) + '…');
-  const out = { id };
+/* 경기도교통정보센터 CCTV(사용자 허용): 카메라를 누를 때 공개 팝업 페이지를 한 번 열어
+   페이지가 내주는 영상 주소(120분 유효)를 받아 브라우저를 그 주소로 보낸다. 미리 받아 두거나 모으지 않는다. */
+const GG_BASE = 'https://gits.gg.go.kr';
+const GG_TTL_MS = 100 * 60 * 1000;
+async function ggStreamUrl(id) {
+  const key = 'GG:' + id;
+  const hit = memGet(key);
+  if (hit) return { url: hit, cached: true };
+  const page = await fetchWithTimeout(`${GG_BASE}/web/popup/webCctvPopup.do?cctvId=${id}`, {
+    headers: { 'User-Agent': UA, 'Referer': `${GG_BASE}/web/trafficInfo/webMapInfo.do?opt=3` },
+  }, 12000);
+  const html = await page.text();
+  const m = html.match(/\/\/gitsview\.gg\.go\.kr\/\d+\/[^"'\s<>]+/);
+  if (!m) throw new Error('popup_without_stream');
+  const view = await fetchWithTimeout('https:' + m[0], {
+    headers: { 'User-Agent': UA, 'Referer': `${GG_BASE}/`, 'Origin': GG_BASE },
+  }, 12000);
+  const body = (await view.text()).trim();
+  let url = '';
+  if (/^https?:\/\/\S+\.m3u8/i.test(body)) url = body.split(/\s+/)[0];
+  else if (/^#EXTM3U/.test(body)) url = view.url;
+  if (!url) throw new Error('gitsview_' + view.status);
+  memSet(key, url, GG_TTL_MS);
+  return { url, cached: false };
+}
+async function handleGg(request, url, cors, id, asJson) {
   try {
-    const res = await fetchWithTimeout(`https://gits.gg.go.kr/web/popup/webCctvPopup.do?cctvId=${id}`, {
-      headers: { 'User-Agent': UA, 'Referer': 'https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3' },
-    }, 12000);
+    const r = await ggStreamUrl(id);
+    if (asJson) return json({ ok: true, id, host: safeHost(r.url), cached: r.cached }, 200, cors);
+    const h = new Headers(cors);
+    h.set('Location', r.url); h.set('Cache-Control', 'no-store');
+    return new Response(null, { status: 302, headers: h });
+  } catch (e) {
+    return json({ ok: false, id, error: String(e?.message || e) }, 502, cors);
+  }
+}
+/* 경기도 지도 페이지 구조 확인용(임시) */
+async function handleGgProbe(path, cors) {
+  const mask = t => String(t).replace(/[A-Za-z0-9+/=!_%-]{24,}/g, m => m.slice(0, 6) + '…');
+  const out = { path };
+  try {
+    const res = await fetchWithTimeout(GG_BASE + path, { headers: { 'User-Agent': UA, 'Referer': GG_BASE + '/' } }, 12000);
     const html = await res.text();
     out.status = res.status; out.length = html.length;
     const hits = [];
-    const re = /gitsview|\.m3u8|!hls|ajax|\$\.post|\$\.get|fetch\(|\.do\b|src\s*=|url\s*:/gi;
+    const re = /iframe|\.do['"?]|\.json|ajax|\$\.post|\$\.get|cctv[A-Za-z]*List|getCctv/gi;
     let m;
-    while ((m = re.exec(html)) && hits.length < 40) hits.push(mask(html.slice(Math.max(0, m.index - 120), m.index + 160)).replace(/\s+/g, ' '));
+    while ((m = re.exec(html)) && hits.length < 40) hits.push(mask(html.slice(Math.max(0, m.index - 90), m.index + 140)).replace(/\s+/g, ' '));
     out.hits = hits;
     out.scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/gi)].map(x => x[1]);
   } catch (e) { out.error = String(e?.message || e); }
@@ -2886,8 +2920,13 @@ export default {
         return await handleKbsDirect(request, url, env, cors);
       }
 
-      const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\/probe$/);
-      if (ggMatch) return await handleGgProbe(ggMatch[1], cors);
+      const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(m3u8|json)$/);
+      if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
+      if (url.pathname === '/gg/probe') {
+        const p = url.searchParams.get('p') || '';
+        if (!/^\/(web|gtdb)\/[A-Za-z0-9_/.-]+(\?[A-Za-z0-9_=&.-]*)?$/.test(p)) return json({ ok: false }, 400, cors);
+        return await handleGgProbe(p, cors);
+      }
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
