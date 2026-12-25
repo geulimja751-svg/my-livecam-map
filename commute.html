@@ -68,6 +68,8 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 .msg{position:absolute;inset:0;display:none;flex-direction:column;gap:6px;align-items:center;justify-content:center;color:#fff;background:#000c;font-size:13px;text-align:center;padding:8px}
 .msg button{width:auto;height:auto;padding:4px 10px;font-size:13px;line-height:1.4;background:#fff3;color:#fff;border:0}
 .tile.err .msg{display:flex}
+/* iOS가 자동 재생을 막을 때 영상마다 뜨는 큰 재생 버튼 숨김(화면을 한 번 터치하면 모두 재생) */
+.tile video::-webkit-media-controls-start-playback-button{display:none!important;-webkit-appearance:none}
 .tile.drag{z-index:15;box-shadow:0 8px 24px #0009;opacity:.92;pointer-events:none}
 .tile.big{position:fixed;inset:0;z-index:20;border-radius:0;aspect-ratio:auto}
 .tile.big video{object-fit:contain}
@@ -754,6 +756,19 @@ const ITS_FRESH_MS = 40 * 60 * 1000;  // 마지막 주소 갱신이 이 시간 �
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let loadToken = 0;
 
+/* ITS 카메라는 워커가 최신 주소를 들고 있는 고정 주소로 튼다 → ITS 응답을 기다리지 않음.
+   실패하면 한 번 fresh=1 로 워커가 새로 받게 해서 다시. */
+const WORKER_BASE_DEFAULT = "https://utic-cctv-proxy.soop-proxy.workers.dev";
+function workerBase(){ return (nav.proxy || WORKER_BASE_DEFAULT).replace(/\/+$/, ""); }
+function playUrlOf(c, fresh){
+  const id = ktictId(c.url);
+  if (!id) return c.url;
+  const q = new URLSearchParams();
+  if (Number.isFinite(c.lat) && Number.isFinite(c.lng)) { q.set("lat", (+c.lat).toFixed(5)); q.set("lng", (+c.lng).toFixed(5)); }
+  if (fresh) q.set("fresh", "1");
+  return workerBase() + "/its/" + id + ".m3u8" + (q.toString() ? "?" + q : "");
+}
+
 function attach(id){
   const t = tiles[id], c = cur().cams.find(x => x.id === id);
   if (!t || !c) return Promise.resolve();
@@ -771,7 +786,7 @@ function attach(id){
       // 처음 실패하면 한 번만 자동 재시도 (ktict는 최신 주소를 받아서, 그 외는 잠깐 뒤에)
       if (!t.retried) {
         t.retried = true; fin();
-        if (ktictId(c.url) && nav.keys.its) refreshKtict(true).then(() => attach(id));
+        if (ktictId(c.url)) { t.freshNext = true; setTimeout(() => attach(id), 300); }   // 워커가 새 주소를 받아서 다시
         else setTimeout(() => attach(id), 1500);
         return;
       }
@@ -781,10 +796,7 @@ function attach(id){
         let why = "영상을 불러오지 못했어요";
         const kid = ktictId(c.url);
         if (kid) {
-          if (!nav.keys.its) why = "ITS 인증키가 없어 최신 주소를 못 받았어요";
-          else if (/^갱신 실패/.test(itsStatus)) why = "ITS " + itsStatus.split("\n")[0];
-          else if (freshMap && !freshMap[kid]) why = "ITS 목록에서 이 카메라를 못 찾았어요";
-          else why = "ITS 영상을 불러오지 못했어요 (최신 주소로 다시 시도해도 실패)";
+          why = "ITS 영상을 불러오지 못했어요 (워커에서 최신 주소로 다시 시도해도 실패)";
         }
         msgEl.firstChild.nodeValue = why;
       }
@@ -794,14 +806,22 @@ function attach(id){
     v.addEventListener("playing", fin, {once:true});
     setTimeout(fin, LOAD_TIMEOUT);
 
+    const src = playUrlOf(c, t.freshNext); t.freshNext = false;
     if (v.canPlayType("application/vnd.apple.mpegurl")) {
-      v.src = c.url;
+      v.src = src;
       v.addEventListener("error", fail, {once:true});
     } else if (window.Hls && Hls.isSupported()) {
       t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6});
-      t.hls.loadSource(c.url);
-      t.hls.attachMedia(v);
-      t.hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+      const hlsRef = t.hls;
+      hlsRef.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+      hlsRef.attachMedia(v);
+      if (/\/its\/\d+\.m3u8/.test(src)) {
+        // hls.js: 워커에서 최신 주소만 받아 직접 연다(넘겨받기 방식은 CORS 출처 문제가 생길 수 있음)
+        fetch(src.replace(".m3u8", ".json")).then(r => r.json()).then(j => {
+          if (t.hls !== hlsRef) return;
+          if (j && j.url) hlsRef.loadSource(j.url); else fail();
+        }).catch(() => { if (t.hls === hlsRef) fail(); });
+      } else hlsRef.loadSource(src);
     } else { fail(); return; }
 
     v.play().catch(()=>{});
@@ -819,8 +839,9 @@ async function loadQueue(ids, force){
   const cams = cur().cams;
   const isK = id => { const c = cams.find(x => x.id === id); return !!(c && ktictId(c.url)); };
   const kt = ids.filter(isK);
-  const hasIts = !!(nav.keys.its && kt.length);
-  const refreshP = hasIts ? Promise.race([refreshKtict(!!force), sleep(6000)]) : Promise.resolve();
+  const hasIts = false;   // ITS도 워커 고정 주소로 바로 시작(기다리지 않음)
+  if (nav.keys.its && kt.length) setTimeout(() => refreshKtict(false).catch(() => {}), 4000);   // 위치(속도 배지)용 갱신은 뒤에서
+  const refreshP = Promise.resolve();
   const recent = !force && nav.itsAt && (Date.now() - nav.itsAt < ITS_FRESH_MS);   // 최근에 갱신했으면 저장된 주소로 바로 시작
 
   // 1) 일반 주소(울산 등)와 최근 갱신된 ktict 주소: 순서대로 0.1초 간격으로 시작 (재생 시작을 기다리지 않음)
@@ -856,6 +877,10 @@ async function loadQueue(ids, force){
  * 화면 밖으로 스크롤된 칸과 탭이 숨겨진 동안에는 다운로드를 멈춘다.
  * 다시 보이면 실시간 위치로 건너뛰어 이어서 재생한다(밀린 영상을 따라잡지 않음).
  * 절전 모드(state.saver)에서는 자동으로 다시 재생하지 않는다. */
+document.addEventListener("touchend", function unlockPlay(){
+  Object.values(tiles).forEach(t => { if (t && t.video && t.video.paused && t.inView !== false && !t.el.classList.contains("err")) t.video.play().catch(() => {}); });
+}, {passive:true});
+
 function setTileLive(t, on){
   if (!t || !t.video) return;
   const v = t.video;
@@ -1174,7 +1199,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-25-b";
+const APP_VERSION = "2026-12-25-c";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -2328,6 +2353,18 @@ function mergeNav(localNav, remoteNav){
   delete out.keyDel;
   return out;
 }
+// 사람이 바꾸는 설정만 뽑은 비교용 문자열(카메라 주소의 인증값·좌표·자동 값 제외)
+function settingsSig(st, nv){
+  const camKeyOf = c => (ktictId(c.url) ? "its:" + ktictId(c.url) : String(c.url || "").split("?")[0]);
+  const sets = {};
+  Object.entries((st && st.sets) || {}).forEach(([k, set]) => {
+    sets[k] = {...set, cams: (set.cams || []).map(c => [c.id, c.name, camKeyOf(c), c.pos || "", c.noAuto ? 1 : 0])};
+  });
+  const s2 = {...(st || {}), sets};
+  const n2 = {...(nv || {})};
+  delete n2.itsAt; delete n2.geo; delete n2.keyDel;
+  return JSON.stringify([s2, n2]);
+}
 function navHasKeys(n){ return !!(n && n.keys && KEY_FIELDS.some(k => k !== "its" && n.keys[k])); }
 
 // 기존 저장 함수에 "바뀌었음" 표시를 덧붙인다(호출하는 쪽 코드는 그대로).
@@ -2476,7 +2513,10 @@ async function pullSync(){
       localStorage.setItem(HIST_KEY, JSON.stringify(merged));
       setSyncMeta({at: r.updatedAt});
     } catch(e){}
-    // 다른 기기에서 바꾼 설정을 화면 전체에 반영하려면 한 번 새로 여는 게 가장 확실하다.
+    // 다른 기기에서 '사람이 바꾼' 설정이 있을 때만 새로 연다. ITS 주소 인증값·좌표·갱신 시각 같은 자동 변경은 무시.
+    let meaningful = true;
+    try { meaningful = settingsSig(JSON.parse(r.state || "null"), JSON.parse(r.nav || "null")) !== settingsSig(state, nav); } catch(e){}
+    if (!meaningful) { finishFirstPull(); hist = merged; sessionStorage.removeItem("syncReloaded"); sync.status = ""; renderSyncUi(); return; }
     if (!sessionStorage.getItem("syncReloaded") && (r.state !== JSON.stringify(state) || r.nav !== JSON.stringify(nav))) {
       sessionStorage.setItem("syncReloaded", "1");
       location.reload();

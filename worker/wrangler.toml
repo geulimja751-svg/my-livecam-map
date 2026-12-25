@@ -12,3 +12,7 @@ keep_vars = true
 binding = "STREAMS"
 # UTIC_CCTV_STREAMS 네임스페이스 ID (비밀값이 아니라 식별자라 그대로 둬도 된다)
 id = "418a96ec76014889aab3adb68437fcce"
+
+# ITS 영상 주소를 출퇴근 시간대(한국시각 06~10시, 16~20시)에 30분마다 미리 받아 둔다. (시간은 UTC 기준)
+[triggers]
+crons = ["*/30 21-23,0 * * *", "*/30 7-10 * * *"]
