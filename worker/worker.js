@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.35';
+const VERSION = '3.36';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2472,6 +2472,7 @@ async function handleGenericTcpHls(request, url, env, cors) {
    페이지가 내주는 영상 주소(120분 유효)를 받아 브라우저를 그 주소로 보낸다. 미리 받아 두거나 모으지 않는다. */
 const GG_BASE = 'https://gits.gg.go.kr';
 const GG_TTL_MS = 100 * 60 * 1000;
+// 팝업 페이지가 내주는 gitsview 주소: 그대로 열면 영상(mp4)이 바로 나온다(팝업의 아이폰용 방식).
 async function ggStreamUrl(id) {
   const key = 'GG:' + id;
   const hit = memGet(key);
@@ -2482,24 +2483,8 @@ async function ggStreamUrl(id) {
   const html = await page.text();
   const m = html.match(/\/\/gitsview\.gg\.go\.kr\/\d+\/[^"'\s<>]+/);
   if (!m) throw new Error('popup_without_stream');
-  // 팝업은 아이폰이면 이 주소를 영상(mp4)으로 바로 틀고, 그 밖에는 $.get 으로 받은 HLS 주소를 쓴다 → PC 브라우저처럼 요청한다
-  const view = await fetchWithTimeout('https:' + m[0], {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
-      'Accept': '*/*', 'Referer': `${GG_BASE}/`, 'Origin': GG_BASE,
-    },
-  }, 12000);
-  const body = (await view.text()).replace(/^\uFEFF/, '').trim();
-  let url = '';
-  const found = body.match(/https?:\/\/[^"'\s<>]+\.m3u8[^"'\s<>]*/i);
-  if (found) url = found[0].replace(/\\\//g, '/');
-  else if (/^#EXTM3U/.test(body)) url = view.url;
-  if (!url) {
-    const e = new Error('gitsview_' + view.status);
-    e.peek = body.slice(0, 160).replace(/[A-Za-z0-9+/=!_%-]{24,}/g, m => m.slice(0, 6) + '…') + ' | type ' + (view.headers.get('content-type') || '');
-    throw e;
-  }
-  memSet(key, url, GG_TTL_MS);
+  const url = 'https:' + m[0];
+  memSet(key, url, GG_TTL_MS / 1000);
   return { url, cached: false };
 }
 async function handleGg(request, url, cors, id, asJson) {
@@ -2510,7 +2495,7 @@ async function handleGg(request, url, cors, id, asJson) {
     h.set('Location', r.url); h.set('Cache-Control', 'no-store');
     return new Response(null, { status: 302, headers: h });
   } catch (e) {
-    return json({ ok: false, id, error: String(e?.message || e), peek: e?.peek }, 502, cors);
+    return json({ ok: false, id, error: String(e?.message || e) }, 502, cors);
   }
 }
 /* 경기도 지도 페이지 구조 확인용(임시) */
@@ -2930,7 +2915,7 @@ export default {
         return await handleKbsDirect(request, url, env, cors);
       }
 
-      const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(m3u8|json)$/);
+      const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/probe') {
         const p = url.searchParams.get('p') || '';
