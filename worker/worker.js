@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.23';
+const VERSION = '3.24';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1130,15 +1130,13 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
 
   att.found = cands.length;
 
-  if (/^E61/.test(cctvId) && !cands.some(c => isFloodStream(c.url))) {
-    att.floodFields = Object.fromEntries(Object.entries(info || {})
-      .filter(([k, v]) => !/pass|pwd|key/i.test(k) && /^(?:cctv)?[\w.:\/-]{0,60}\d{3,}[\w.:\/-]{0,40}$/i.test(String(v ?? '')) && !/@/.test(String(v)))
-      .map(([k, v]) => [k, String(v).slice(0, 100)]));
-    att.floodHint = (normalizeHtml(html).match(/.{0,120}["']AB["'].{0,260}/g) || [])
-      .slice(0, 4).map(t => sanitizeText(t, secrets).slice(0, 380));
-    att.hls = (normalizeHtml(html).match(/.{0,120}(?:hls|\.m3u8|<iframe|<video|<source).{0,160}/gi) || [])
-      .slice(0, 10).map(t => sanitizeText(t.trim(), secrets).slice(0, 280));
-    att.cameraIp = /^[A-Za-z0-9_.-]{1,40}$/.test(ip) ? ip : null;
+  // 낙동강홍수통제소(E61…, KIND AB): 공식 페이지에 주소가 없지만, 다른 홍수통제소와 같은 형식에
+  // 상세정보의 관측소 번호(ID)를 넣은 주소를 쓴다. 예) 울산시(태화교) ID 14018 → /live/cctv14018/hls.m3u8
+  if (kind === 'AB' && /^E61/.test(cctvId) && /^\d{4,6}$/.test(serverId)) {
+    cands.unshift({
+      url: `https://cctvlo.nakdongriver.go.kr/live/cctv${serverId}/hls.m3u8`,
+      resolver: 'FLOOD_DIRECT',
+    });
   }
 
   if (!cands.length) {
