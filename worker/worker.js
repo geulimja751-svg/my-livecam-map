@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.31';
+const VERSION = '3.32';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2468,6 +2468,26 @@ async function handleGenericTcpHls(request, url, env, cors) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+/* 경기도교통정보센터 팝업 구조 확인용(임시): 영상 주소가 어디서 오는지 찾는다. 긴 값은 가린다. */
+async function handleGgProbe(id, cors) {
+  const mask = t => String(t).replace(/[A-Za-z0-9+/=!_%-]{20,}/g, m => m.slice(0, 6) + '…');
+  const out = { id };
+  try {
+    const res = await fetchWithTimeout(`https://gits.gg.go.kr/web/popup/webCctvPopup.do?cctvId=${id}`, {
+      headers: { 'User-Agent': UA, 'Referer': 'https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3' },
+    }, 12000);
+    const html = await res.text();
+    out.status = res.status; out.length = html.length;
+    const hits = [];
+    const re = /gitsview|\.m3u8|!hls|ajax|\$\.post|\$\.get|fetch\(|\.do\b|src\s*=|url\s*:/gi;
+    let m;
+    while ((m = re.exec(html)) && hits.length < 40) hits.push(mask(html.slice(Math.max(0, m.index - 120), m.index + 160)).replace(/\s+/g, ' '));
+    out.hits = hits;
+    out.scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/gi)].map(x => x[1]);
+  } catch (e) { out.error = String(e?.message || e); }
+  return json(out, 200, cors);
+}
+
 /* ───────────────────────── 길찾기 API 중계 ─────────────────────────
  * 네이버 Directions 같은 API는 브라우저에서 직접 부르면 CORS로 막힌다.
  * 출퇴근 페이지가 보낸 요청을 정해진 API 주소로만 그대로 전달하고, 응답에 CORS 헤더를 붙여 돌려준다.
@@ -2865,6 +2885,9 @@ export default {
       if (url.pathname === '/kbs/direct.m3u8') {
         return await handleKbsDirect(request, url, env, cors);
       }
+
+      const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\/probe$/);
+      if (ggMatch) return await handleGgProbe(ggMatch[1], cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
