@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.29';
+const VERSION = '3.30';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1141,14 +1141,17 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
     };
   }
 
-  // 서울 교통 CCTV: 워커가 받는 주소의 서버(211.236.72.94)는 해외에서 연결되지 않는다.
-  // 국내 브라우저가 받는 같은 번호의 서버(210.179.218.52)를 먼저 시도한다.
-  const cands = extractPlaylists(html).flatMap(url => {
-    const list = url.startsWith('http://211.236.72.94:1935/')
-      ? [url.replace('211.236.72.94', '210.179.218.52'), url]
-      : [url];
-    return list.map(u => ({ url: u, resolver: 'UTIC_OPEN_DATA' }));
-  });
+  const cands = extractPlaylists(html).map(url => ({
+    url,
+    resolver: 'UTIC_OPEN_DATA',
+  }));
+
+  // 서울(L01…): 짧은 숫자 칸만 진단에 남긴다(영상 번호가 든 칸 확인용)
+  if (/^L01/.test(cctvId)) {
+    att.numbers = Object.fromEntries(
+      Object.entries(info || {}).filter(([k, v]) => /^\d{1,5}$/.test(String(v)) && !/pass/i.test(k))
+    );
+  }
 
   att.found = cands.length;
 
