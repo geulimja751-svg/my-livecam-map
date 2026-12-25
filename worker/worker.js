@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.30';
+const VERSION = '3.31';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1146,11 +1146,13 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
     resolver: 'UTIC_OPEN_DATA',
   }));
 
-  // 서울(L01…): 짧은 숫자 칸만 진단에 남긴다(영상 번호가 든 칸 확인용)
-  if (/^L01/.test(cctvId)) {
-    att.numbers = Object.fromEntries(
-      Object.entries(info || {}).filter(([k, v]) => /^\d{1,5}$/.test(String(v)) && !/pass/i.test(k))
-    );
+  // 서울 교통 CCTV(KIND MODE): 페이지 안의 주소는 공통 문구일 뿐이고, 실제 주소는 상세정보로 만들어진다.
+  // CH = 서버 주소 끝자리, ID = 영상 번호. 예) 청계5가 CH 52, ID 155 → http://210.179.218.52:1935/live/155.stream/playlist.m3u8
+  if (kind === 'MODE' && /^\d{1,3}$/.test(channel) && Number(channel) <= 254 && /^\d{1,5}$/.test(serverId)) {
+    cands.unshift({
+      url: `http://210.179.218.${Number(channel)}:1935/live/${serverId}.stream/playlist.m3u8`,
+      resolver: 'SEOUL_MODE',
+    });
   }
 
   att.found = cands.length;
