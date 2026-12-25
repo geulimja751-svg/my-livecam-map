@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.21';
+const VERSION = '3.22';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2551,7 +2551,135 @@ async function handleDebug(url, env, cors) {
 
 /* ───────────────────────── 진입점 ───────────────────────── */
 
+
+/* ───────────────────────── ITS 영상 주소 캐시 (/its/{번호}.m3u8) ─────────────────────────
+ * ITS(cctvsec.ktict.co.kr) 영상 주소에는 시간이 지나면 만료되는 인증값이 들어 있어서, 페이지가 열 때마다
+ * ITS 오픈API로 최신 주소를 받아야 했다(1~2초 대기). 워커가 최신 주소를 KV에 들고 있다가
+ * 고정 주소 /its/{카메라번호}.m3u8 요청을 받으면 그 주소로 바로 넘겨준다(302).
+ * - 저장본이 40분 넘었으면 그때 ITS에서 다시 받는다(지역 한 번에, all/its/ex 동시에).
+ * - 크론(출퇴근 시간대 30분마다)으로 미리 받아 두어 첫 요청도 기다리지 않게 한다.
+ * - KV 쓰기는 지역 묶음 하나(its:map:v1)만, 갱신할 때 1번 → 하루 수십 번 수준.
+ */
+const ITS_KEY_DEFAULT = 'f9565bfc1f2b4a68a26c48120f5c27b3';   // 사이트 코드에도 공개된 키(환경변수 ITS_KEY가 있으면 그걸 사용)
+const ITS_DEFAULT_BBOX = [129.0, 129.6, 35.2, 35.8];          // 울산 일대(출퇴근 카메라)
+const ITS_MAP_KEY = 'its:map:v1';
+const ITS_FRESH_SEC = 40 * 60;
+let itsRefreshing = null;
+
+function itsIdOf(u) { const m = String(u || '').match(/^https?:\/\/cctvsec\.ktict\.co\.kr\/(\d+)\//i); return m ? m[1] : null; }
+
+async function itsFetchBox(env, [minX, maxX, minY, maxY]) {
+  const key = env.ITS_KEY || ITS_KEY_DEFAULT;
+  const out = {};
+  let ok = false, quota = false;
+  await Promise.all(['all', 'its', 'ex'].map(async type => {
+    try {
+      const u = `https://openapi.its.go.kr:9443/cctvInfo?apiKey=${encodeURIComponent(key)}&type=${type}&cctvType=1&minX=${minX}&maxX=${maxX}&minY=${minY}&maxY=${maxY}&getType=json`;
+      const r = await fetchWithTimeout(u, { headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' } }, 9000);
+      const text = await r.text();
+      if (/초과|exceed|quota|limit/i.test(text) || r.status === 429) { quota = true; return; }
+      let j = null; try { j = JSON.parse(text); } catch (_) { return; }
+      let data = j && j.response && j.response.data;
+      if (data == null && j && j.response && Number(j.response.datacount) === 0) data = [];
+      if (data && !Array.isArray(data)) data = [data];
+      if (!Array.isArray(data)) return;
+      ok = true;
+      for (const x of data) {
+        const id = itsIdOf(x && x.cctvurl);
+        if (id && !out[id]) out[id] = { u: String(x.cctvurl).replace(/^http:/i, 'https:'), n: x.cctvname || '', y: +x.coordy || 0, x: +x.coordx || 0 };
+      }
+    } catch (_) {}
+  }));
+  return { ok, quota, map: out };
+}
+
+async function itsLoadMap(env) {
+  const mem = memGet(ITS_MAP_KEY);
+  if (mem) return mem;
+  if (!env.STREAMS) return null;
+  try {
+    const v = await env.STREAMS.get(ITS_MAP_KEY, 'json');
+    if (v && v.at) { memSet(ITS_MAP_KEY, v, 60); return v; }
+  } catch (_) {}
+  return null;
+}
+
+async function itsRefreshMap(env, extraBoxes = []) {
+  if (itsRefreshing) return itsRefreshing;
+  itsRefreshing = (async () => {
+    const prev = (await itsLoadMap(env)) || { at: 0, map: {} };
+    const boxes = [ITS_DEFAULT_BBOX, ...extraBoxes];
+    const results = await Promise.all(boxes.map(b => itsFetchBox(env, b)));
+    if (!results.some(r => r.ok)) {
+      const e = new Error(results.some(r => r.quota) ? 'ITS API 할당량 초과' : 'ITS 목록을 받지 못했어요');
+      e.quota = results.some(r => r.quota);
+      throw e;
+    }
+    const map = {};
+    // 지난번 목록 중 이번 기본 지역에 없던 것(지역 밖 카메라)은 남겨 두고, 새로 받은 것으로 덮는다
+    for (const [k, v] of Object.entries(prev.map || {})) if (v && v.extra) map[k] = v;
+    results.forEach((r, i) => { for (const [k, v] of Object.entries(r.map)) map[k] = i ? { ...v, extra: 1 } : v; });
+    const next = { at: Date.now(), map };
+    memSet(ITS_MAP_KEY, next, 60);
+    if (env.STREAMS) { try { await env.STREAMS.put(ITS_MAP_KEY, JSON.stringify(next), { expirationTtl: 24 * 3600 }); } catch (_) {} }
+    return next;
+  })().finally(() => { itsRefreshing = null; });
+  return itsRefreshing;
+}
+
+async function handleItsCam(request, url, env, ctx, cors) {
+  const m = url.pathname.match(/^\/its\/(\d{1,7})(?:\.(m3u8|json))?$/);
+  if (!m) return json({ ok: false, error: 'invalid_its_id' }, 400, cors);
+  const id = m[1];
+  const lat = Number(url.searchParams.get('lat')), lng = Number(url.searchParams.get('lng'));
+  const force = url.searchParams.get('fresh') === '1';
+  const t0 = Date.now();
+  let src = 'cache';
+  let data = await itsLoadMap(env);
+  const age = data ? (Date.now() - data.at) / 1000 : Infinity;
+  let hit = data && data.map && data.map[id];
+  // 방금 찾아봤는데 없던 카메라는 10분 동안 다시 조회하지 않는다(ITS 호출 낭비 방지)
+  if (!hit && !force && memGet('ITS_MISS:' + id)) return json({ ok: false, error: 'its_camera_not_found', id, cached: true }, 404, cors);
+  try {
+    if (force || !hit || age > ITS_FRESH_SEC) {
+      // 지역 밖 카메라면 카메라 주변도 같이 조회
+      const extra = (!hit && Number.isFinite(lat) && Number.isFinite(lng) && lat && lng) ? [[lng - 0.03, lng + 0.03, lat - 0.03, lat + 0.03]] : [];
+      if (!force && hit && age <= ITS_FRESH_SEC * 3) {
+        // 조금 지난 정도면 기다리지 않고 저장본으로 넘기고, 뒤에서 갱신
+        ctx.waitUntil(itsRefreshMap(env, extra).catch(() => {}));
+        src = 'stale';
+      } else {
+        data = await itsRefreshMap(env, extra);
+        hit = data.map[id];
+        src = 'its';
+      }
+    }
+  } catch (e) {
+    if (!hit) return json({ ok: false, error: e.quota ? 'its_quota' : 'its_fetch_failed', message: e.message }, 502, cors);
+    src = 'stale-error';
+  }
+  if (!hit) { memSet('ITS_MISS:' + id, 1, 600); return json({ ok: false, error: 'its_camera_not_found', id }, 404, cors); }
+  // .json: 주소만 돌려준다(hls.js는 다른 출처로 넘겨받으면 CORS 출처가 null 이 돼서, 주소를 받아 직접 연다)
+  if (m[2] === 'json') {
+    return json({ ok: true, id, url: hit.u, name: hit.n, source: src, age: Math.round((Date.now() - ((data && data.at) || Date.now())) / 1000) }, 200, cors);
+  }
+  const h = new Headers(cors);
+  h.set('Location', hit.u);
+  h.set('Cache-Control', 'no-store');
+  h.set('X-ITS-Source', src);
+  h.set('Server-Timing', `its;dur=${Date.now() - t0};desc="${src}"`);
+  return new Response(null, { status: 302, headers: h });
+}
+
+// 크론: 출퇴근 시간대에 30분마다 미리 받아 둔다(wrangler.toml 의 [triggers])
+async function handleScheduled(env) {
+  try { await itsRefreshMap(env); } catch (_) {}
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(handleScheduled(env));
+  },
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const cors = makeCors(request, env);
@@ -2602,6 +2730,7 @@ export default {
           specialEndpoint: '/special-cctv/64.m3u8',
           specialEndpoints: Object.keys(SPECIAL_CCTV_STREAMS).map(id => `/special-cctv/${id}.m3u8`),
           kbsAutoEndpoint: '/kbs/{id}.m3u8',
+          itsCachedEndpoint: '/its/{ktict 카메라번호}.m3u8 (302 → 최신 ITS 주소)',
           kbsCredentialRenewal: 'KBS cctvPopup input#url auto-discovery',
           kbsCredentialCacheSeconds: KBS_API_STATE_TTL_SECONDS,
           kbsLegacyApiParameter: 'ignored; current popup-issued cctvRequest is discovered automatically',
@@ -2624,6 +2753,10 @@ export default {
             configured: Boolean(env.STREAMS),
           },
         }, 200, cors);
+      }
+
+      if (url.pathname.startsWith('/its/')) {
+        return await handleItsCam(request, url, env, ctx, cors);
       }
 
       if (url.pathname === '/stream') {
