@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.37';
+const VERSION = '3.38';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2523,6 +2523,31 @@ async function handleGgList(cors) {
   return new Response(JSON.stringify(list), { headers: h });
 }
 
+// 고양시 교통정보센터 CCTV 목록 → [[번호, 이름, 위도, 경도, 'live1/video16'], …]. 6시간 메모리에 둔다.
+// 영상은 고양시 서버(its.goyang.go.kr/liveN/videoM.mp4)가 CORS를 열어 두어 지도에서 바로 재생한다.
+async function handleGoyangList(cors) {
+  let list = memGet('GOYANG_LIST');
+  if (!list) {
+    const res = await fetchWithTimeout('https://its.goyang.go.kr/api/traffic/cctvs', {
+      headers: { 'User-Agent': UA, 'Referer': 'https://its.goyang.go.kr/cctv-info', 'Accept': 'application/json' },
+    }, 15000);
+    const body = await res.json().catch(() => null);
+    list = [];
+    for (const c of body?.data?.result || []) {
+      const m = String(c.httpAddr || '').trim().match(/^https:\/\/its\.goyang\.go\.kr\/(live\d{1,2}\/video\d{1,4})\.mp4/);
+      const lat = Number(c.yCrdn), lng = Number(c.xCrdn);
+      if (!m || !(lat > 37 && lat < 38.2 && lng > 126.4 && lng < 127.2)) continue;
+      list.push([Number(c.cctvMngmNmbr), String(c.cctvNm || '').trim(), lat, lng, m[1]]);
+    }
+    if (list.length < 50) return json({ ok: false, error: 'goyang_list_empty', n: list.length }, 502, cors);
+    memSet('GOYANG_LIST', list, 6 * 3600);
+  }
+  const h = new Headers(cors);
+  h.set('Content-Type', 'application/json; charset=utf-8');
+  h.set('Cache-Control', 'public, max-age=21600');
+  return new Response(JSON.stringify(list), { headers: h });
+}
+
 /* ───────────────────────── 길찾기 API 중계 ─────────────────────────
  * 네이버 Directions 같은 API는 브라우저에서 직접 부르면 CORS로 막힌다.
  * 출퇴근 페이지가 보낸 요청을 정해진 API 주소로만 그대로 전달하고, 응답에 CORS 헤더를 붙여 돌려준다.
@@ -2924,6 +2949,7 @@ export default {
       const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
+      if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
