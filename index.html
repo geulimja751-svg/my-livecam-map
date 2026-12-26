@@ -4792,6 +4792,14 @@
   const loadGgList = () => loadCachedList('gg-cctv-list-v1', '/gg/list.json', 100, '경기도');
   const loadGoyangList = () => loadCachedList('goyang-cctv-list-v1', '/goyang/list.json', 50, '고양시');
   const isGgStream = u => /^https:\/\/utic-cctv-proxy\.soop-proxy\.workers\.dev\/gg\/\d+\.mp4$/.test(u || '');
+  // 목록 이름 비교용 핵심 이름: '경기 고양 행주IC 동측(고양)' → '행주IC', '백마교4'·'백마교 사거리' → '백마교'
+  const LIST_CITY = /^(경기도?|인천|서울|고양|수원|성남|안산|안양|용인|부천|화성|평택|의정부|시흥|파주|김포|광명|광주|군포|하남|오산|이천|안성|의왕|양주|구리|포천|양평|여주|동두천|과천|가평|연천|남양주)$/;
+  function listCore(s) {
+    const t = String(s || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').trim().split(/\s+/);
+    while (t.length > 1 && LIST_CITY.test(t[0])) t.shift();
+    let k = t.join('').replace(/(동측|서측|남측|북측|접근로|진입로|주변|방면|웹카메라)$/, '').replace(/-\d+$/, '').replace(/4$/, '').replace(/(사거리|삼거리|오거리|교차로)$/, '');
+    return /^(IC|JC|R)?$/.test(k) ? '' : k;
+  }
   // 주소가 비어 있는 카메라를 목록에서 위치·이름으로 찾아 채운다. 200m 안 이름이 맞는 것, 아니면 30m 안의 것.
   function fillFromList(items, list, box, makeUrl, tag, leftRe) {
     if (!list.length) return;
@@ -4800,7 +4808,7 @@
     const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
     const used = new Set();
     let n = 0;
-    const left = [];
+    const left = [], pend = [];
     items.forEach(c => {
       if (String(c.url || '').trim() || c.uticId) return;
       const la = Number(c.lat), lo = Number(c.lng);
@@ -4813,6 +4821,24 @@
         const nameOk = uticCoreSame(c.name, g[1]) || uticNameSim(c.name, g[1]) >= 0.5 || uticNameKey(c.name).includes(uticNameKey(g[1]));
         if (!nameOk && m > 30) return;
         const score = (nameOk ? 1000 : 0) - m;
+        if (!best || score > best.score) best = { g, score };
+      });
+      if (!best) { pend.push(c); return; }
+      used.add(best.g[0]);
+      c.url = makeUrl(best.g);
+      n++;
+    });
+    // 남은 것: 지역명·괄호·동측/접근로/주변·번호를 뗀 핵심 이름이 같으면 2km 안에서 한 번 더 찾는다(아직 안 쓴 것 먼저)
+    const cores = list.map(g => listCore(g[1]));
+    pend.forEach(c => {
+      const k = listCore(c.name), la = Number(c.lat), lo = Number(c.lng);
+      let best = null;
+      if (k) list.forEach((g, i) => {
+        const q = cores[i];
+        if (!q || !(q === k || (Math.min(q.length, k.length) >= 3 && (q.startsWith(k) || k.startsWith(q))))) return;
+        const m = dist(la, lo, g[2], g[3]);
+        if (m > 2000) return;
+        const score = (used.has(g[0]) ? 0 : 10000) - m;
         if (!best || score > best.score) best = { g, score };
       });
       if (!best) { if (leftRe.test(c.name || '')) left.push(c.name); return; }
