@@ -4797,7 +4797,7 @@
   function listCore(s) {
     const t = String(s || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').trim().split(/\s+/);
     while (t.length > 1 && LIST_CITY.test(t[0])) t.shift();
-    let k = t.join('').replace(/(동측|서측|남측|북측|접근로|진입로|주변|방면|웹카메라)$/, '').replace(/-\d+$/, '').replace(/4$/, '').replace(/(사거리|삼거리|오거리|교차로)$/, '');
+    let k = t.join('').replace(/(동측|서측|남측|북측|접근로|진입로|주변|방면|웹카메라)$/, '').replace(/(-?\d+)+$/, '').replace(/(사거리|삼거리|오거리|교차로)$/, '');
     return /^(IC|JC|R)?$/.test(k) ? '' : k;
   }
   // 주소가 비어 있는 카메라를 목록에서 위치·이름으로 찾아 채운다. 200m 안 이름이 맞는 것, 아니면 30m 안의 것.
@@ -4846,10 +4846,10 @@
       c.url = makeUrl(best.g);
       n++;
     });
-    console.log(`[${tag}] ${n}개 연결, 못 맞춘 카메라 ${left.length}개` + (left.length ? ': ' + left.slice(0, 30).join(' / ') : ''));
+    console.log(`[${tag}] ${n}개 연결` + (leftRe.source === '$^' ? '' : `, 못 맞춘 카메라 ${left.length}개` + (left.length ? ': ' + left.slice(0, 30).join(' / ') : '')));
   }
-  const fillGgUrls = (items, list) => fillFromList(items, list, [36.8, 38.4, 126.3, 127.9], g => `${KBS_AUTO_WORKER_ORIGIN}/gg/${g[0]}.mp4`, '경기도', /^\s*경기/);
-  const fillGoyangUrls = (items, list) => fillFromList(items, list, [37.55, 37.78, 126.65, 126.95], g => `https://its.goyang.go.kr/${g[4]}.mp4?profile=low`, '고양시', /고양/);
+  const fillGgUrls = (items, list) => fillFromList(items, list, [36.8, 38.4, 126.3, 127.9], g => `${KBS_AUTO_WORKER_ORIGIN}/gg/${g[0]}.mp4`, '경기도', /^\s*(경기|고양)/);
+  const fillGoyangUrls = (items, list) => fillFromList(items, list, [37.55, 37.78, 126.65, 126.95], g => `https://its.goyang.go.kr/${g[4]}.mp4?profile=low`, '고양시', /$^/);   // 못 맞춘 고양 카메라는 다음 경기도 단계 뒤에 함께 보여 준다
   function playGg(wrap, url, isCurrent) {
     wrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>경기도 영상 연결 중…</div></div><video id="cctvVideo" muted playsinline></video>';
     const video = wrap.querySelector('video'), state = wrap.querySelector('#cctvState');
