@@ -157,7 +157,22 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 
 /* 대시보드 */
 .dash{display:grid;gap:12px;margin:4px 0 6px}
-@media (min-width:900px){ .dash{grid-template-columns:1.3fr 1fr;align-items:start} }
+@media (min-width:900px){ .dash{grid-template-columns:1.3fr 1fr;align-items:stretch} }
+.dash-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+#rmap{display:flex;flex-direction:column;padding:14px;flex:1}
+.rm-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:15px}
+.rm-legend{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;font-size:11px;color:var(--mut)}
+.rm-legend i{display:inline-block;width:14px;height:4px;border-radius:2px;background:var(--c);margin-right:-4px}
+#rmBox{position:relative;flex:1;min-height:240px;border-radius:14px;overflow:hidden;background:#0b0f16}
+@media (min-width:900px){ #rmBox{min-height:300px} }
+.rm-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--mut);text-align:center;padding:12px}
+#rmBox .leaflet-container{background:#0b0f16;font:inherit}
+.rm-cam{width:20px;height:20px;border-radius:50%;background:#0b0f16;border:2px solid #8cc8ff;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(140,200,255,.25)}
+.rm-pin{width:14px;height:14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
+.rm-pin.o{background:#5fd39a} .rm-pin.d{background:#ff6b7a}
+.rm-tip{background:rgba(10,14,22,.9);color:#fff;border:0;border-radius:8px;font-size:12px;padding:4px 8px;box-shadow:none}
+.rm-tip::before{display:none}
+.tile.flash{outline:3px solid #8cc8ff;outline-offset:-3px;transition:outline-color .6s}
 .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
 .verdict.good{background:linear-gradient(135deg,rgba(95,211,154,.16),rgba(140,200,255,.08)),var(--card);border-color:rgba(95,211,154,.28)}
 .verdict.mid{background:linear-gradient(135deg,rgba(255,200,87,.14),rgba(140,200,255,.06)),var(--card);border-color:rgba(255,200,87,.28)}
@@ -268,7 +283,13 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 
 <section class="dash">
   <div class="card verdict" id="verdict"></div>
-  <div class="card" id="depart"></div>
+  <div class="dash-side">
+    <div class="card" id="depart"></div>
+    <div class="card" id="rmap">
+      <div class="rm-head"><b>코스 지도</b><span class="rm-legend"><i style="--c:#5fd39a"></i>원활<i style="--c:#ffc857"></i>서행<i style="--c:#ff8a4c"></i>지체<i style="--c:#ff6b7a"></i>정체</span></div>
+      <div id="rmBox"><div class="rm-empty">코스를 조회하면 경로가 여기에 그려져요</div></div>
+    </div>
+  </div>
 </section>
 
 <div class="sec-h"><b>코스 CCTV</b><span class="c">출발 → 도착 순 · 숫자는 지도 앱 기준 구간 속도</span></div>
@@ -2616,6 +2637,70 @@ pageLoaded.then(() => sleep(300))
 /* ---------- 시작 ---------- */
 $("bSave").classList.toggle("on", !!state.saver);
 renderSet();
+
+/* ---------- 코스 지도 (PC 오른쪽 빈칸 / 휴대폰은 위 카드 아래) ---------- */
+let rmMap = null, rmLayer = null, rmFitKey = "", rmLoading = null;
+const RM_COLOR = {0:"#64748b", 1:"#5fd39a", 2:"#ffc857", 3:"#ff8a4c", 4:"#ff6b7a"};
+function loadLeaflet(){
+  if (window.L) return Promise.resolve();
+  if (rmLoading) return rmLoading;
+  rmLoading = new Promise((ok, no) => {
+    const css = document.createElement("link"); css.rel = "stylesheet"; css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; document.head.appendChild(css);
+    const js = document.createElement("script"); js.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"; js.onload = ok; js.onerror = no; document.head.appendChild(js);
+  });
+  return rmLoading;
+}
+async function renderRouteMap(){
+  const box = $("rmBox");
+  if (!box) return;
+  const d = dash[state.dir];
+  const res = (d && d.res) || {};
+  const rids = state.routes.map(r => r.id).filter(id => res[id] && ((res[id].segs && res[id].segs.length) || (res[id].o && res[id].d)));
+  if (!rids.length) { if (!rmMap) return; }
+  try { await loadLeaflet(); } catch (e) { return; }
+  if (!rmMap) {
+    box.innerHTML = "";
+    rmMap = L.map(box, { zoomControl: false, attributionControl: true, scrollWheelZoom: true });
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 19, attribution: "© OpenStreetMap © CARTO" }).addTo(rmMap);
+    L.control.zoom({ position: "bottomright" }).addTo(rmMap);
+    rmLayer = L.layerGroup().addTo(rmMap);
+    new ResizeObserver(() => rmMap.invalidateSize()).observe(box);
+  }
+  rmLayer.clearLayers();
+  const sel = state.route, all = [], selPts = [];
+  // 다른 코스는 얇고 흐리게 먼저, 고른 코스는 굵게 위에
+  [...rids.filter(id => id !== sel), ...rids.filter(id => id === sel)].forEach(id => {
+    const r = res[id], on = id === sel, name = (state.routes.find(x => x.id === id) || {}).name || "";
+    (r.segs || []).forEach(sg => {
+      const ll = sg.pts.map(p => [p[1], p[0]]);
+      ll.forEach(x => (on ? selPts : all).push(x));
+      if (on) L.polyline(ll, { color: "#000", weight: 9, opacity: .45, interactive: false }).addTo(rmLayer);
+      const line = L.polyline(ll, { color: RM_COLOR[sg.lv] || RM_COLOR[0], weight: on ? 5 : 3, opacity: on ? 1 : .35 }).addTo(rmLayer);
+      line.bindTooltip(`${esc(name)}${r.best != null ? " · " + Math.round(r.best) + "분" : ""}`, { sticky: true, className: "rm-tip", direction: "top" });
+      if (!on) line.on("click", () => { state.route = id; persist(); renderSet(); });
+    });
+    if (on) {
+      if (r.o) L.marker([r.o.lat, r.o.lng], { icon: L.divIcon({ className: "", html: '<div class="rm-pin o"></div>', iconSize: [14, 14] }) }).bindTooltip(esc(r.names?.o || "출발"), { className: "rm-tip", direction: "top" }).addTo(rmLayer);
+      if (r.d) L.marker([r.d.lat, r.d.lng], { icon: L.divIcon({ className: "", html: '<div class="rm-pin d"></div>', iconSize: [14, 14] }) }).bindTooltip(esc(r.names?.d || "도착"), { className: "rm-tip", direction: "top" }).addTo(rmLayer);
+      if (r.o) selPts.push([r.o.lat, r.o.lng]); if (r.d) selPts.push([r.d.lat, r.d.lng]);
+    }
+  });
+  // 지금 코스의 CCTV: 번호 순서, 누르면 그 카메라 화면으로
+  (cur().cams || []).forEach((c, i) => {
+    if (!Number.isFinite(+c.lat) || !Number.isFinite(+c.lng)) return;
+    const m = L.marker([+c.lat, +c.lng], { icon: L.divIcon({ className: "", html: `<div class="rm-cam">${i + 1}</div>`, iconSize: [20, 20] }) }).addTo(rmLayer);
+    m.bindTooltip(esc(c.name), { className: "rm-tip", direction: "top", offset: [0, -8] });
+    m.on("click", () => { const t = tiles[c.id]; if (!t) return; t.el.scrollIntoView({ behavior: "smooth", block: "center" }); t.el.classList.add("flash"); setTimeout(() => t.el.classList.remove("flash"), 1400); });
+    selPts.push([+c.lat, +c.lng]);
+  });
+  // 방향·코스가 바뀔 때만 화면을 맞춘다(조회 결과가 새로 와도 사용자가 옮긴 화면은 그대로)
+  const fk = state.dir + ":" + sel;
+  const pts = selPts.length ? selPts : all;
+  if (pts.length && fk !== rmFitKey) { rmFitKey = fk; rmMap.fitBounds(L.latLngBounds(pts).pad(0.12), { animate: false }); }
+}
+{ const _rd = renderDash; renderDash = function(...a){ const v = _rd.apply(this, a); renderRouteMap(); return v; }; }
+{ const _rs = renderSet; renderSet = function(...a){ const v = _rs.apply(this, a); renderRouteMap(); return v; }; }
+renderRouteMap();
 </script>
 </body>
 </html>
