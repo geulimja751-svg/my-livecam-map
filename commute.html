@@ -167,7 +167,7 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 @media (min-width:900px){ #rmBox{min-height:300px} }
 .rm-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--mut);text-align:center;padding:12px}
 #rmBox .leaflet-container{background:#0b0f16;font:inherit}
-.rm-cam{width:20px;height:20px;border-radius:50%;background:#0b0f16;border:2px solid #8cc8ff;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(140,200,255,.25)}
+.rm-cam{width:20px;height:20px;border-radius:50%;background:#1e3a8a;border:2px solid #fff;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(140,200,255,.25)}
 .rm-pin{width:14px;height:14px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
 .rm-pin.o{background:#5fd39a} .rm-pin.d{background:#ff6b7a}
 .rm-tip{background:rgba(10,14,22,.9);color:#fff;border:0;border-radius:8px;font-size:12px;padding:4px 8px;box-shadow:none}
@@ -286,7 +286,7 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
   <div class="dash-side">
     <div class="card" id="depart"></div>
     <div class="card" id="rmap">
-      <div class="rm-head"><b>코스 지도</b><span class="rm-legend"><i style="--c:#5fd39a"></i>원활<i style="--c:#ffc857"></i>서행<i style="--c:#ff8a4c"></i>지체<i style="--c:#ff6b7a"></i>정체</span></div>
+      <div class="rm-head"><b>코스 지도</b><span class="rm-legend"><i style="--c:#16a34a"></i>원활<i style="--c:#eab308"></i>서행<i style="--c:#f97316"></i>지체<i style="--c:#ef4444"></i>정체</span></div>
       <div id="rmBox"><div class="rm-empty">코스를 조회하면 경로가 여기에 그려져요</div></div>
     </div>
   </div>
@@ -2650,7 +2650,7 @@ function loadLeaflet(){
   });
   return rmLoading;
 }
-async function renderRouteMap(){
+async function renderRouteMapLeaflet(){
   const box = $("rmBox");
   if (!box) return;
   const d = dash[state.dir];
@@ -2697,6 +2697,73 @@ async function renderRouteMap(){
   const fk = state.dir + ":" + sel;
   const pts = selPts.length ? selPts : all;
   if (pts.length && fk !== rmFitKey) { rmFitKey = fk; rmMap.fitBounds(L.latLngBounds(pts).pad(0.12), { animate: false }); }
+}
+/* 카카오 지도(기본): 내 지도 장소 검색과 같은 키. 불러오지 못하면 위의 Leaflet 지도로 그린다. */
+const KAKAO_MAP_SDK = "https://dapi.kakao.com/v2/maps/sdk.js?appkey=712fedb503e805688adcb0269b45595d&autoload=false";
+const KM_COLOR = {0:"#94a3b8", 1:"#16a34a", 2:"#eab308", 3:"#f97316", 4:"#ef4444"};
+let kmReady = null, kmMap = null, kmItems = [], kmFitKey = "", kmFailed = false;
+function loadKakaoMap(){
+  if (window.kakao && kakao.maps && kakao.maps.Map) return Promise.resolve();
+  if (kmReady) return kmReady;
+  kmReady = new Promise((ok, no) => {
+    const js = document.createElement("script"); js.src = KAKAO_MAP_SDK;
+    const tm = setTimeout(() => no(new Error("timeout")), 8000);
+    js.onload = () => { try { kakao.maps.load(() => { clearTimeout(tm); ok(); }); } catch (e) { clearTimeout(tm); no(e); } };
+    js.onerror = () => { clearTimeout(tm); no(new Error("load")); };
+    document.head.appendChild(js);
+  });
+  return kmReady;
+}
+async function renderRouteMap(){
+  if (kmFailed) return renderRouteMapLeaflet();
+  const box = $("rmBox");
+  if (!box) return;
+  const d = dash[state.dir];
+  const res = (d && d.res) || {};
+  const rids = state.routes.map(r => r.id).filter(id => res[id] && ((res[id].segs && res[id].segs.length) || (res[id].o && res[id].d)));
+  if (!rids.length && !kmMap) return;
+  try { await loadKakaoMap(); } catch (e) { console.warn("[코스 지도] 카카오 지도를 불러오지 못해 기본 지도로 그려요", e.message); kmFailed = true; return renderRouteMapLeaflet(); }
+  const K = kakao.maps;
+  if (!kmMap) {
+    box.innerHTML = "";
+    kmMap = new K.Map(box, { center: new K.LatLng(35.54, 129.31), level: 8 });
+    kmMap.addControl(new K.ZoomControl(), K.ControlPosition.RIGHT);
+    new ResizeObserver(() => kmMap.relayout()).observe(box);
+  }
+  kmItems.forEach(x => x.setMap(null)); kmItems = [];
+  const sel = state.route, bounds = new K.LatLngBounds(), allB = new K.LatLngBounds();
+  let selN = 0, allN = 0;
+  const overlay = (lat, lng, html, onClick, z) => {
+    const el = document.createElement("div"); el.innerHTML = html; const node = el.firstElementChild;
+    if (onClick) { node.style.cursor = "pointer"; node.onclick = onClick; }
+    const ov = new K.CustomOverlay({ position: new K.LatLng(lat, lng), content: node, yAnchor: 0.5, xAnchor: 0.5, zIndex: z || 3 });
+    ov.setMap(kmMap); kmItems.push(ov); return ov;
+  };
+  [...rids.filter(id => id !== sel), ...rids.filter(id => id === sel)].forEach(id => {
+    const r = res[id], on = id === sel;
+    (r.segs || []).forEach(sg => {
+      const path = sg.pts.map(p => new K.LatLng(p[1], p[0]));
+      path.forEach(x => { if (on) { bounds.extend(x); selN++; } else { allB.extend(x); allN++; } });
+      if (on) { const casing = new K.Polyline({ path, strokeWeight: 9, strokeColor: "#ffffff", strokeOpacity: .95 }); casing.setMap(kmMap); kmItems.push(casing); }
+      const line = new K.Polyline({ path, strokeWeight: on ? 6 : 4, strokeColor: KM_COLOR[sg.lv] || KM_COLOR[0], strokeOpacity: on ? 1 : .35 });
+      line.setMap(kmMap); kmItems.push(line);
+      if (!on) K.event.addListener(line, "click", () => { state.route = id; persist(); renderSet(); });
+    });
+    if (on) {
+      if (r.o) { overlay(r.o.lat, r.o.lng, `<div class="rm-pin o" title="${esc(r.names?.o || "출발")}"></div>`, null, 4); bounds.extend(new K.LatLng(r.o.lat, r.o.lng)); selN++; }
+      if (r.d) { overlay(r.d.lat, r.d.lng, `<div class="rm-pin d" title="${esc(r.names?.d || "도착")}"></div>`, null, 4); bounds.extend(new K.LatLng(r.d.lat, r.d.lng)); selN++; }
+    }
+  });
+  (cur().cams || []).forEach((c, i) => {
+    if (!Number.isFinite(+c.lat) || !Number.isFinite(+c.lng)) return;
+    overlay(+c.lat, +c.lng, `<div class="rm-cam" title="${esc(c.name)}">${i + 1}</div>`, () => {
+      const t = tiles[c.id]; if (!t) return;
+      t.el.scrollIntoView({ behavior: "smooth", block: "center" }); t.el.classList.add("flash"); setTimeout(() => t.el.classList.remove("flash"), 1400);
+    }, 5);
+    bounds.extend(new K.LatLng(+c.lat, +c.lng)); selN++;
+  });
+  const fk = state.dir + ":" + sel;
+  if ((selN || allN) && fk !== kmFitKey) { kmFitKey = fk; kmMap.setBounds(selN ? bounds : allB, 30, 30, 30, 30); }
 }
 { const _rd = renderDash; renderDash = function(...a){ const v = _rd.apply(this, a); renderRouteMap(); return v; }; }
 { const _rs = renderSet; renderSet = function(...a){ const v = _rs.apply(this, a); renderRouteMap(); return v; }; }
