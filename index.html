@@ -3071,6 +3071,25 @@
       .map(row => row.cam);
   }
 
+  // UTIC·홍수통제소·부산·고양 등 지도에 올라간 CCTV 이름 검색(목록을 아직 안 받았으면 뒤에서 받는다)
+  function findCctvs(query) {
+    const q = normalizeSearchText(query);
+    if (!q || !uticData.length) return [];
+    const out = [];
+    for (const c of uticData) {
+      const k = c.__nk || (c.__nk = normalizeSearchText(c.name));
+      const i = k.indexOf(q);
+      if (i < 0) continue;
+      out.push({ c, score: (i === 0 ? 0 : 1) + k.length / 1000 });
+    }
+    return out.sort((a, b) => a.score - b.score).slice(0, 8).map(r => r.c);
+  }
+  function cctvKindLabel(c) {
+    if (c.busanKind) return `부산 ${c.busanKind} CCTV`;
+    if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return '홍수통제소 CCTV';
+    if (!String(c.url || '').trim() && !c.uticId) return 'CCTV · 영상 주소 없음';
+    return 'UTIC CCTV';
+  }
   function renderSuggest(placeResults, cameraResults, options = {}) {
     const places = placeResults || [];
     const cameras = cameraResults || [];
@@ -3107,6 +3126,22 @@
         html += `<div class="item" data-idx="${idx}">
           <span class="name">${escapeSearchHtml(displayCamName(cam.name || '이름 없는 카메라'))}</span>
           ${meta ? `<span class="meta">${escapeSearchHtml(meta)}</span>` : '<span class="meta">저장된 카메라</span>'}
+        </div>`;
+      });
+    }
+
+    html += '<div class="search-divider">CCTV</div>';
+    const cctvs = options.cctvs || [];
+    if (options.loadingCctv) {
+      html += '<div class="search-note">CCTV 목록 불러오는 중…</div>';
+    } else if (!cctvs.length) {
+      html += '<div class="search-note">일치하는 CCTV가 없습니다.</div>';
+    } else {
+      cctvs.forEach(c => {
+        const idx = suggestItems.push({ type: 'cctv', c }) - 1;
+        html += `<div class="item" data-idx="${idx}">
+          <span class="name">${escapeSearchHtml(c.name || 'CCTV')}</span>
+          <span class="meta">${escapeSearchHtml(cctvKindLabel(c))}</span>
         </div>`;
       });
     }
@@ -3163,16 +3198,21 @@
     showSuggestLoading();
     searchTimer = setTimeout(async () => {
       const cameraResults = findSavedCameras(q);
-      renderSuggest([], cameraResults, { loadingPlaces: true });
+      const needCctv = !uticData.length;
+      if (needCctv && !uticLoaded && !uticLoading) {
+        loadUticOnce().then(() => { if (searchInput.value.trim() === q && document.activeElement === searchInput) onSearchInput(); });
+      }
+      const cctvOpt = { cctvs: findCctvs(q), loadingCctv: needCctv && (uticLoading || !uticLoaded) };
+      renderSuggest([], cameraResults, { loadingPlaces: true, ...cctvOpt });
 
       try {
         const placeResults = await searchKakaoPlaces(q);
         if (seq !== searchSequence || searchInput.value.trim() !== q) return;
-        renderSuggest(placeResults, cameraResults, {});
+        renderSuggest(placeResults, cameraResults, { ...cctvOpt });
       } catch (e) {
         if (seq !== searchSequence || searchInput.value.trim() !== q) return;
         console.warn('[Kakao Search]', e.message);
-        renderSuggest([], cameraResults, { placeError: true });
+        renderSuggest([], cameraResults, { placeError: true, ...cctvOpt });
       }
     }, 280);
   }
@@ -3190,6 +3230,20 @@
       });
       const marker = camMarkers.get(cam);
       if (marker) openCam(cam, marker);
+      return;
+    }
+
+    if (selected.type === 'cctv') {
+      const c = selected.c;
+      searchInput.value = c.name || '';
+      hideSuggest();
+      if (!uticOn) document.getElementById('uticBtn').click();
+      map.setView([Number(c.lat), Number(c.lng)], Math.max(map.getZoom(), 16), { animate: false });
+      renderUticMarkersInView();
+      const id = String(c.id || `${c.name}:${c.lat}:${c.lng}`);
+      // ITS와 겹쳐 숨겨진 카메라 등 마커가 없으면 임시 마커로 연다
+      const mk = uticMarkerById.get(id) || makeCctvMarker(c, 'UTIC');
+      if (mk) mk.fire('click');
       return;
     }
 
