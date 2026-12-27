@@ -2949,8 +2949,7 @@
     // 필터로 숨긴 카메라는 세지 않는다
     camCountEl.textContent = cams.filter(camFilterPass).length
       + (cctvOn && mapFilter.traffic !== false ? cctvLayer.getLayers().length : 0)
-      + (uticOn ? uticCctvLayer.getLayers().length : 0)
-      + (map.hasLayer(itsSupplementLayer) ? itsSupplementLayer.getLayers().length : 0);
+      + (uticOn ? uticCctvLayer.getLayers().length : 0);
   }
   function fitAllCams() {
     if (!cams.length) { map.setView([35.16, 129.15], 12); return; }
@@ -3509,7 +3508,8 @@
 
   // 기존 ITS/UTIC 원본과 별도로, 611개 목록에서 중복 제거한 ITS 보완 CCTV.
   // 두 버튼 중 하나라도 켜져 있으면 공통 보완 레이어를 한 번만 표시한다.
-  const itsSupplementLayer = L.markerClusterGroup(cctvClusterOptions);
+  // 보완 카메라도 ITS 카메라와 같은 레이어·같은 묶음으로 보인다(ITS 버튼 하나로 켜고 끈다)
+  const itsSupplementLayer = cctvLayer;
   const itsSupplementMarkerById = new Map();
   let itsSupplementData = [];
   let itsSupplementLoaded = false;
@@ -4113,7 +4113,13 @@
     if (key) itsCellCache.set(key, true);
     updateCount();
   }
+  const suppTypesPending = new Set();   // 같은 구역의 국도·고속도로 목록을 두 번 받지 않게
   async function ensureSuppTypes(key, x, y, row) {
+    if (suppTypesPending.has(key)) return;
+    suppTypesPending.add(key);
+    try { await ensureSuppTypesOnce(key, x, y, row); } finally { suppTypesPending.delete(key); }
+  }
+  async function ensureSuppTypesOnce(key, x, y, row) {
     // ITS 'all' 목록에 빠지는 국도·고속도로 카메라가 있어(예: 울진 국도7호선), 보완 데이터가 없는 구역도 its·ex를 한 번 받는다.
     if (Date.now() < itsBlockedUntil) return;
     const have = (row && row.types) || ['all'];
@@ -4190,7 +4196,7 @@
     const task = (async () => {
       try {
         // 1) 최근에 받아 둔 구역이면 API를 부르지 않는다.
-        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); rememberKtictList(stored.list, stored.at); await ensureSuppTypes(key, x, y, stored); return; }
+        if (stored && Date.now() - stored.at < ITS_FRESH_MS) { addList(stored.list); rememberKtictList(stored.list, stored.at); ensureSuppTypes(key, x, y, stored); return; }
         // 2) 할당량 초과 등으로 잠시 막아 둔 동안에는 저장본만 쓴다.
         if (Date.now() < itsBlockedUntil) { if (stored) addList(stored.list); return; }
 
@@ -4211,7 +4217,7 @@
         addList(list);
         writeItsCellStore(key, list);
         rememberKtictList(list);
-        await ensureSuppTypes(key, x, y, { list, types: ['all'] });
+        ensureSuppTypes(key, x, y, { list, types: ['all'] });   // 국도·고속도로 목록은 기다리지 않고 뒤에서 채운다
       } catch (e) {
         console.warn('[ITS] 구역 조회 실패', key, e.message, e.body || '');
         const quota = /초과|limit|exceed|quota|429/i.test(String(e.body || '') + e.message);
@@ -4223,7 +4229,7 @@
             + ' 저장해 둔 CCTV 목록을 보여드려요. 일부 영상은 재생되지 않을 수 있어요.');
         } else {
           showItsNotice((quota ? 'ITS API 할당량이 초과됐어요.' : 'ITS API에 연결하지 못했어요.')
-            + ' 이 구역은 저장본이 없어 ITS 보완 카메라만 표시돼요.');
+            + ' 이 구역은 저장본이 없어 일부 카메라만 표시돼요.');
         }
         // 실패 셀은 세션 캐시에 넣지 않아, 차단이 풀린 뒤 지도 이동 때 다시 시도한다.
       } finally {
@@ -4255,9 +4261,13 @@
       }
     }
     // 동시 요청을 제한해 지도 이동 중 네트워크/브라우저 부하를 줄인다.
-    for (let i = 0; i < jobs.length; i += 2) {
+    // 화면 가운데 구역부터 받고, 한 묶음이 올 때마다 바로 그린다(전부 기다리지 않는다)
+    const cx = (b.getWest() + b.getEast()) / 2 / CCTV_GRID_DEG, cy = (b.getSouth() + b.getNorth()) / 2 / CCTV_GRID_DEG;
+    jobs.sort((p, q) => Math.hypot(p[0] + .5 - cx, p[1] + .5 - cy) - Math.hypot(q[0] + .5 - cx, q[1] + .5 - cy));
+    for (let i = 0; i < jobs.length; i += 3) {
       if (!cctvOn || seq !== itsLoadSequence) break;
-      await Promise.all(jobs.slice(i, i + 2).map(([x, y]) => loadItsCell(x, y)));
+      await Promise.all(jobs.slice(i, i + 3).map(([x, y]) => loadItsCell(x, y)));
+      if (cctvOn && seq === itsLoadSequence) renderItsMarkersInView();
     }
     if (cctvOn) {
       renderItsMarkersInView(); renderItsSupplementInView();
@@ -4270,6 +4280,7 @@
   function renderItsMarkersInView() {
     if (!cctvOn || map.getZoom() < ITS_MIN_ZOOM) {
       if (cctvLayer.getLayers().length) cctvLayer.clearLayers();
+      itsSupplementMarkerById.clear();
       updateCount();
       return;
     }
@@ -4317,7 +4328,7 @@
           seen.add(id);
           rows.push({
             id, lat, lng,
-            cctvname: String(c.name || 'ITS 보완 CCTV'),
+            cctvname: String(c.name || 'ITS CCTV'),
             cctvurl: url,
             roadsectionid: '',
           });
@@ -4347,16 +4358,15 @@
   }
   let dedupHidden = { supp: 0, utic: 0 };
   function renderItsSupplementInView() {
-    const shouldShow = (cctvOn || uticOn) && mapFilter.traffic !== false && map.getZoom() >= Math.max(ITS_MIN_ZOOM, UTIC_MIN_ZOOM);
+    const shouldShow = cctvOn && mapFilter.traffic !== false && map.getZoom() >= ITS_MIN_ZOOM;
     if (!shouldShow || !itsSupplementData.length) {
-      if (itsSupplementLayer.getLayers().length) itsSupplementLayer.clearLayers();
+      const old = [...itsSupplementMarkerById.values()].filter(m => cctvLayer.hasLayer(m));
+      if (old.length) cctvLayer.removeLayers(old);
       itsSupplementMarkerById.clear();
-      if (map.hasLayer(itsSupplementLayer)) map.removeLayer(itsSupplementLayer);
       updateCount();
       return;
     }
 
-    if (!map.hasLayer(itsSupplementLayer)) map.addLayer(itsSupplementLayer);
     const bounds = map.getBounds().pad(0.20);
     const wanted = new Set();
     const add = [];
