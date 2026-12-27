@@ -4872,7 +4872,7 @@
     let pre = clean[0] || '';
     clean.slice(1).forEach(n => { let i = 0; while (i < pre.length && i < n.length && pre[i] === n[i]) i++; pre = pre.slice(0, i); });
     const base = (clean.length > 1 ? pre : clean[0]).replace(/[_(\s]+$/, '').replace(/[_\s]*\(?고정?\d*$/, '').replace(/[_(\s]+$/, '') || clean[0];
-    const title = '부산 ' + base.replace(/^\d+_/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+    const title = '부산 ' + base.replace(/^\d+_/, '').replace(/^\(재난\)|^재난_/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
     let labels = clean.map(n => n.slice(pre.length).replace(/^[_(\s]+|[)\s]+$/g, '').replace(/_/g, ' ').slice(0, 8));
     if (labels.every(l => /^(\d*|고정?\d*|인근)$/.test(l))) labels = clean.map((_, i) => `${i + 1}`);
     return { title, labels };
