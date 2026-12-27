@@ -2103,17 +2103,36 @@ function deltaInfo(rid, dir, r){
   return {lv:"none", typ, dlt:null, text:""};
 }
 
+// 길안내: 이 코스에서 가장 빠르게 나온 앱으로 연다(경유지 포함). PC에서 T맵은 웹 길찾기가 없어 카카오맵 웹으로 연다.
+function fastestApp(r){
+  let best = null;
+  APPS.forEach(([a]) => { const x = r.apps && r.apps[a]; if (x && x.min != null && (!best || x.min < best.min)) best = {a, min:x.min}; });
+  return best ? best.a : "naver";
+}
 function naviLink(r){
   if (!r || !r.o || !r.d) return null;
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
-  const e = encodeURIComponent;
-  if (mobile) {
-    // 네이버 지도 앱: 경유지(최대 5개)까지 넣을 수 있어 고른 코스 그대로 안내된다.
-    let u = `nmap://route/car?slat=${r.o.lat}&slng=${r.o.lng}&sname=${e(r.names.o)}&dlat=${r.d.lat}&dlng=${r.d.lng}&dname=${e(r.names.d)}`;
-    (r.vs || []).slice(0, 5).forEach((v, i) => { u += `&v${i + 1}lat=${v.lat}&v${i + 1}lng=${v.lng}&v${i + 1}name=${e(r.names.v[i] || "경유" + (i + 1))}`; });
-    return u + `&appname=${e(location.hostname || "commute")}`;
+  const e = encodeURIComponent, app = fastestApp(r);
+  const vs = (r.vs || []).slice(0, 5), vn = i => (r.names.v && r.names.v[i]) || "경유" + (i + 1);
+  const kakaoWeb = () => "https://map.kakao.com/link/by/car/" +
+    [[r.names.o, r.o], ...vs.map((v, i) => [vn(i), v]), [r.names.d, r.d]].map(([n, p]) => `${e(n || "지점")},${p.lat},${p.lng}`).join("/");
+  if (app === "naver") {
+    if (mobile) {
+      let u = `nmap://route/car?slat=${r.o.lat}&slng=${r.o.lng}&sname=${e(r.names.o)}&dlat=${r.d.lat}&dlng=${r.d.lng}&dname=${e(r.names.d)}`;
+      vs.forEach((v, i) => { u += `&v${i + 1}lat=${v.lat}&v${i + 1}lng=${v.lng}&v${i + 1}name=${e(vn(i))}`; });
+      return {url: u + `&appname=${e(location.hostname || "commute")}`, label: "네이버로"};
+    }
+    // 네이버 지도 웹은 좌표를 웹 메르카토르(m)로 받는다
+    const m = p => { const x = p.lng * 20037508.34 / 180, y = Math.log(Math.tan((90 + p.lat) * Math.PI / 360)) / (Math.PI / 180) * 20037508.34 / 180; return `${x.toFixed(2)},${y.toFixed(2)}`; };
+    const via = vs.length ? vs.map((v, i) => `${m(v)},${e(vn(i))},,`).join(":") : "-";
+    return {url: `https://map.naver.com/p/directions/${m(r.o)},${e(r.names.o)},,/${m(r.d)},${e(r.names.d)},,/${via}/car`, label: "네이버로"};
   }
-  return `https://map.kakao.com/link/to/${e(r.names.d)},${r.d.lat},${r.d.lng}`;
+  if (app === "tmap" && mobile) {
+    let u = `tmap://route?startx=${r.o.lng}&starty=${r.o.lat}&startname=${e(r.names.o)}&goalx=${r.d.lng}&goaly=${r.d.lat}&goalname=${e(r.names.d)}`;
+    vs.slice(0, 3).forEach((v, i) => { u += `&rV${i + 1}X=${v.lng}&rV${i + 1}Y=${v.lat}&rV${i + 1}Name=${e(vn(i))}`; });
+    return {url: u, label: "T맵으로"};
+  }
+  return {url: kakaoWeb(), label: app === "kakao" ? "카카오로" : "카카오맵으로"};
 }
 
 function minutesText(m){ const v = Math.round(m); return v >= 60 ? `${Math.floor(v / 60)}<small>시간</small> ${v % 60}<small>분</small>` : `${v}<small>분</small>`; }
@@ -2194,7 +2213,7 @@ function renderDash(opt = {}){
       <div class="sub">${usual} · ${(r.dist / 1000).toFixed(1)}km</div>
       <div class="dl lv-${di.lv}">${esc(di.text)}</div>
       ${bar}
-      <div class="apps">${chips}${link ? `<a class="go" href="${esc(link)}" target="_blank" rel="noopener">길안내 ↗</a>` : ""}</div>
+      <div class="apps">${chips}${link ? `<a class="go" href="${esc(link.url)}" target="_blank" rel="noopener" title="이 코스에서 가장 빠르게 나온 앱">${link.label} 길안내 ↗</a>` : ""}</div>
     </div>`;
   }).join("");
 
