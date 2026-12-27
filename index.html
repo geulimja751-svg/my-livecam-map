@@ -4502,6 +4502,10 @@
       }
 
       if (isFloodControlStream(streamUrl)) { showLastStill(state, streamUrl); keepLastStill(video, streamUrl); }
+      if (isFloodControlStream(streamUrl)) {
+        const t0 = performance.now(), nm = c.cctvname || '';
+        video.addEventListener('loadeddata', () => console.log(`[홍수통제소] ${nm} 화면까지 ${((performance.now() - t0) / 1000).toFixed(1)}초`), { once: true });
+      }
       if (floodPopupUrl(streamUrl)) {
         await wakeFloodCam(streamUrl);
         if (playSeq !== cctvPlaybackSequence) return;
