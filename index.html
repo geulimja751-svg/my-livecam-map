@@ -811,6 +811,20 @@
   .topbar .search-box{ flex:1 1 320px; max-width:420px; margin-left:auto; }
   .topbar-actions{ flex-wrap:nowrap; margin-left:0; position:relative; overflow:visible; }
   .tools{ display:flex; align-items:center; gap:8px; }
+  #filterBtn{ position:relative; }
+  #filterBtn .filter-dot{ display:none; position:absolute; top:3px; right:5px; width:6px; height:6px; border-radius:50%; background:var(--accent); }
+  #filterBtn.filtered .filter-dot{ display:block; }
+  .filter-panel{ position:fixed; top:58px; right:12px; z-index:1200; width:230px; padding:12px 12px 10px; border-radius:14px;
+    background:var(--panel); border:1px solid var(--line); box-shadow:0 12px 32px rgba(0,0,0,.45); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); font-size:13px; }
+  .filter-panel[hidden]{ display:none; }
+  .filter-panel .fp-title{ font-weight:700; margin-bottom:6px; }
+  .filter-panel .fp-group{ margin:10px 0 4px; font-size:11px; color:var(--muted, #94a3b8); font-weight:600; }
+  .filter-panel .fp-group small{ font-weight:400; }
+  .filter-panel label{ display:flex; align-items:center; gap:8px; padding:5px 2px; cursor:pointer; }
+  .filter-panel label i{ width:10px; height:10px; border-radius:50%; background:var(--c); box-shadow:0 0 0 3px color-mix(in srgb, var(--c) 30%, transparent); flex:none; }
+  .filter-panel input{ accent-color:var(--accent); margin:0; }
+  .filter-panel .fp-actions{ margin-top:8px; text-align:right; }
+  .filter-panel .fp-actions button{ border:1px solid var(--line); background:transparent; color:inherit; border-radius:10px; padding:4px 10px; font-size:12px; cursor:pointer; }
   .tools-group{ display:inline-flex; gap:0; background:var(--panel); border:1px solid var(--line);
     border-radius:999px; padding:3px; -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur); }
   .tools-group .add-btn{ border:none !important; background:transparent !important; -webkit-backdrop-filter:none; backdrop-filter:none;
@@ -979,6 +993,7 @@
         <button class="add-btn" id="cctvBtn">📹 ITS</button>
         <button class="add-btn" id="uticBtn">📡 UTIC</button>
       </div>
+      <button class="add-btn" id="filterBtn" aria-expanded="false">필터<i class="filter-dot"></i></button>
       <button class="add-btn" id="addBtn">+ 추가</button>
       <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
     </div>
@@ -1213,6 +1228,19 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
 <!-- MapLibre(약 1MB)와 카카오 SDK는 필요할 때만 불러온다: loadScriptOnce() 참고 -->
+<div id="filterPanel" class="filter-panel" role="dialog" aria-label="지도 필터" hidden>
+  <div class="fp-title">지도에 보일 카메라</div>
+  <div class="fp-group">내 카메라</div>
+  <label><input type="checkbox" data-f="yt" checked><i style="--c:#4fb3ff"></i>유튜브·일반</label>
+  <label><input type="checkbox" data-f="kbs" checked><i style="--c:#f472b6"></i>KBS 재난포털</label>
+  <label><input type="checkbox" data-f="seafog" checked><i style="--c:#2dd4bf"></i>해무·조위관측소</label>
+  <div class="fp-group">CCTV <small>(ITS·UTIC 켰을 때)</small></div>
+  <label><input type="checkbox" data-f="traffic" checked><i style="--c:#ffb020"></i>교통 CCTV</label>
+  <label><input type="checkbox" data-f="flood" checked><i style="--c:#22d3ee"></i>교량 (홍수통제소)</label>
+  <label><input type="checkbox" data-f="busanDis" checked><i style="--c:#a78bfa"></i>부산 재난감시</label>
+  <label><input type="checkbox" data-f="nourl" checked><i style="--c:#ff4d5e"></i>영상 주소 없는 카메라</label>
+  <div class="fp-actions"><button type="button" data-fa="all">모두 보기</button></div>
+</div>
 <script>
   // ===== 공통 유틸 =====
   // 외부 데이터(ITS/UTIC 이름, Firestore에 저장된 카메라 이름 등)를 HTML에 넣을 때 반드시 거친다.
@@ -2894,10 +2922,24 @@
     return true;
   }
 
+  /* 지도 필터: 종류별로 마커를 숨긴다. 고른 값은 이 브라우저에 기억한다. */
+  const MAP_FILTER_KEY = 'map-filter-v1';
+  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, traffic: true, flood: true, busanDis: true, nourl: true };
+  let mapFilter = (() => { try { return { ...MAP_FILTER_DEFAULT, ...JSON.parse(localStorage.getItem(MAP_FILTER_KEY) || '{}') }; } catch (_) { return { ...MAP_FILTER_DEFAULT }; } })();
+  const camFilterKind = cam => isKbsDisasterCam(cam) ? 'kbs' : isSeaFogCam(cam) ? 'seafog' : 'yt';
+  const camFilterPass = cam => mapFilter[camFilterKind(cam)] !== false;
+  function cctvFilterKind(c) {
+    if (c.busanKind === '재난') return 'busanDis';
+    if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return 'flood';
+    if (!String(c.url || '').trim() && !c.uticId) return 'nourl';
+    return 'traffic';
+  }
+  const cctvFilterPass = c => mapFilter[cctvFilterKind(c)] !== false;
   function addCamMarker(cam) {
     const markerClass = isKbsDisasterCam(cam) ? 'cam-marker kbs-disaster' : isSeaFogCam(cam) ? 'cam-marker seafog' : 'cam-marker';
     const icon = L.divIcon({ className: markerClass, iconSize: [20, 20] });
-    const marker = L.marker([cam.lat, cam.lng], { icon }).addTo(map);
+    const marker = L.marker([cam.lat, cam.lng], { icon });
+    if (camFilterPass(cam)) marker.addTo(map);
     marker.bindTooltip(escapeHtml(displayCamName(cam.name)), { direction: 'top', offset: [0, -12], className: 'cam-tip', opacity: 1 });
     marker.on('click', () => openCam(cam, marker));
     camMarkers.set(cam, marker);
@@ -4303,7 +4345,7 @@
   }
   let dedupHidden = { supp: 0, utic: 0 };
   function renderItsSupplementInView() {
-    const shouldShow = (cctvOn || uticOn) && map.getZoom() >= Math.max(ITS_MIN_ZOOM, UTIC_MIN_ZOOM);
+    const shouldShow = (cctvOn || uticOn) && mapFilter.traffic !== false && map.getZoom() >= Math.max(ITS_MIN_ZOOM, UTIC_MIN_ZOOM);
     if (!shouldShow || !itsSupplementData.length) {
       if (itsSupplementLayer.getLayers().length) itsSupplementLayer.clearLayers();
       itsSupplementMarkerById.clear();
@@ -5304,6 +5346,7 @@
       if (lat < bounds.getSouth() || lat > bounds.getNorth() || lng < bounds.getWest() || lng > bounds.getEast()) return;
       const kid = shownIds.size ? kidOf(c) : '';
       if (kid && shownIds.has(kid)) { dedupHidden.utic++; return; }   // ITS·보완에 같은 카메라가 있음
+      if (!cctvFilterPass(c)) return;
       const id = String(c.id || `${c.name}:${c.lat}:${c.lng}`);
       wanted.add(id);
       if (!uticMarkerById.has(id)) {
@@ -5575,7 +5618,7 @@
     cctvOn = !cctvOn;
     document.getElementById('cctvBtn').classList.toggle('active', cctvOn);
     if (cctvOn) {
-      map.addLayer(cctvLayer);
+      if (mapFilter.traffic !== false) map.addLayer(cctvLayer);
       loadCctvInView();
       loadItsSupplementOnce();
     } else {
@@ -5600,6 +5643,48 @@
     renderItsSupplementInView();
     updateCount();
   });
+
+  // 지도 필터 패널
+  (() => {
+    const btn = document.getElementById('filterBtn'), panel = document.getElementById('filterPanel');
+    if (!btn || !panel) return;
+    const boxes = [...panel.querySelectorAll('input[data-f]')];
+    const sync = () => {
+      boxes.forEach(b => { b.checked = mapFilter[b.dataset.f] !== false; });
+      btn.classList.toggle('filtered', boxes.some(b => !b.checked));
+    };
+    const apply = () => {
+      try { localStorage.setItem(MAP_FILTER_KEY, JSON.stringify(mapFilter)); } catch (_) {}
+      camMarkers.forEach((mk, cam) => {
+        const want = camFilterPass(cam);
+        if (want && !map.hasLayer(mk)) mk.addTo(map);
+        else if (!want && map.hasLayer(mk)) map.removeLayer(mk);
+      });
+      if (cctvOn) {
+        if (mapFilter.traffic !== false && !map.hasLayer(cctvLayer)) { map.addLayer(cctvLayer); loadCctvInView(); }
+        else if (mapFilter.traffic === false && map.hasLayer(cctvLayer)) map.removeLayer(cctvLayer);
+      }
+      renderItsSupplementInView();
+      if (uticOn) renderUticMarkersInView();
+      sync();
+    };
+    panel.addEventListener('change', e => {
+      const f = e.target?.dataset?.f; if (!f) return;
+      mapFilter[f] = e.target.checked; apply();
+    });
+    panel.addEventListener('click', e => {
+      if (e.target?.dataset?.fa === 'all') { Object.keys(MAP_FILTER_DEFAULT).forEach(k => mapFilter[k] = true); apply(); }
+    });
+    const close = () => { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      panel.hidden = !panel.hidden; btn.setAttribute('aria-expanded', String(!panel.hidden));
+      if (!panel.hidden) { const r = btn.getBoundingClientRect(); panel.style.top = Math.round(r.bottom + 8) + 'px'; panel.style.right = Math.max(8, Math.round(innerWidth - r.right)) + 'px'; }
+    });
+    document.addEventListener('click', e => { if (!panel.hidden && !panel.contains(e.target) && e.target !== btn) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+    sync();
+  })();
 
   let cctvMoveTimer = null;
   map.on('moveend zoomend', () => {
