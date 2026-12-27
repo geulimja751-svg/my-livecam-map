@@ -938,6 +938,12 @@
   body.ambient.amb-applefs .amb-top{ padding-top:34px; padding-left:18px; }
 
   #videoWrap iframe.yt-parked{ visibility:hidden; position:absolute; inset:0; }
+  /* 영상 하나에 두 화면이 나란히 붙은 카메라: 왼쪽/오른쪽만 크게 보기 */
+  .split-pick{ position:absolute; top:8px; right:8px; z-index:3; display:flex; gap:2px; padding:2px; border-radius:999px; background:rgba(10,14,24,.62); backdrop-filter:blur(6px); opacity:.55; transition:opacity .2s; }
+  .video-wrap:hover .split-pick, .split-pick:focus-within{ opacity:1; }
+  .split-pick button{ border:0; background:transparent; color:#cbd5e1; font:600 11px/1 inherit; padding:5px 9px; border-radius:999px; cursor:pointer; }
+  .split-pick button.on{ background:rgba(255,255,255,.18); color:#fff; }
+  #videoWrap video.split-half{ inset:auto; object-fit:fill; }
 </style>
 </head>
 <body>
@@ -4780,6 +4786,63 @@
   }
   /* 경기도교통정보센터 카메라: 주소가 비어 있는 경기도 카메라를 위치·이름으로 찾아 워커(/gg/번호.mp4)로 연결한다.
      목록은 하루 동안 이 브라우저에 둔다. 워커가 누를 때마다 경기도 공개 팝업에서 영상 주소를 받는다(사용자 허용). */
+  /* 두 화면 카메라: 가로가 아주 긴 영상(가로:세로 2.2 이상)이면 [둘 다|왼쪽|오른쪽]을 띄우고, 고른 쪽 절반만 칸에 맞춰 크게 보여 준다.
+     고른 값은 카메라(영상 주소의 앞부분)마다 이 브라우저에 기억한다. */
+  const SPLIT_KEY = 'split-view-v1';
+  const splitKeyOf = v => String(v.currentSrc || v.src || (typeof currentCam !== 'undefined' && currentCam?.name) || '').replace(/[?#].*$/, '').slice(0, 160);
+  const splitGet = k => { try { return (JSON.parse(localStorage.getItem(SPLIT_KEY) || '{}'))[k] || 'both'; } catch (_) { return 'both'; } };
+  const splitSet = (k, m) => { try { const o = JSON.parse(localStorage.getItem(SPLIT_KEY) || '{}'); if (m === 'both') delete o[k]; else o[k] = m; localStorage.setItem(SPLIT_KEY, JSON.stringify(o)); } catch (_) {} };
+  function layoutSplit(wrap, video) {
+    const mode = video.__splitMode || 'both', vw = video.videoWidth, vh = video.videoHeight;
+    if (mode === 'both' || !vw || !vh) { video.classList.remove('split-half'); ['width', 'height', 'left', 'top'].forEach(p => video.style[p] = ''); return; }
+    const W = wrap.clientWidth, H = wrap.clientHeight, a = (vw / 2) / vh;
+    let dw = W, dh = W / a;
+    if (dh > H) { dh = H; dw = H * a; }
+    video.classList.add('split-half');
+    video.style.width = (dw * 2) + 'px'; video.style.height = dh + 'px';
+    video.style.top = ((H - dh) / 2) + 'px';
+    video.style.left = ((W - dw) / 2 - (mode === 'right' ? dw : 0)) + 'px';
+  }
+  function setupSplitView(wrap, video) {
+    if (video.__splitInit) return;
+    video.__splitInit = true;
+    const check = () => {
+      const vw = video.videoWidth, vh = video.videoHeight;
+      let pick = wrap.querySelector('.split-pick');
+      if (!vw || !vh || vw / vh < 2.2 || !video.isConnected) { if (pick) pick.remove(); video.__splitMode = 'both'; layoutSplit(wrap, video); return; }
+      const key = splitKeyOf(video);
+      if (!pick) {
+        pick = document.createElement('div');
+        pick.className = 'split-pick';
+        pick.innerHTML = '<button type="button" data-m="both">둘 다</button><button type="button" data-m="left">왼쪽</button><button type="button" data-m="right">오른쪽</button>';
+        pick.addEventListener('click', e => {
+          const m = e.target.closest('button')?.dataset.m; if (!m) return;
+          e.stopPropagation();
+          video.__splitMode = m; splitSet(key, m);
+          pick.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+          layoutSplit(wrap, video);
+        });
+        wrap.appendChild(pick);
+      }
+      video.__splitMode = video.__splitMode && video.__splitKey === key ? video.__splitMode : splitGet(key);
+      video.__splitKey = key;
+      pick.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === video.__splitMode));
+      layoutSplit(wrap, video);
+    };
+    video.addEventListener('loadedmetadata', check);
+    video.addEventListener('resize', check);
+    if (video.readyState >= 1) check();
+  }
+  (() => {
+    const wrap = document.getElementById('videoWrap');
+    if (!wrap) return;
+    const scan = () => {
+      wrap.querySelectorAll('video').forEach(v => setupSplitView(wrap, v));
+      if (!wrap.querySelector('video')) wrap.querySelectorAll('.split-pick').forEach(n => n.remove());
+    };
+    new MutationObserver(scan).observe(wrap, { childList: true, subtree: true });
+    if (window.ResizeObserver) new ResizeObserver(() => wrap.querySelectorAll('video.split-half').forEach(v => layoutSplit(wrap, v))).observe(wrap);
+  })();
   // 하루 동안 이 브라우저에 두는 워커 목록(경기도·고양시)
   async function loadCachedList(key, path, min, tag) {
     try { const o = JSON.parse(localStorage.getItem(key) || 'null'); if (o && Date.now() - o.at < 864e5) return o.list; } catch (_) {}
