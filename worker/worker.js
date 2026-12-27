@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.38';
+const VERSION = '3.39';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2548,6 +2548,52 @@ async function handleGoyangList(cors) {
   return new Response(JSON.stringify(list), { headers: h });
 }
 
+// 부산 안전ON(safecity.busan.go.kr) 재난감시(800)·교통정보(810) CCTV.
+// 목록: [[이름들[], 위도, 경도, 영상키[], 구분], …]  (원본은 lat/lon 칸이 서로 바뀌어 있다)
+// 영상: /playlist/{키}/index.m3u8 은 누구에게나 200으로 열리지만 CORS 헤더가 없어, 서명된 /hls 중계로 넘긴다.
+const BUSAN_BASE = 'https://safecity.busan.go.kr';
+const BUSAN_KEY_RE = /^[A-Za-z0-9+/]{16,200}={0,2}$/;
+async function handleBusanList(cors) {
+  let list = memGet('BUSAN_LIST');
+  if (!list) {
+    const res = await fetchWithTimeout(`${BUSAN_BASE}/iots/vmap/sensor_cctv2.do`, {
+      headers: { 'User-Agent': UA, 'Accept': 'application/json' },
+    }, 15000);
+    const body = await res.json().catch(() => null);
+    list = [];
+    for (const c of Array.isArray(body) ? body : []) {
+      let a = Number(c.lat), b = Number(c.lon);
+      const lat = Math.min(a, b), lng = Math.max(a, b);
+      if (!(lat > 34.8 && lat < 35.5 && lng > 128.7 && lng < 129.5)) continue;
+      const keys = String(c.cctv || '').replace(/\s+/g, '').split(',').filter(k => BUSAN_KEY_RE.test(k));
+      if (!keys.length) continue;
+      const names = String(c.sensor_name || '').split(',').map(x => x.trim());
+      list.push([names.slice(0, keys.length), lat, lng, keys, String(c.gbcd || '')]);
+    }
+    if (list.length < 50) return json({ ok: false, error: 'busan_list_empty', n: list.length }, 502, cors);
+    memSet('BUSAN_LIST', list, 6 * 3600);
+  }
+  const h = new Headers(cors);
+  h.set('Content-Type', 'application/json; charset=utf-8');
+  h.set('Cache-Control', 'public, max-age=21600');
+  return new Response(JSON.stringify(list), { headers: h });
+}
+async function handleBusanPlay(request, url, env, cors) {
+  if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
+  const k = (url.searchParams.get('k') || '').replace(/ /g, '+');
+  let raw = '';
+  try { raw = BUSAN_KEY_RE.test(k) ? atob(k) : ''; } catch {}
+  if (!/^rtsp:\/\//.test(raw)) return json({ ok: false, error: 'invalid_busan_key' }, 400, cors);
+  const target = `${BUSAN_BASE}/playlist/${k}/index.m3u8`;
+  const signedUrl = new URL('/hls', url.origin);
+  signedUrl.searchParams.set('u', target);
+  signedUrl.searchParams.set('s', await hmacHex(env.HLS_SECRET, target));
+  const response = await handleHls(new Request(signedUrl.toString(), { method: 'GET', headers: request.headers }), signedUrl, env, cors);
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'no-store');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 /* ───────────────────────── 길찾기 API 중계 ─────────────────────────
  * 네이버 Directions 같은 API는 브라우저에서 직접 부르면 CORS로 막힌다.
  * 출퇴근 페이지가 보낸 요청을 정해진 API 주소로만 그대로 전달하고, 응답에 CORS 헤더를 붙여 돌려준다.
@@ -2950,6 +2996,8 @@ export default {
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
+      if (url.pathname === '/busan/list.json') return await handleBusanList(cors);
+      if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);

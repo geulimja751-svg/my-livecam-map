@@ -161,6 +161,9 @@
     background:#ff4d5e; border-color:#3a1017;
     box-shadow:0 0 0 3px rgba(255,77,94,0.38), 0 0 10px rgba(255,77,94,0.45);
   }
+  /* 부산 재난감시 CCTV: 보라색 / 한 자리에서 두 방향을 보는 카메라: 흰 이중 고리 (선택 시 초록이 우선) */
+  .cctv-marker.busan-disaster{ background:#a78bfa; border-color:#2e1065; box-shadow:0 0 0 3px rgba(167,139,250,.4), 0 0 10px rgba(167,139,250,.55); }
+  .cctv-marker.multi-view{ box-shadow:0 0 0 2px #0a0e14, 0 0 0 4px rgba(255,255,255,.92), 0 0 12px rgba(255,255,255,.45); }
   /* 선택한 카메라 위치 고리: 마커와 따로 그려서 확대·축소·묶음과 상관없이 창을 닫을 때까지 남는다 */
   .select-ring{ border-radius:50%; border:3px solid #22c55e; box-sizing:border-box; pointer-events:none !important;
     box-shadow:0 0 0 1.5px rgba(0,0,0,.55), inset 0 0 0 1.5px rgba(0,0,0,.4), 0 0 14px rgba(34,197,94,.75); }
@@ -944,6 +947,9 @@
   .split-pick button{ border:0; background:transparent; color:#cbd5e1; font:600 11px/1 inherit; padding:5px 9px; border-radius:999px; cursor:pointer; }
   .split-pick button.on{ background:rgba(255,255,255,.18); color:#fff; }
   #videoWrap video.split-half{ inset:auto; object-fit:fill; }
+  .cam-pick{ position:absolute; top:8px; left:8px; z-index:3; display:flex; gap:2px; padding:2px; border-radius:999px; background:rgba(10,14,24,.62); backdrop-filter:blur(6px); }
+  .cam-pick button{ border:0; background:transparent; color:#cbd5e1; font:600 11px/1 inherit; padding:5px 10px; border-radius:999px; cursor:pointer; }
+  .cam-pick button.on{ background:rgba(34,197,94,.28); color:#fff; }
 </style>
 </head>
 <body>
@@ -3897,6 +3903,8 @@
     // 홍수통제소만 UTIC 내부의 별도 유형으로 표시한다. KBS는 사용자가 추가하는 일반 카메라다.
     if (isFloodControl) classes.push('flood-control');
     if (!String(url || '').trim() && !camera?.uticId) classes.push('unavailable');
+    if (camera?.busanKind === '재난') classes.push('busan-disaster');
+    if ((camera?.busanAlt || []).length > 1) classes.push('multi-view');
     return classes.join(' ');
   }
 
@@ -4838,6 +4846,7 @@
     if (!wrap) return;
     const scan = () => {
       wrap.querySelectorAll('video').forEach(v => setupSplitView(wrap, v));
+      ensureCamPick(wrap);
       if (!wrap.querySelector('video')) wrap.querySelectorAll('.split-pick').forEach(n => n.remove());
     };
     new MutationObserver(scan).observe(wrap, { childList: true, subtree: true });
@@ -4854,6 +4863,63 @@
   }
   const loadGgList = () => loadCachedList('gg-cctv-list-v1', '/gg/list.json', 100, '경기도');
   const loadGoyangList = () => loadCachedList('goyang-cctv-list-v1', '/goyang/list.json', 50, '고양시');
+  const loadBusanList = () => loadCachedList('busan-cctv-list-v1', '/busan/list.json', 50, '부산');
+  /* 부산 안전ON 카메라: 이미 지도에 있는 곳(40m 안에 주소나 UTIC 번호가 있는 카메라)은 건너뛰고,
+     주소가 빈 카메라는 채우고, 나머지는 새로 넣는다. 한 자리에 두 대면 마커 하나에 [1|2] 선택기를 단다. */
+  const busanPlayUrl = k => `${KBS_AUTO_WORKER_ORIGIN}/busan/play.m3u8?k=${encodeURIComponent(k)}`;
+  function busanNames(names) {
+    const clean = names.map(n => String(n || '').trim());
+    let pre = clean[0] || '';
+    clean.slice(1).forEach(n => { let i = 0; while (i < pre.length && i < n.length && pre[i] === n[i]) i++; pre = pre.slice(0, i); });
+    const base = (clean.length > 1 ? pre : clean[0]).replace(/[_(\s]+$/, '').replace(/[_\s]*\(?고정?\d*$/, '').replace(/[_(\s]+$/, '') || clean[0];
+    const title = '부산 ' + base.replace(/^\d+_/, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+    let labels = clean.map(n => n.slice(pre.length).replace(/^[_(\s]+|[)\s]+$/g, '').replace(/_/g, ' ').slice(0, 8));
+    if (labels.every(l => /^(\d*|고정?\d*|인근)$/.test(l))) labels = clean.map((_, i) => `${i + 1}`);
+    return { title, labels };
+  }
+  function fillBusan(items, list) {
+    if (!list.length) return;
+    const cell = 0.002, grid = new Map(), key = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
+    items.forEach(c => { const la = Number(c.lat), lo = Number(c.lng); if (la > 34.8 && la < 35.5 && lo > 128.7 && lo < 129.5) { const k = key(la, lo); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c); } });
+    const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
+    const st = { added: 0, filled: 0, skip: 0 };
+    list.forEach(([names, lat, lng, keys, gb]) => {
+      const { title, labels } = busanNames(names);
+      const alt = keys.map((k, i) => ({ u: busanPlayUrl(k), n: labels[i] }));
+      const a = Math.floor(lat / cell), b = Math.floor(lng / cell);
+      let near = null, nm = 1e9;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((a + i) + ':' + (b + j)) || []).forEach(c => { const m = dist(lat, lng, Number(c.lat), Number(c.lng)); if (m < nm) { nm = m; near = c; } });
+      if (near && nm <= 40 && (String(near.url || '').trim() || near.uticId)) { st.skip++; return; }
+      if (near && nm <= 60 && !String(near.url || '').trim() && !near.uticId) {
+        near.url = alt[0].u; if (alt.length > 1) near.busanAlt = alt; st.filled++; return;
+      }
+      const id = 'busan:' + keys[0].slice(-24);
+      const item = { id, name: title, lat, lng, url: alt[0].u, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true, busanKind: gb === '810' ? '교통' : '재난' };
+      if (alt.length > 1) item.busanAlt = alt;
+      items.push(item);
+      const k = key(lat, lng); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(item);
+      st.added++;
+    });
+    console.log(`[부산] 새로 ${st.added}개 추가, 빈 카메라 ${st.filled}개 채움, 이미 있는 곳 ${st.skip}개 건너뜀`);
+  }
+  // 한 자리에 카메라가 여럿인 마커: 왼쪽 위 [1|2] 로 바꿔 본다
+  function ensureCamPick(wrap) {
+    const c = activeCctvForPanel, alt = c?.uticDataItem?.busanAlt;
+    const old = wrap.querySelector('.cam-pick');
+    if (!alt || alt.length < 2 || !wrap.querySelector('video, .video-state')) { if (old) old.remove(); return; }
+    if (old) return;
+    const cur = Math.max(0, alt.findIndex(x => x.u === c.cctvurl));
+    const pick = document.createElement('div');
+    pick.className = 'cam-pick';
+    pick.innerHTML = alt.map((x, i) => `<button type="button" data-i="${i}" class="${i === cur ? 'on' : ''}">${escapeHtml(x.n)}</button>`).join('');
+    pick.addEventListener('click', e => {
+      const i = Number(e.target.closest('button')?.dataset.i);
+      if (!Number.isInteger(i) || i === cur) return;
+      e.stopPropagation();
+      if (activeMarker) openCctv({ ...c, cctvurl: alt[i].u }, activeMarker);
+    });
+    wrap.appendChild(pick);
+  }
   const isGgStream = u => /^https:\/\/utic-cctv-proxy\.soop-proxy\.workers\.dev\/gg\/\d+\.mp4$/.test(u || '');
   // 목록 이름 비교용 핵심 이름: '경기 고양 행주IC 동측(고양)' → '행주IC', '백마교4'·'백마교 사거리' → '백마교'
   const LIST_CITY = /^(경기도?|인천|서울|고양|수원|성남|안산|안양|용인|부천|화성|평택|의정부|시흥|파주|김포|광명|광주|군포|하남|오산|이천|안성|의왕|양주|구리|포천|양평|여주|동두천|과천|가평|연천|남양주)$/;
@@ -5026,6 +5092,7 @@
       const openListP = fetch('utic_open.json').then(r => r.ok ? r.json() : []).catch(() => []);
       const ggListP = loadGgList();
       const goyangListP = loadGoyangList();
+      const busanListP = loadBusanList();
       const snapshots = await Promise.all(chunks);
       const seen = new Set();
       const itemsAll = [];
@@ -5058,6 +5125,7 @@
       fillJeonjuUrls(uticData);
       fillGoyangUrls(uticData, await goyangListP);   // 고양시 자체 영상이 먼저(토큰 없이 바로 재생)
       fillGgUrls(uticData, await ggListP);
+      fillBusan(uticData, await busanListP);
       console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
       uticLoaded = true;
       renderUticMarkersInView();
