@@ -4446,6 +4446,23 @@
         return;
       }
 
+      // 부산 안전ON: 브라우저가 HLS를 직접 틀 수 있으면(Safari·iPhone 등) 워커를 거치지 않고 부산 서버에서 바로 받는다.
+      // <video>로 직접 여는 영상은 CORS가 필요 없다. 실패하면 워커 중계로 다시 연다.
+      { const bk = busanKeyOf(streamUrl);
+        if (bk && !c.__busanViaWorker && busanNativeOk()) {
+          videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>동영상 연결 중…</div></div><video id="cctvVideo" muted playsinline></video>';
+          const v = document.getElementById('cctvVideo'), stt = document.getElementById('cctvState');
+          v.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : true;
+          v.muted = !getSoundOn();
+          const t0 = performance.now();
+          const back = () => { if (playSeq === cctvPlaybackSequence) openCctv({ ...c, __busanViaWorker: true }, marker); };
+          const giveUp = setTimeout(back, 8000);
+          v.addEventListener('loadeddata', () => { clearTimeout(giveUp); if (playSeq !== cctvPlaybackSequence) return; stt?.remove(); v.play().catch(() => {}); console.log(`[부산] 직접 재생 ${Math.round(performance.now() - t0)}ms`); }, { once: true });
+          v.addEventListener('error', () => { clearTimeout(giveUp); back(); }, { once: true });
+          v.src = `https://safecity.busan.go.kr/playlist/${bk}/index.m3u8`;
+          return;
+        }
+      }
       if (isGgStream(streamUrl)) { playGg(videoWrap, streamUrl, () => playSeq === cctvPlaybackSequence); return; }
       if (jeonjuIdOf(streamUrl)) { playJeonju(videoWrap, jeonjuIdOf(streamUrl), () => playSeq === cctvPlaybackSequence); return; }
 
@@ -4867,6 +4884,9 @@
   /* 부산 안전ON 카메라: 이미 지도에 있는 곳(40m 안에 주소나 UTIC 번호가 있는 카메라)은 건너뛰고,
      주소가 빈 카메라는 채우고, 나머지는 새로 넣는다. 한 자리에 두 대면 마커 하나에 [1|2] 선택기를 단다. */
   const busanPlayUrl = k => `${KBS_AUTO_WORKER_ORIGIN}/busan/play.m3u8?k=${encodeURIComponent(k)}`;
+  const busanKeyOf = u => { const m = String(u || '').match(/\/busan\/play\.m3u8\?k=([^&]+)/); try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return ''; } };
+  let __busanNative;
+  const busanNativeOk = () => __busanNative ?? (__busanNative = !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl'));
   function busanNames(names) {
     const clean = names.map(n => String(n || '').trim());
     let pre = clean[0] || '';
