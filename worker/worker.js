@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.39';
+const VERSION = '3.40';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2176,7 +2176,7 @@ async function requestKbsHlsUrl(apiState) {
   return { response, body, timestampExpired };
 }
 
-async function handleKbsCctv(request, url, env, cors, cctvId) {
+async function handleKbsCctv(request, url, env, cors, cctvId, asJson = false) {
   if (!env.HLS_SECRET) {
     return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
   }
@@ -2289,6 +2289,8 @@ async function handleKbsCctv(request, url, env, cors, cctvId) {
     }, 502, cors);
   }
 
+  // 브라우저가 직접 재생할 주소(원래 호스트, KBS 영상 서버는 CORS * 허용)
+  const directUrl = latest.toString();
   // KBS API가 kbscctv-cache 주소를 반환하면 검증된 동일 경로/토큰으로 호스트만 전환한다.
   if (latest.hostname.toLowerCase() === 'kbscctv-cache.loomex.net') {
     latest.hostname = 'kakaocctv-cache.loomex.net';
@@ -2298,6 +2300,16 @@ async function handleKbsCctv(request, url, env, cors, cctvId) {
   const target = latest.toString();
   if (fetchedFromApi) {
     memSet(tokenCacheKey, target, 240);
+  }
+
+  // /kbs/{id}.json: 토큰이 붙은 주소만 돌려주고, 영상은 브라우저가 KBS 서버에서 바로 받는다.
+  if (asJson) {
+    mark('total', tStart);
+    const h = new Headers(cors);
+    h.set('Content-Type', 'application/json; charset=utf-8');
+    h.set('Cache-Control', 'no-store');
+    h.set('Server-Timing', timing.join(', '));
+    return new Response(JSON.stringify({ ok: true, id: String(cctvId), url: directUrl, alt: target }), { headers: h });
   }
 
   const signedUrl = new URL('/hls', url.origin);
@@ -2490,7 +2502,7 @@ async function ggStreamUrl(id) {
 async function handleGg(request, url, cors, id, asJson) {
   try {
     const r = await ggStreamUrl(id);
-    if (asJson) return json({ ok: true, id, host: safeHost(r.url), cached: r.cached }, 200, cors);
+    if (asJson) return json({ ok: true, id, host: safeHost(r.url), url: r.url, cached: r.cached }, 200, cors);
     const h = new Headers(cors);
     h.set('Location', r.url); h.set('Cache-Control', 'no-store');
     return new Response(null, { status: 302, headers: h });
@@ -2977,14 +2989,15 @@ export default {
         );
       }
 
-      const kbsCctvMatch = url.pathname.match(/^\/kbs\/(\d+)\.m3u8$/);
+      const kbsCctvMatch = url.pathname.match(/^\/kbs\/(\d+)\.(m3u8|json)$/);
       if (kbsCctvMatch) {
         return await handleKbsCctv(
           request,
           url,
           env,
           cors,
-          kbsCctvMatch[1]
+          kbsCctvMatch[1],
+          kbsCctvMatch[2] === 'json'
         );
       }
 

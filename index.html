@@ -2573,6 +2573,18 @@
         return;
       }
 
+      const kbsId = kbsIdOfWorker(directHlsUrl);
+      if (kbsId) {
+        // KBS: 토큰 주소로 바로 재생, 안 되면 지금까지 쓰던 워커 중계로
+        kbsDirectUrl(kbsId).then(direct => {
+          if (activeCamForPanel !== cam) return;
+          const t0 = performance.now();
+          if (direct) video.addEventListener('loadeddata', () => console.log(`[KBS] ${kbsId} 화면까지 ${Math.round(performance.now() - t0)}ms`), { once: true });
+          startHlsPlayback(video, direct || directHlsUrl, direct ? directHlsUrl : corsFallbackUrl, state, () => activeCamForPanel === cam,
+            msg => { forgetKbsDirect(kbsId); showPlaybackError(msg); });
+        });
+        return;
+      }
       startHlsPlayback(
         video,
         directHlsUrl,
@@ -3590,6 +3602,28 @@
     }, { once: true });
   }
 
+  /* KBS 재난 CCTV: 워커에서 토큰이 붙은 주소만 받고 영상은 KBS 서버에서 바로 받는다(KBS 서버는 CORS * 허용).
+     주소는 토큰 만료 10분 전까지 이 브라우저에 기억한다. 실패하면 startHlsPlayback이 워커 중계(/kbs/{id}.m3u8)로 넘긴다. */
+  const KBS_DIRECT_KEY = 'kbs-direct-url-v1';
+  const kbsIdOfWorker = u => (String(u || '').match(/\/kbs\/(\d+)\.m3u8(?:$|\?)/) || [])[1] || '';
+  function kbsTokenEnd(u) { try { return Number(new URL(u).searchParams.get('wowzatokenendtime')) * 1000 || 0; } catch (_) { return 0; } }
+  function forgetKbsDirect(id) { try { const o = JSON.parse(localStorage.getItem(KBS_DIRECT_KEY) || '{}'); delete o[id]; localStorage.setItem(KBS_DIRECT_KEY, JSON.stringify(o)); } catch (_) {} }
+  async function kbsDirectUrl(id) {
+    let o = {};
+    try { o = JSON.parse(localStorage.getItem(KBS_DIRECT_KEY) || '{}'); } catch (_) {}
+    const hit = o[id];
+    if (hit && hit.end - Date.now() > 10 * 60 * 1000) return hit.url;
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    try {
+      const j = await (await fetch(`${KBS_AUTO_WORKER_ORIGIN}/kbs/${id}.json`, { signal: ctl.signal })).json();
+      if (!j || !j.ok || !/^https:\/\/[a-z0-9-]+\.loomex\.net\//i.test(j.url || '')) return '';
+      const end = kbsTokenEnd(j.url) || (Date.now() + 30 * 60 * 1000);
+      o[id] = { url: j.url, end };
+      Object.keys(o).forEach(k => { if (o[k].end < Date.now()) delete o[k]; });
+      try { localStorage.setItem(KBS_DIRECT_KEY, JSON.stringify(o)); } catch (_) {}
+      return j.url;
+    } catch (_) { return ''; } finally { clearTimeout(tm); }
+  }
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
     trackKbsOpenTiming(video, primaryUrl, () => activeHls);
@@ -5004,13 +5038,38 @@
   }
   const fillGgUrls = (items, list) => fillFromList(items, list, [36.8, 38.4, 126.3, 127.9], g => `${KBS_AUTO_WORKER_ORIGIN}/gg/${g[0]}.mp4`, '경기도', /^\s*(경기|고양)/);
   const fillGoyangUrls = (items, list) => fillFromList(items, list, [37.55, 37.78, 126.65, 126.95], g => `https://its.goyang.go.kr/${g[4]}.mp4?profile=low`, '고양시', /$^/);   // 못 맞춘 고양 카메라는 다음 경기도 단계 뒤에 함께 보여 준다
+  // 경기도: 워커가 받아 준 영상 주소를 90분 동안 기억해 다시 열 때 워커를 거치지 않는다
+  const GG_URL_KEY = 'gg-stream-url-v1';
+  async function ggResolved(url) {
+    const id = (url.match(/\/gg\/(\d+)\.mp4/) || [])[1];
+    if (!id) return url;
+    let o = {}; try { o = JSON.parse(localStorage.getItem(GG_URL_KEY) || '{}'); } catch (_) {}
+    if (o[id] && Date.now() - o[id].at < 90 * 60 * 1000) return o[id].url;
+    try {
+      const j = await (await fetch(url.replace(/\.mp4$/, '.json'))).json();
+      if (j && j.ok && j.url && /^https:\/\/gitsview\.gg\.go\.kr\//.test(j.url)) {
+        o[id] = { url: j.url, at: Date.now() };
+        Object.keys(o).forEach(k => { if (Date.now() - o[k].at > 90 * 60 * 1000) delete o[k]; });
+        try { localStorage.setItem(GG_URL_KEY, JSON.stringify(o)); } catch (_) {}
+        return j.url;
+      }
+    } catch (_) {}
+    return url;
+  }
+  const forgetGg = url => { const id = (url.match(/\/gg\/(\d+)\.mp4/) || [])[1]; try { const o = JSON.parse(localStorage.getItem(GG_URL_KEY) || '{}'); delete o[id]; localStorage.setItem(GG_URL_KEY, JSON.stringify(o)); } catch (_) {} };
   function playGg(wrap, url, isCurrent) {
+    ggResolved(url).then(src => {
+      if (!isCurrent()) return;
+      playGgSrc(wrap, src, isCurrent, src !== url ? () => { forgetGg(url); playGgSrc(wrap, url, isCurrent, null); } : null);
+    });
+  }
+  function playGgSrc(wrap, url, isCurrent, onFail) {
     wrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>경기도 영상 연결 중…</div></div><video id="cctvVideo" muted playsinline></video>';
     const video = wrap.querySelector('video'), state = wrap.querySelector('#cctvState');
     video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : true;
     video.muted = !getSoundOn();
     const ready = () => { if (isCurrent()) { state?.remove(); video.play().catch(() => {}); } };
-    const fail = () => { if (isCurrent()) wrap.innerHTML = '<div class="video-state"><div>경기도 영상을 열지 못했어요</div><a href="https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3" target="_blank" rel="noopener" style="color:var(--accent)">경기도교통정보센터에서 보기 ↗</a></div>'; };
+    const fail = () => { if (isCurrent() && onFail) return onFail(); if (isCurrent()) wrap.innerHTML = '<div class="video-state"><div>경기도 영상을 열지 못했어요</div><a href="https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3" target="_blank" rel="noopener" style="color:var(--accent)">경기도교통정보센터에서 보기 ↗</a></div>'; };
     // 서버가 HLS 목록을 주면 hls.js, 영상 파일(mp4)을 주면 그대로 재생
     const direct = () => { video.addEventListener('loadeddata', ready, { once: true }); video.addEventListener('error', fail, { once: true }); video.src = url; video.load(); };
     if (window.Hls && Hls.isSupported()) {
