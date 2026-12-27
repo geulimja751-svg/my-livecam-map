@@ -2946,8 +2946,9 @@
     return marker;
   }
   function updateCount() {
-    camCountEl.textContent = cams.length
-      + (cctvOn ? cctvLayer.getLayers().length : 0)
+    // 필터로 숨긴 카메라는 세지 않는다
+    camCountEl.textContent = cams.filter(camFilterPass).length
+      + (cctvOn && mapFilter.traffic !== false ? cctvLayer.getLayers().length : 0)
       + (uticOn ? uticCctvLayer.getLayers().length : 0)
       + (map.hasLayer(itsSupplementLayer) ? itsSupplementLayer.getLayers().length : 0);
   }
@@ -5667,6 +5668,7 @@
       }
       renderItsSupplementInView();
       if (uticOn) renderUticMarkersInView();
+      updateCount();
       sync();
     };
     panel.addEventListener('change', e => {
