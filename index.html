@@ -5072,6 +5072,16 @@
     console.log(`[부산] 새로 ${st.added}개 추가, 빈 카메라 ${st.filled}개 채움, 이미 있는 곳 ${st.skip}개 건너뜀`);
   }
   // 한 자리에 카메라가 여럿인 마커: 왼쪽 위 [1|2] 로 바꿔 본다
+  // 키보드 숫자 1·2…로도 바꾼다(검색창 등 입력 중에는 무시)
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+    const t = e.target, tag = (t && t.tagName) || '';
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (t && t.isContentEditable)) return;
+    const btn = document.querySelector(`#videoWrap .cam-pick button[data-i="${Number(e.key) - 1}"]`);
+    if (!btn) return;
+    e.preventDefault();
+    btn.click();
+  });
   function ensureCamPick(wrap) {
     const c = activeCctvForPanel, alt = c?.uticDataItem?.busanAlt;
     const old = wrap.querySelector('.cam-pick');
@@ -5080,7 +5090,7 @@
     const cur = Math.max(0, alt.findIndex(x => x.u === c.cctvurl));
     const pick = document.createElement('div');
     pick.className = 'cam-pick';
-    pick.innerHTML = alt.map((x, i) => `<button type="button" data-i="${i}" class="${i === cur ? 'on' : ''}">${escapeHtml(x.n)}</button>`).join('');
+    pick.innerHTML = alt.map((x, i) => `<button type="button" data-i="${i}" class="${i === cur ? 'on' : ''}" title="키보드 ${i + 1}">${escapeHtml(x.n)}</button>`).join('');
     pick.addEventListener('click', e => {
       const i = Number(e.target.closest('button')?.dataset.i);
       if (!Number.isInteger(i) || i === cur) return;
