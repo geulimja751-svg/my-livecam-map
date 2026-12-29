@@ -991,43 +991,65 @@ document.addEventListener("visibilitychange", () => {
 /* ---------- 타일 ---------- */
 /* 카메라 화면 위 "내 진행 방향" 화살표: 코스·출근/퇴근별(카메라 목록이 따로라서) 카메라마다 하나. 좌표는 화면 비율(0~1) */
 function findCam(id){ return (cur().cams || []).find(x => x.id === id); }
+/* 좌표는 "영상 화면" 기준(0~1)으로 저장한다. 작은 칸은 영상이 잘려(cover) 보이고, 크게 보면 전체(contain)가 보여서
+   칸 기준으로 저장하면 크기에 따라 위치가 어긋난다. */
+function vidRect(t, W, H, big){
+  const v = t.video, vw = v.videoWidth || W, vh = v.videoHeight || H;
+  const s = big ? Math.min(W / vw, H / vh) : Math.max(W / vw, H / vh);
+  const cw = vw * s, ch = vh * s;
+  return {W, H, ox:(W - cw) / 2, oy:(H - ch) / 2, cw, ch};
+}
+const arrowRO = typeof ResizeObserver === "function" ? new ResizeObserver(es => es.forEach(e => {
+  const id = e.target.dataset.cid, c = id && findCam(id); if (c && c.arrow) drawArrow(c);
+})) : null;
 function drawArrow(c){
   const t = tiles[c.id]; if (!t) return;
   t.el.querySelector(".arrow-svg")?.remove();
   const a = c.arrow; if (!Array.isArray(a) || a.length !== 4) return;
-  const [x1, y1, x2, y2] = a.map(v => v * 100);
+  if (c.arrowV !== 2) {   // 예전(칸 기준) 화살표 → 영상 기준으로 한 번 변환(작은 4:3 칸에서 그렸다고 보고)
+    if (!t.video.videoWidth) { t.video.addEventListener("loadedmetadata", () => drawArrow(c), {once:true}); return; }
+    const r = vidRect(t, 4, 3, false);
+    c.arrow = a.map((v, i) => +(i % 2 ? (v * 3 - r.oy) / r.ch : (v * 4 - r.ox) / r.cw).toFixed(3));
+    c.arrowV = 2; persist(); return drawArrow(c);
+  }
+  if (!t.video.videoWidth) t.video.addEventListener("loadedmetadata", () => drawArrow(c), {once:true});
+  const W = t.el.clientWidth || 1, H = t.el.clientHeight || 1, r = vidRect(t, W, H, t.el.classList.contains("big"));
+  const x1 = r.ox + c.arrow[0] * r.cw, y1 = r.oy + c.arrow[1] * r.ch, x2 = r.ox + c.arrow[2] * r.cw, y2 = r.oy + c.arrow[3] * r.ch;
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", "arrow-svg"); svg.setAttribute("viewBox", "0 0 100 100"); svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("class", "arrow-svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const mid = "am" + c.id;
   svg.innerHTML = `<defs><marker id="${mid}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4ade80"/></marker></defs>
-    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(0,0,0,.45)" stroke-width="9" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
-    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4ade80" stroke-opacity=".85" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" marker-end="url(#${mid})"/>`;
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(0,0,0,.6)" stroke-width="9" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4ade80" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" marker-end="url(#${mid})"/>`;
   t.el.appendChild(svg);
 }
 function startArrow(id){
   const c = findCam(id), t = tiles[id]; if (!c || !t) return;
   if (c.arrow && !confirm("이 카메라의 방향 화살표를 다시 그릴까요?\n[취소]를 누르면 화살표를 지울지 물어봐요.")) {
-    if (confirm("화살표를 지울까요?")) { delete c.arrow; persist(); drawArrow(c); }
+    if (confirm("화살표를 지울까요?")) { delete c.arrow; delete c.arrowV; persist(); drawArrow(c); }
     return;
   }
-  const prev = c.arrow;
+  const prev = c.arrow, prevV = c.arrowV;
   const ov = document.createElement("div"); ov.className = "arrow-draw";
   ov.innerHTML = "<span>내가 달리는 방향으로 끌어 주세요</span>";
   t.el.appendChild(ov);
   let p0 = null, svg = null;
-  const pos = e => { const r = ov.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+  const pos = e => {   // 영상 화면 기준 좌표
+    const b = ov.getBoundingClientRect(), r = vidRect(t, b.width, b.height, t.el.classList.contains("big"));
+    return [Math.min(1, Math.max(0, (e.clientX - b.left - r.ox) / r.cw)), Math.min(1, Math.max(0, (e.clientY - b.top - r.oy) / r.ch))];
+  };
   const done = () => { ov.remove(); document.removeEventListener("keydown", esc_); };
-  const esc_ = e => { if (e.key === "Escape") { c.arrow = prev; if (!prev) delete c.arrow; done(); drawArrow(c); } };
+  const esc_ = e => { if (e.key === "Escape") { c.arrow = prev; c.arrowV = prevV; if (!prev) delete c.arrow; done(); drawArrow(c); } };
   document.addEventListener("keydown", esc_);
   ov.addEventListener("pointerdown", e => { e.preventDefault(); ov.setPointerCapture(e.pointerId); p0 = pos(e); });
   ov.addEventListener("pointermove", e => {
     if (!p0) return;
-    const p = pos(e); c.arrow = [...p0, ...p]; drawArrow(c); t.el.appendChild(ov);
+    const p = pos(e); c.arrow = [...p0, ...p]; c.arrowV = 2; drawArrow(c); t.el.appendChild(ov);
   });
   ov.addEventListener("pointerup", e => {
     if (!p0) return;
     const p = pos(e);
-    if (Math.hypot(p[0] - p0[0], p[1] - p0[1]) < 0.05) { c.arrow = prev; if (!prev) delete c.arrow; done(); drawArrow(c); return; }   // 너무 짧으면 취소
+    if (Math.hypot(p[0] - p0[0], p[1] - p0[1]) < 0.05) { c.arrow = prev; c.arrowV = prevV; if (!prev) delete c.arrow; done(); drawArrow(c); return; }   // 너무 짧으면 취소
     c.arrow = [...p0, ...p].map(v => +v.toFixed(3)); persist(); done(); drawArrow(c);
   });
 }
@@ -1048,6 +1070,7 @@ function makeTile(c){
   el.querySelector(".rf").onclick = () => manualReload(c.id);
   el.querySelector(".edt").onclick = () => openModal(c.id);
   el.querySelector(".arw").onclick = e => { e.stopPropagation(); startArrow(c.id); };
+  el.dataset.cid = c.id; if (arrowRO) arrowRO.observe(el);
   drawArrow(c);
   el.querySelector(".del").onclick = () => removeCam(c.id);
   el.querySelector(".retry").onclick = () => manualReload(c.id);
