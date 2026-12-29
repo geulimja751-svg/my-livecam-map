@@ -62,6 +62,7 @@ button.on{background:var(--acc);border-color:var(--acc);color:#fff;position:rela
 .bar button{background:#0008;border:0;color:#fff;padding:0;width:32px;height:32px;border-radius:6px;font-size:16px;line-height:32px}
 .bar .hd{touch-action:none;cursor:grab}
 .bar .zoom{margin-left:auto}
+.bar .arw{color:#4ade80;font-weight:800}
 .lbl{position:absolute;left:0;right:0;bottom:0;padding:12px 6px 4px;font-size:12px;color:#fff;background:linear-gradient(#0000,#000b);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .msg{position:absolute;inset:0;display:none;flex-direction:column;gap:6px;align-items:center;justify-content:center;color:#fff;background:#000c;font-size:13px;text-align:center;padding:8px}
 .msg button{width:auto;height:auto;padding:4px 10px;font-size:13px;line-height:1.4;background:#fff3;color:#fff;border:0}
@@ -158,8 +159,9 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 /* 대시보드 */
 .dash{display:grid;gap:12px;margin:4px 0 6px}
 @media (min-width:900px){
-  .dash{grid-template-columns:minmax(380px,1fr) 1.5fr;grid-template-areas:"v m" "d m";align-items:stretch}
-  .dash-side{display:contents}
+  .dash{grid-template-columns:minmax(380px,1fr) 1.5fr;grid-template-areas:"v m" "d m";grid-template-rows:auto 1fr;align-items:start}
+  .dash > .dash-side{display:contents}   /* 아래 기본 .dash-side 규칙보다 우선 */
+  .dash #rmap{align-self:stretch}
   #verdict{grid-area:v} #depart{grid-area:d} #rmap{grid-area:m}
   .dash .vt{font-size:18px} .dash .vroutes{margin-top:8px}
   .dash .vr{padding:8px 0} .dash .vr .mn{font-size:21px} .dash .vr .nm{font-size:14px}
