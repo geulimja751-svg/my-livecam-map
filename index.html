@@ -1642,6 +1642,10 @@
 
   // 에러를 status로 기록. quota면 true 반환
   function handleResolveError(cam, e) {
+    // 강제 ID가 있는 캠은 갱신에 실패해도 그 ID로 계속 재생하므로 오프라인으로 기록하지 않는다
+    if (cam.videoId) return !!e && (e.code === 'quota' || isQuotaMessage(e.message));
+    // 검색 한도 때문에 최근 영상만 보고 '라이브 없음'이라고 답한 경우: 기존 ID가 방송 중이면 지우지 않는다
+    if (e && e.code === 'no_live' && /검색 한도/.test(e.message || '') && getLiveState(getStoredVideoId(cam)) === 'live') return false;
     if (e && e.code === 'no_live') {
       setResolveStatus(cam, 'offline', '현재 라이브 진행중이지 않음');
       return false;
@@ -2823,20 +2827,25 @@
     return confirm(
       '해당 라이브캠은 Video ID 값이 지정되어 있습니다.\n' +
       '강제 ID: ' + cam.videoId + '\n\n' +
-      '갱신하면 강제 ID가 해제되고 live-redirect로 다시 해석합니다.\n계속하시겠습니까?'
+      'live-redirect로 새 라이브를 찾으면 강제 ID를 해제하고 바꿉니다.\n찾지 못하면 강제 ID를 그대로 둡니다. 계속하시겠습니까?'
     );
   }
 
   async function runManualRefresh(cam) {
     if (!cam) return null;
     if (!confirmRefreshForcedVideoId(cam)) return null;
+    // 기존 ID는 미리 지우지 않는다: 새 ID를 찾으면 덮어쓰고, 확인에 실패하면 그대로 둔다
+    if (!cam.externalUrl) throw Object.assign(new Error('live-redirect 링크가 없어 자동 해석할 수 없습니다'), { code: 'no_url' });
+    const id = await ensureVideoId(cam, true);
     if (cam.videoId) {
+      // 강제 ID는 새 ID가 방송 중인 게 확인된 뒤에만 해제한다
+      if (await fetchLiveState(id) !== 'live') {
+        throw Object.assign(new Error('새 라이브를 확인하지 못해 강제 ID를 그대로 둡니다'), { code: 'unverified' });
+      }
       delete cam.videoId;
       await saveCamsToFirebase();
     }
-    // 기존 ID는 미리 지우지 않는다: 새 ID를 찾으면 덮어쓰고, 확인에 실패하면 그대로 둔다
-    if (!cam.externalUrl) throw Object.assign(new Error('live-redirect 링크가 없어 자동 해석할 수 없습니다'), { code: 'no_url' });
-    return await ensureVideoId(cam, true);
+    return id;
   }
 
   document.getElementById('panelRefreshBtn').addEventListener('click', async () => {
