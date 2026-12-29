@@ -1018,9 +1018,9 @@ function drawArrow(c){
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("class", "arrow-svg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const mid = "am" + c.id;
-  svg.innerHTML = `<defs><marker id="${mid}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4ade80" fill-opacity=".6"/></marker></defs>
-    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(0,0,0,.18)" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
-    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4ade80" stroke-opacity=".45" stroke-width="4" stroke-linecap="round" vector-effect="non-scaling-stroke" marker-end="url(#${mid})"/>`;
+  svg.innerHTML = `<defs><marker id="${mid}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4ade80" fill-opacity=".8"/></marker></defs>
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(0,0,0,.35)" stroke-width="8" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4ade80" stroke-opacity=".7" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" marker-end="url(#${mid})"/>`;
   t.el.appendChild(svg);
 }
 function startArrow(id){
