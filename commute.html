@@ -889,9 +889,16 @@ function attach(id){
       v.src = src;
       v.addEventListener("error", fail, {once:true});
     } else if (window.Hls && Hls.isSupported()) {
-      t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6});
+      const progressive = hlsProgressiveOk();
+      t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6, progressive});
       const hlsRef = t.hls;
-      hlsRef.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) fail(); });
+      const drop = () => { if (t.hls !== hlsRef) return; hlsProgressiveOff(); setTimeout(() => { if (t.hls === hlsRef) attach(id); }, 0); };
+      if (progressive) tuneProgressive(hlsRef, v, drop);
+      hlsRef.on(Hls.Events.ERROR, (e, d) => {
+        if (!d.fatal) return;
+        if (progressive && d.type !== Hls.ErrorTypes.NETWORK_ERROR) { fin(); drop(); return; }
+        fail();
+      });
       hlsRef.attachMedia(v);
       if (/\/its\/\d+\.m3u8/.test(src)) {
         // hls.js: 워커에서 최신 주소만 받아 직접 연다(넘겨받기 방식은 CORS 출처 문제가 생길 수 있음)
@@ -914,6 +921,28 @@ function attach(id){
     }, {once:true});
     if (state.saver) v.addEventListener("playing", () => setTimeout(() => { if (state.saver) { t.saverStopped = true; v.pause(); } }, 5000), {once:true});
   });
+}
+
+/* 받으면서 바로 틀기(지도와 같은 방식). 안 맞는 기기에서는 3일 동안 예전 방식으로 연다 */
+const HLS_PROG_OFF_KEY = "hls-progressive-off-v1";
+function hlsProgressiveOk(){ try { return Date.now() - Number(localStorage.getItem(HLS_PROG_OFF_KEY) || 0) > 3 * 864e5; } catch(e){ return true; } }
+function hlsProgressiveOff(){ try { localStorage.setItem(HLS_PROG_OFF_KEY, String(Date.now())); } catch(e){} }
+/* progressive로 만든 hls에 붙인다.
+   - 첫 화면이 뜰 때까지는 32KB씩 잘게 넘겨받는다(기본은 128KB씩 모아서 넘겨 1초쯤 분량이 쌓여야 화면이 나온다)
+   - 0.2초 분량만 쌓이면 그 자리로 옮겨 바로 보여 준다
+   - 조각을 다 받고도 4초 동안 화면이 없으면 drop을 불러 예전 방식으로 바꾼다 */
+function tuneProgressive(hls, video, drop) {
+  let shown = false, guard = null;
+  const Base = hls.config.loader;
+  hls.config.fLoader = class extends Base {
+    load(context, config, callbacks) { super.load(context, shown ? config : { ...config, highWaterMark: 32768 }, callbacks); }
+  };
+  video.addEventListener('loadeddata', () => { shown = true; clearTimeout(guard); }, { once: true });
+  hls.on(Hls.Events.BUFFER_APPENDED, () => {
+    const b = video.buffered;
+    if (!shown && b.length && video.currentTime < b.start(0) && b.end(0) - b.start(0) >= 0.2) video.currentTime = b.start(0) + 0.05;
+  });
+  hls.on(Hls.Events.FRAG_LOADED, () => { if (!shown && !guard) guard = setTimeout(() => { if (video.readyState < 2) drop('화면 없음'); }, 4000); });
 }
 
 /* 보이는 칸부터 시작하고, 화면 밖 칸은 보이는 칸이 나온 뒤 2개씩 첫 화면만 받아 둔다(회선을 나눠 쓰지 않게).
