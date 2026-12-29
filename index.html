@@ -641,7 +641,19 @@
   .video-wrap{ background:#000; }
   .video-wrap video{ object-fit:contain; background:#000; }
   .video-state{ background:radial-gradient(ellipse at center, #10151e 0%, #05070a 70%); }
-  .video-state .spin{ border-color:rgba(255,255,255,.08); border-top-color:var(--accent); }
+  /* 영상이 뜨기 전 로딩바: 가는 줄 위로 빛이 흐른다(남은 시간을 알 수 없어 퍼센트는 표시하지 않음) */
+  .video-state .spin{
+    position:relative; width:min(180px, 46%); height:3px; margin:0 0 4px; border:0; border-radius:999px; overflow:hidden;
+    background:rgba(255,255,255,.09); animation:none; flex:none;
+  }
+  .video-state .spin::after{
+    content:""; position:absolute; top:0; bottom:0; left:0; width:45%; border-radius:inherit;
+    background:linear-gradient(90deg, transparent, var(--accent) 45%, #ffd9ae 80%, transparent);
+    animation:loadflow 1.5s cubic-bezier(.45,.1,.55,.9) infinite;
+  }
+  @keyframes loadflow{ from{ transform:translateX(-110%); } to{ transform:translateX(235%); } }
+  .video-state:has(.spin) > div:not(.spin):not(.still-note){ animation:loadtext 1.5s ease-in-out infinite alternate; }
+  @keyframes loadtext{ from{ opacity:.7; } to{ opacity:1; } }
   .mjpeg-view{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070a; }
   .mjpeg-again{ position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:rgba(0,0,0,.55); color:#fff; font-size:12.5px; text-align:center; }
   .mjpeg-again button{ padding:9px 18px; border-radius:999px; border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.14); color:#fff; font-size:14px; cursor:pointer; }
@@ -650,7 +662,7 @@
   .video-state.has-still{ justify-content:flex-end; padding:0; background:#05070a; }
   .video-state.has-still > *{ position:relative; }
   .video-state.has-still .still-img{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }
-  .video-state.has-still .spin{ position:absolute; top:12px; right:12px; width:18px; height:18px; margin:0; }
+  .video-state.has-still .spin{ position:absolute; z-index:1; left:0; right:0; bottom:0; width:100%; margin:0; border-radius:0; }
   .video-state.has-still .still-note{ width:100%; box-sizing:border-box; padding:22px 12px 10px; color:#fff; text-align:center; background:linear-gradient(transparent, rgba(0,0,0,.78)); }
   .video-footer{ border-top:none; padding:10px 14px; }
   .video-footer a, .video-footer button.btn-refresh{
@@ -795,6 +807,8 @@
   @media (prefers-reduced-motion: reduce){
     .cam-marker::after, .count-pill .dot, .amb-live .dot{ animation:none !important; }
     .amb-fade{ transition-duration:.2s; }
+    .video-state .spin::after{ animation-duration:4s; }
+    .video-state:has(.spin) > div{ animation:none !important; }
   }
   /* 카메라 위치 날씨 */
   .weather-chip{
@@ -3790,6 +3804,61 @@
       return j.url;
     } catch (_) { return ''; } finally { clearTimeout(tm); }
   }
+  /* 아이폰·사파리의 교량 카메라: hls.js로 열다가 막히면 사파리 자체 플레이어로 바꿔 연다.
+     - hls.js는 목록 응답이 없으면 20초씩 여러 번 기다려 '연결 중'에 오래 멈춰 있는다 → 8초 안에 화면이 없으면 전환
+     - 자체 플레이어는 다른 사이트 영상도 CORS 없이 튼다. 이 방법으로 나온 적이 있으면 하루 동안 처음부터 이걸로 연다
+     - 휴대폰에는 콘솔이 없으므로 끝내 안 되면 이유를 화면에 적는다 */
+  const FLOOD_NATIVE_KEY = 'flood-native-first-v1';
+  function isSafariManagedHls(video) {
+    return 'ManagedMediaSource' in window && !!video.canPlayType('application/vnd.apple.mpegurl');
+  }
+  function playFloodSafari(wrap, video, state, url, isCurrent, tryNewUrl) {
+    const why = [];
+    let moved = false;
+    const setMsg = t => { const el = state && !state.classList.contains('has-still') && state.lastElementChild; if (el) el.textContent = t; };
+    const fail = async () => {
+      if (!isCurrent()) return;
+      try { localStorage.removeItem(FLOOD_NATIVE_KEY); } catch (_) {}
+      if (await tryNewUrl() || !isCurrent()) return;
+      wrap.innerHTML = '<div class="video-state"><div>교량 카메라에 연결하지 못했어요</div><small>' + escapeHtml(why.join(' · ')) + '</small></div>';
+    };
+    const goNative = () => {
+      if (moved || !isCurrent()) return;
+      moved = true;
+      if (window.__liveCamHlsRetryTimer) { clearTimeout(window.__liveCamHlsRetryTimer); window.__liveCamHlsRetryTimer = null; }
+      if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+      const v = document.createElement('video');
+      v.id = video.id; v.playsInline = true; v.setAttribute('playsinline', ''); v.muted = video.muted; v.controls = video.controls;
+      video.replaceWith(v);
+      if (state && !state.isConnected) wrap.prepend(state);
+      let tries = 0, over = false;
+      const stop = () => { over = true; clearTimeout(limit); };
+      const limit = setTimeout(() => { if (over || !isCurrent()) return; stop(); why.push('자체 플레이어 15초 응답 없음'); fail(); }, 15000);
+      v.addEventListener('loadeddata', () => {
+        stop(); if (!isCurrent()) return;
+        state?.remove();
+        try { localStorage.setItem(FLOOD_NATIVE_KEY, String(Date.now())); } catch (_) {}
+      }, { once: true });
+      v.addEventListener('error', () => {
+        if (over || !isCurrent()) return;
+        if (tries++ < 2) { setTimeout(() => { if (!over && isCurrent()) { v.src = url; v.load(); v.play().catch(() => {}); } }, 500); return; }
+        stop(); why.push('자체 플레이어 오류 ' + (v.error ? v.error.code : '')); fail();
+      });
+      setMsg('다른 방법으로 다시 연결 중…');
+      v.src = url; v.load(); v.play().catch(() => {});
+    };
+    let nativeFirst = false;
+    try { nativeFirst = Date.now() - Number(localStorage.getItem(FLOOD_NATIVE_KEY) || 0) < 864e5; } catch (_) {}
+    if (nativeFirst) { goNative(); setMsg('교량 카메라 연결 중…'); return; }
+    let last = '';
+    startHlsPlayback(video, url, '', state, () => !moved && isCurrent(), msg => { why.push(last || String(msg)); goNative(); });
+    if (activeHls) activeHls.on(Hls.Events.ERROR, (_, d) => { last = (d.details || d.type || '') + (d.response && d.response.code ? ' ' + d.response.code : ''); });
+    setTimeout(() => {
+      if (moved || !isCurrent() || video.readyState >= 2) return;
+      why.push(last || '8초 응답 없음'); goNative();
+    }, 8000);
+  }
+
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
     trackOpenTiming(video, primaryUrl, () => activeHls);
@@ -4722,6 +4791,18 @@
         await wakeFloodCam(streamUrl);
         video.__openPrep = { label: '깨우기', ms: performance.now() - tW };
         if (playSeq !== cctvPlaybackSequence) return;
+      }
+      if (isFloodControlStream(streamUrl) && isSafariManagedHls(video)) {
+        playFloodSafari(videoWrap, video, state, streamUrl, () => playSeq === cctvPlaybackSequence, async () => {
+          // 저장된 주소가 바뀐 카메라면 번호로 받은 새 주소로 한 번 더 연다
+          if (!c.uticId || c.__uticRetried) return false;
+          forgetUticStream(c.uticId);
+          const r = await resolveUticStream(c.uticId).catch(() => null);
+          if (!r || r.url === streamUrl || playSeq !== cctvPlaybackSequence) return false;
+          openCctv({ ...c, __uticRetried: true }, marker);
+          return true;
+        });
+        return;
       }
 
       startHlsPlayback(
