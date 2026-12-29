@@ -654,7 +654,6 @@
     content:""; position:absolute; inset:0; width:35%; background:linear-gradient(90deg, transparent, rgba(255,255,255,.28), transparent);
     animation:loadflow 1.6s ease-in-out infinite;
   }
-  .video-state.load-done{ opacity:0; transition:opacity .25s .12s; pointer-events:none; }
   @keyframes loadflow{ from{ transform:translateX(-110%); } to{ transform:translateX(300%); } }
   .video-state:has(.spin) > div:not(.spin):not(.still-note){ animation:loadtext 1.5s ease-in-out infinite alternate; }
   @keyframes loadtext{ from{ opacity:.7; } to{ opacity:1; } }
@@ -3838,12 +3837,7 @@
         hls.on(E.FRAG_LOADING, (_, d) => { if (!frag) { frag = d.frag; stage(55, 85); } });
         hls.on(E.FRAG_LOADED, () => stage(90, 97));
       },
-      finish(state) {   // 다 채운 모습을 잠깐 보여 준 뒤 자연스럽게 걷는다
-        if (!state || !state.isConnected || state.__done) return;
-        state.__done = true; p = 100; paint();
-        state.classList.add('load-done');
-        setTimeout(() => state.remove(), 400);
-      },
+      finish(state) { p = 100; state?.remove(); },   // 첫 화면이 준비되면 효과 없이 바로 걷는다(페이드를 넣으면 그만큼 영상이 늦게 보인다)
     };
   })();
 
