@@ -3735,7 +3735,7 @@
     return '';
   }
   function trackOpenTiming(video, url, hlsRef) {
-    const kind = openTimingKind(url);
+    const kind = openTimingKind(url) || (video.id === 'cctvVideo' ? (activeCctvForPanel?.source || 'CCTV') : '직접 링크');
     if (!kind || video.__openTiming) return;
     video.__openTiming = true;
     const t0 = Number.isFinite(video.__openT0) ? video.__openT0 : performance.now();
@@ -3778,10 +3778,8 @@
         + (out.manifest ? ` · 목록 도착 ${sec(out.manifest)}` : '')
         + (out.frag ? ` · 첫 조각 ${sec(out.frag)}${out.kb ? ` (${out.kb}KB${out.dur ? `, ${out.dur.toFixed(1)}초 분량` : ''})` : ''}` : '');
       console.log('[영상 속도]', (video.__openName ? video.__openName + ' — ' : '') + text);
-      if (kind === 'KBS') {
-        const src = document.getElementById('panelSrc');
-        if (src && !/KBS 열기/.test(src.textContent)) src.textContent += ' · ' + text;
-      }
+      const src = document.getElementById('panelSrc');   // 휴대폰에는 콘솔이 없으므로 패널 맨 아래 source 줄에도 적는다
+      if (src && video.isConnected && !/ 열기 [\d.]+초/.test(src.textContent)) src.textContent += ' · ' + text;
     }, { once: true });
     setTimeout(() => clearInterval(timer), 60000);
   }
@@ -4696,7 +4694,7 @@
   let activeCctvForPanel = null;
 
   async function openCctv(c, marker) {
-    const playSeq = ++cctvPlaybackSequence;
+    const playSeq = ++cctvPlaybackSequence, openT0 = performance.now();
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
     marker.getElement()?.classList.add('active');
@@ -4813,6 +4811,8 @@
       video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : shouldShowNativeControls(streamType, true);
       video.muted = !getSoundOn();
       video.playsInline = true;
+      video.__openT0 = openT0; video.__openName = c.cctvname || '';
+      if (performance.now() - openT0 > 50) video.__openPrep = { label: '주소 받기', ms: performance.now() - openT0 };
 
       if (streamType === 'video') {
         // MP4/WebM 등 직접 파일은 HLS.js에 전달하지 않고 video.src로 재생한다.
