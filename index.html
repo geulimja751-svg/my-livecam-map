@@ -3901,6 +3901,13 @@
     }, 12000);
   }
 
+  /* 받으면서 바로 틀기: 10초짜리 영상 조각을 끝까지 받지 않아도, 앞 1초쯤 들어오면 첫 화면을 띄운다(hls.js progressive).
+     이 기기에서 문제가 생기면 곧바로 예전 방식(조각을 다 받은 뒤 재생)으로 다시 열고 3일 동안 예전 방식을 쓴다. */
+  const HLS_PROG_OFF_KEY = 'hls-progressive-off-v1';
+  function hlsProgressiveOk() {
+    try { return Date.now() - Number(localStorage.getItem(HLS_PROG_OFF_KEY) || 0) > 3 * 864e5; } catch (_) { return true; }
+  }
+
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
     trackOpenTiming(video, primaryUrl, () => activeHls);
@@ -4016,8 +4023,27 @@
 
     const start = (sourceUrl) => {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
-      const hls = new Hls(buildConfig());
+      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl);   // 교량은 서버가 까다로워 제외
+      const hls = new Hls(progressive ? { ...buildConfig(), progressive: true } : buildConfig());
       activeHls = hls;
+      const dropProgressive = why => {
+        if (!progressive || activeHls !== hls || !isCurrentSafe()) return false;
+        console.warn('[HLS] 받으면서 재생 실패 → 예전 방식으로', why);
+        try { localStorage.setItem(HLS_PROG_OFF_KEY, String(Date.now())); } catch (_) {}
+        destroyHls(hls);
+        start(sourceUrl);
+        return true;
+      };
+      if (progressive) {
+        let shown = false, guard = null;
+        video.addEventListener('loadeddata', () => { shown = true; clearTimeout(guard); }, { once: true });
+        hls.on(Hls.Events.BUFFER_APPENDED, () => {
+          const b = video.buffered;
+          if (!shown && b.length && video.currentTime < b.start(0) && b.end(0) - b.start(0) >= 0.9) video.currentTime = b.start(0) + 0.05;
+        });
+        // 조각을 다 받고도 4초 동안 화면이 없으면 이 방식이 안 맞는 기기로 본다
+        hls.on(Hls.Events.FRAG_LOADED, () => { if (!shown && !guard) guard = setTimeout(() => { if (video.readyState < 2) dropProgressive('화면 없음'); }, 4000); });
+      }
       video.__openSrc = sourceUrl;
       if (video.__openAttach) video.__openAttach();
       loadBar.watch(hls);
@@ -4036,6 +4062,7 @@
 
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal || !isCurrentSafe() || activeHls !== hls) return;
+        if (data.type !== Hls.ErrorTypes.NETWORK_ERROR && dropProgressive(data.details)) return;
 
         // 홍수통제소: 영상을 켜다 실패하면 404(또는 시간 초과)를 준다. 곧바로 다시 요청하면 켜지는 일이 많아
         // 해외망에서 막히는 워커 우회로 가기 전에 같은 주소를 두 번까지 다시 요청한다.
