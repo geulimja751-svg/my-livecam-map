@@ -2606,15 +2606,17 @@
       const kbsId = kbsIdOfWorker(directHlsUrl);
       if (kbsId) {
         // KBS: 토큰 주소로 바로 재생, 안 되면 지금까지 쓰던 워커 중계로
+        const tA = performance.now(), cachedTok = (() => { try { const h = JSON.parse(localStorage.getItem(KBS_DIRECT_KEY) || '{}')[kbsId]; return !!(h && h.end - Date.now() > 600000); } catch (_) { return false; } })();
+        video.__openT0 = tA; video.__openName = `${cam.name || ''} (${kbsId})`;
         kbsDirectUrl(kbsId).then(direct => {
           if (activeCamForPanel !== cam) return;
-          const t0 = performance.now();
-          if (direct) video.addEventListener('loadeddata', () => console.log(`[KBS] ${kbsId} 화면까지 ${Math.round(performance.now() - t0)}ms`), { once: true });
+          video.__openPrep = { label: cachedTok ? '주소(저장됨)' : '주소 받기', ms: performance.now() - tA };
           startHlsPlayback(video, direct || directHlsUrl, direct ? directHlsUrl : corsFallbackUrl, state, () => activeCamForPanel === cam,
             msg => { forgetKbsDirect(kbsId); showPlaybackError(msg); });
         });
         return;
       }
+      video.__openName = cam.name || '';
       startHlsPlayback(
         video,
         directHlsUrl,
@@ -3668,12 +3670,24 @@
   // KBS :12903 기상 CCTV는 원본 직접 연결 → 반복 실패 시 Worker 폴백.
   // KHOA 해무관측소는 원본을 먼저 시도하고 실패할 때만 Worker로 한 번 전환한다.
   // KBS 재난 CCTV(워커 /kbs/) 열리는 시간을 단계별로 재서 패널 source 줄과 콘솔에 보여 준다.
-  function trackKbsOpenTiming(video, url, hlsRef) {
-    if (!/\/kbs\/\d+\.m3u8/.test(String(url || ''))) return;
-    const t0 = performance.now();
+  /* 영상 여는 속도 기록(콘솔): KBS 재난 · 해무관측소 · 홍수통제소 교량.
+     단계별로 [주소 준비 → 목록 도착 → 첫 조각 → 화면]을 찍어 어디서 시간이 드는지 본다. */
+  function openTimingKind(url) {
+    const u = String(url || '');
+    if (/\/kbs\/\d+\.m3u8/.test(u) || /^https:\/\/[a-z0-9-]+\.loomex\.net\//i.test(u)) return 'KBS';
+    if (/khoa\.go\.kr\/SEAFOG\/|\/khoa-seafog\.m3u8/i.test(u)) return '해무';
+    if (isFloodControlStream(u)) return '교량';
+    return '';
+  }
+  function trackOpenTiming(video, url, hlsRef) {
+    const kind = openTimingKind(url);
+    if (!kind || video.__openTiming) return;
+    video.__openTiming = true;
+    const t0 = Number.isFinite(video.__openT0) ? video.__openT0 : performance.now();
+    const prep = video.__openPrep || null;
     const out = {};
     const sec = ms => (ms / 1000).toFixed(1);
-    const serverSteps = () => {
+    const serverSteps = () => {   // 워커 중계(/kbs/{id}.m3u8)를 썼을 때 워커 안 단계
       try {
         const e = performance.getEntriesByType('resource').reverse().find(x => /\/kbs\/\d+\.m3u8/.test(x.name) && x.startTime >= t0 - 50);
         if (!e) return '';
@@ -3685,20 +3699,36 @@
     const onFrag = (_, d) => {
       if (out.frag) return;
       out.frag = performance.now() - t0;
-      out.kb = Math.round(((d && d.frag && d.frag.stats && d.frag.stats.total) || 0) / 1024);
+      const f = d && d.frag;
+      out.kb = Math.round(((f && f.stats && f.stats.total) || 0) / 1024);
+      out.dur = f && f.duration;
     };
-    const attach = () => { const h = hlsRef(); if (h && !h.__kbsTiming) { h.__kbsTiming = true; h.on(Hls.Events.MANIFEST_PARSED, () => { out.manifest = performance.now() - t0; }); h.on(Hls.Events.FRAG_LOADED, onFrag); } };
+    const attach = () => {
+      const h = hlsRef(); if (!h || h.__openTimingOn) return;
+      h.__openTimingOn = true;
+      h.on(Hls.Events.MANIFEST_PARSED, () => { if (!out.manifest) out.manifest = performance.now() - t0; });
+      h.on(Hls.Events.FRAG_LOADED, onFrag);
+    };
     attach(); setTimeout(attach, 0);
+    video.__openAttach = attach;   // 워커로 넘어가면 hls가 새로 만들어진다 → start()에서 다시 붙인다
+    const timer = setInterval(attach, 500);
     video.addEventListener('playing', () => {
+      clearInterval(timer);
       const total = performance.now() - t0;
-      const steps = serverSteps();
-      const text = `KBS 열기 ${sec(total)}초` + (steps ? ` — 워커: ${steps}` : '')
+      const via = /workers\.dev\//.test(video.__openSrc || '') ? '워커 경유' : '직접';
+      const steps = via === '워커 경유' && kind === 'KBS' ? serverSteps() : '';
+      const text = `${kind} 열기 ${sec(total)}초 (${via})`
+        + (prep ? ` · ${prep.label} ${sec(prep.ms)}` : '')
+        + (steps ? ` — 워커: ${steps}` : '')
         + (out.manifest ? ` · 목록 도착 ${sec(out.manifest)}` : '')
-        + (out.frag ? ` · 첫 조각 ${sec(out.frag)}${out.kb ? ` (${out.kb}KB)` : ''}` : '');
-      console.log('[KBS 속도]', text);
-      const src = document.getElementById('panelSrc');
-      if (src && !/KBS 열기/.test(src.textContent)) src.textContent += ' · ' + text;
+        + (out.frag ? ` · 첫 조각 ${sec(out.frag)}${out.kb ? ` (${out.kb}KB${out.dur ? `, ${out.dur.toFixed(1)}초 분량` : ''})` : ''}` : '');
+      console.log('[영상 속도]', (video.__openName ? video.__openName + ' — ' : '') + text);
+      if (kind === 'KBS') {
+        const src = document.getElementById('panelSrc');
+        if (src && !/KBS 열기/.test(src.textContent)) src.textContent += ' · ' + text;
+      }
     }, { once: true });
+    setTimeout(() => clearInterval(timer), 60000);
   }
 
   /* KBS 재난 CCTV: 워커에서 토큰이 붙은 주소만 받고 영상은 KBS 서버에서 바로 받는다(KBS 서버는 CORS * 허용).
@@ -3725,7 +3755,8 @@
   }
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
-    trackKbsOpenTiming(video, primaryUrl, () => activeHls);
+    trackOpenTiming(video, primaryUrl, () => activeHls);
+    video.__openSrc = primaryUrl;
     const onReady = () => {
       if (!isCurrentSafe()) return;
       if (state?.classList.contains('has-still')) {
@@ -3836,6 +3867,8 @@
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
       const hls = new Hls(buildConfig());
       activeHls = hls;
+      video.__openSrc = sourceUrl;
+      if (video.__openAttach) video.__openAttach();
       hls.loadSource(sourceUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, onReady);
@@ -4646,12 +4679,11 @@
       }
 
       if (isFloodControlStream(streamUrl)) { showLastStill(state, streamUrl); keepLastStill(video, streamUrl); }
-      if (isFloodControlStream(streamUrl)) {
-        const t0 = performance.now(), nm = c.cctvname || '';
-        video.addEventListener('loadeddata', () => console.log(`[홍수통제소] ${nm} 화면까지 ${((performance.now() - t0) / 1000).toFixed(1)}초`), { once: true });
-      }
+      if (isFloodControlStream(streamUrl)) { video.__openT0 = performance.now(); video.__openName = c.cctvname || ''; }
       if (floodPopupUrl(streamUrl)) {
+        const tW = performance.now();
         await wakeFloodCam(streamUrl);
+        video.__openPrep = { label: '깨우기', ms: performance.now() - tW };
         if (playSeq !== cctvPlaybackSequence) return;
       }
 
