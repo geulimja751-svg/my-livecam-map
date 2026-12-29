@@ -658,6 +658,9 @@
     transition:background .2s, border-color .2s;
   }
   .video-footer a:hover, .video-footer button.btn-refresh:hover{ background:rgba(255,255,255,.09); }
+  /* 한 줄에 다 안 들어가면 다음 줄로 넘긴다(버튼이 잘리지 않게) */
+  .video-footer .footer-actions{ flex-wrap:wrap; min-width:0; max-width:100%; }
+  .video-footer a, .video-footer button.btn-refresh{ padding:6px 11px; }
   .panel-body{ padding:6px 18px 18px; }
   .panel-body .src{ color:#4a5566; }
   .panel-close{ border-radius:999px; width:32px; height:32px; display:flex; align-items:center; justify-content:center; }
@@ -1106,8 +1109,8 @@
         소리
       </label>
       <button type="button" class="btn-refresh" id="panelRefreshBtn" style="display:none">ID 갱신</button>
-      <a id="openTabBtn" href="#" target="_blank" rel="noopener noreferrer">새 탭에서 열기 ↗</a>
-      <a id="openYtBtn" href="#" target="_blank" rel="noopener noreferrer" style="display:none">YouTube로 열기 ↗</a>
+      <a id="openTabBtn" href="#" target="_blank" rel="noopener noreferrer" aria-label="새 탭에서 열기">새 탭 ↗</a>
+      <a id="openYtBtn" href="#" target="_blank" rel="noopener noreferrer" style="display:none" aria-label="YouTube로 열기">YouTube ↗</a>
     </div>
   </div>
   <div class="panel-body">
@@ -4939,7 +4942,7 @@
     const fail = msg => {
       const show = alive();
       stop();
-      if (show) wrap.innerHTML = `<div class="video-state">전주시 영상을 열지 못했습니다.<br><small>${msg}<br>'새 탭에서 열기'를 누르면 공식 사이트에서 볼 수 있어요.</small></div>`;
+      if (show) wrap.innerHTML = `<div class="video-state">전주시 영상을 열지 못했습니다.<br><small>${msg}<br>'새 탭'을 누르면 공식 사이트에서 볼 수 있어요.</small></div>`;
     };
     const pause = () => {
       const show = alive();
