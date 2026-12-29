@@ -658,24 +658,25 @@
     transition:background .2s, border-color .2s;
   }
   .video-footer a:hover, .video-footer button.btn-refresh:hover{ background:rgba(255,255,255,.09); }
-  /* 영상 아래 줄: 첫 줄 왼쪽에 작은 시청자 수, 오른쪽에 스위치. 다음 줄 오른쪽에 작은 버튼들. 모든 카메라가 같은 구조 */
-  .video-footer{ padding:10px 18px 6px; gap:12px; flex-wrap:nowrap; align-items:flex-start; }
-  .video-footer .viewers-label{ flex:1 1 auto; min-width:0; font-size:11px; line-height:22px; }
-  .video-footer .footer-actions{ flex:none; flex-direction:column; align-items:flex-end; gap:8px; }
-  .video-footer .footer-switches{ display:flex; gap:14px; }
-  .video-footer .footer-btns{ display:flex; gap:6px; }
-  .video-footer .footer-btns :is(a, button.btn-refresh){ padding:3px 11px; font-size:11px; line-height:18px; box-sizing:border-box; }
-  .video-footer label.ctrl-label{ flex-direction:row-reverse; gap:7px; min-height:22px; }
+  /* 영상 아래: 첫 줄에 시청자 수만(없으면 줄을 없앤다), 다음 줄 왼쪽에 버튼·오른쪽 끝에 스위치. 아주 좁은 폰에서는 스위치가 다음 줄로 */
+  .video-footer{ padding:8px 18px 6px; gap:6px; flex-direction:column; align-items:stretch; flex-wrap:nowrap; }
+  .video-footer .viewers-label{ font-size:11px; line-height:16px; }
+  .video-footer .viewers-label:empty{ display:none; }
+  .video-footer .footer-actions{ margin-left:0; flex-wrap:wrap; gap:6px 10px; }
+  .video-footer .footer-btns{ order:1; display:flex; gap:5px; }
+  .video-footer .footer-switches{ order:2; margin-left:auto; display:flex; gap:10px; }
+  .video-footer .footer-btns :is(a, button.btn-refresh){ padding:3px 9px; font-size:11px; line-height:18px; box-sizing:border-box; }
+  .video-footer label.ctrl-label{ flex-direction:row-reverse; gap:5px; min-height:26px; font-size:11px; }
   .video-footer label.ctrl-label input{
-    appearance:none; -webkit-appearance:none; flex:none; position:relative; width:32px; height:19px; margin:0;
+    appearance:none; -webkit-appearance:none; flex:none; position:relative; width:28px; height:17px; margin:0;
     border-radius:999px; background:rgba(255,255,255,.14); cursor:pointer; transition:background .2s;
   }
   .video-footer label.ctrl-label input::after{
-    content:""; position:absolute; top:2px; left:2px; width:15px; height:15px; border-radius:50%;
+    content:""; position:absolute; top:2px; left:2px; width:13px; height:13px; border-radius:50%;
     background:#aab4c0; transition:transform .2s, background .2s;
   }
   .video-footer label.ctrl-label input:checked{ background:var(--accent); }
-  .video-footer label.ctrl-label input:checked::after{ transform:translateX(13px); background:#fff; }
+  .video-footer label.ctrl-label input:checked::after{ transform:translateX(11px); background:#fff; }
   .video-footer label.ctrl-label input:focus-visible{ outline:2px solid var(--accent); outline-offset:2px; }
   .video-footer label.ctrl-label:has(input:checked){ color:var(--text); }
   .panel-body{ padding:6px 18px 18px; }
