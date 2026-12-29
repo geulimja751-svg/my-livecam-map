@@ -2175,6 +2175,7 @@
   const lastAutoReopen = new Map(); // camKey -> ts (패널 열 때 자동 재탐색 throttle)
 
   function stopVideo() {
+    window.__stopMp4Stream?.();
     loadBar.reset();
     try { window.__stopJeonju?.(); } catch (_) {}
     try { document.getElementById('cctvVideo')?.__saveStill?.(); } catch (_) {}
@@ -3901,11 +3902,101 @@
     }, 12000);
   }
 
-  /* 받으면서 바로 틀기: 10초짜리 영상 조각을 끝까지 받지 않아도, 앞 1초쯤 들어오면 첫 화면을 띄운다(hls.js progressive).
+  /* 끝없이 이어지는 mp4(고양시·일부 경기도): 아이폰은 <video src>로 여는 mp4에 구간 요청(Range)을 요구해서 라이브 mp4를 거절한다.
+     그래서 직접 받아서(fetch) 미디어 소스에 이어 붙인다. 코덱은 맨 앞 moov 상자에서 읽는다. */
+  const needMp4Stream = () => 'ManagedMediaSource' in window;
+  const isGoyangStream = u => /^https:\/\/its\.goyang\.go\.kr\/live\d+\/.+\.mp4/i.test(String(u || ''));
+  function mp4Codecs(moov) {
+    const at = tag => { const t = [...tag].map(ch => ch.charCodeAt(0)); for (let i = 0; i + 4 <= moov.length; i++) if (t.every((x, k) => moov[i + k] === x)) return i; return -1; };
+    const hex = n => n.toString(16).padStart(2, '0'), out = [];
+    let i = at('avcC');
+    if (i >= 0) out.push('avc1.' + hex(moov[i + 5]) + hex(moov[i + 6]) + hex(moov[i + 7]));
+    else if (at('hvcC') >= 0) out.push((at('hev1') >= 0 ? 'hev1' : 'hvc1') + '.1.6.L' + (moov[at('hvcC') + 16] || 120) + '.B0');
+    if (at('mp4a') >= 0) out.push('mp4a.40.2'); else if (at('Opus') >= 0) out.push('opus');
+    return out;
+  }
+  function playMp4Stream(video, url, isCurrent, onFail, tries = 0) {
+    window.__stopMp4Stream?.();
+    const MS = window.ManagedMediaSource || window.MediaSource;
+    const ms = new MS(), ctl = new AbortController(), src = URL.createObjectURL(ms);
+    let done = false, shown = false;
+    const stop = () => { if (done) return; done = true; clearTimeout(limit); ctl.abort(); URL.revokeObjectURL(src); if (window.__stopMp4Stream === stop) window.__stopMp4Stream = null; };
+    const fail = why => {
+      if (done) return;
+      const cur = isCurrent() && video.isConnected; stop();
+      if (!cur) return;
+      // 잘 나오던 중에 끊기면 다시 잇는다
+      if (shown && tries < 5) { setTimeout(() => { if (isCurrent() && video.isConnected) playMp4Stream(video, url, isCurrent, onFail, tries + 1); }, 800); return; }
+      onFail(why);
+    };
+    const limit = setTimeout(() => { if (!shown) fail('15초 동안 영상이 오지 않음'); }, 15000);
+    window.__stopMp4Stream = stop;
+    video.addEventListener('loadeddata', () => { if (!done) { shown = true; clearTimeout(limit); } }, { once: true });
+    if (window.ManagedMediaSource) video.disableRemotePlayback = true;
+    video.src = src;
+    video.play().catch(() => {});
+    ms.addEventListener('sourceopen', async () => {
+      try {
+        const res = await fetch(url, { signal: ctl.signal });
+        if (!res.ok || !res.body) throw new Error('서버 응답 ' + res.status);
+        const reader = res.body.getReader();
+        let head = new Uint8Array(0), sb = null;
+        const wait = () => new Promise(r => sb.updating ? sb.addEventListener('updateend', r, { once: true }) : r());
+        const append = async data => {
+          await wait(); if (done) return;
+          sb.appendBuffer(data); await wait(); if (done || !video.buffered.length) return;
+          const a = video.buffered.start(0), e = video.buffered.end(video.buffered.length - 1), t = video.currentTime;
+          if (t < a || e - t > 6) video.currentTime = Math.max(a, e - (shown ? 1 : 0.3));   // 첫 화면은 바로, 밀리면 실시간 쪽으로
+          if (t - a > 30) { sb.remove(0, t - 10); await wait(); }
+        };
+        for (;;) {
+          const { done: end, value } = await reader.read();
+          if (done || !isCurrent() || !video.isConnected) { stop(); return; }
+          if (end) throw new Error('서버가 연결을 끊음');
+          if (sb) { await append(value); continue; }
+          const j = new Uint8Array(head.length + value.length); j.set(head); j.set(value, head.length); head = j;
+          let p = 0, moov = null;
+          const dv = new DataView(head.buffer);
+          while (p + 8 <= head.length) {
+            const size = dv.getUint32(p), type = String.fromCharCode(...head.subarray(p + 4, p + 8));
+            if (size < 8) throw new Error('mp4 형식이 아님');
+            if (type === 'moov') { if (p + size <= head.length) moov = head.subarray(p, p + size); break; }
+            p += size;
+          }
+          if (!moov) { if (head.length > 4e6) throw new Error('영상 정보를 찾지 못함'); continue; }
+          const mime = 'video/mp4; codecs="' + mp4Codecs(moov).join(',') + '"';
+          if (!MS.isTypeSupported(mime)) throw new Error('지원하지 않는 코덱 ' + mime.slice(18, -1));
+          sb = ms.addSourceBuffer(mime);
+          const first = head; head = null;
+          await append(first);
+        }
+      } catch (e) { if (!done) fail(String(e && e.message || e)); }
+    }, { once: true });
+  }
+
+  /* 받으면서 바로 틀기: 10초짜리 영상 조각을 끝까지 받지 않아도, 앞부분만 들어오면 첫 화면을 띄운다(hls.js progressive).
      이 기기에서 문제가 생기면 곧바로 예전 방식(조각을 다 받은 뒤 재생)으로 다시 열고 3일 동안 예전 방식을 쓴다. */
   const HLS_PROG_OFF_KEY = 'hls-progressive-off-v1';
   function hlsProgressiveOk() {
     try { return Date.now() - Number(localStorage.getItem(HLS_PROG_OFF_KEY) || 0) > 3 * 864e5; } catch (_) { return true; }
+  }
+
+  /* progressive로 만든 hls에 붙인다.
+     - 첫 화면이 뜰 때까지는 32KB씩 잘게 넘겨받는다(기본은 128KB씩 모아서 넘겨 1초쯤 분량이 쌓여야 화면이 나온다)
+     - 0.2초 분량만 쌓이면 그 자리로 옮겨 바로 보여 준다
+     - 조각을 다 받고도 4초 동안 화면이 없으면 drop을 불러 예전 방식으로 바꾼다 */
+  function tuneProgressive(hls, video, drop) {
+    let shown = false, guard = null;
+    const Base = hls.config.loader;
+    hls.config.fLoader = class extends Base {
+      load(context, config, callbacks) { super.load(context, shown ? config : { ...config, highWaterMark: 32768 }, callbacks); }
+    };
+    video.addEventListener('loadeddata', () => { shown = true; clearTimeout(guard); }, { once: true });
+    hls.on(Hls.Events.BUFFER_APPENDED, () => {
+      const b = video.buffered;
+      if (!shown && b.length && video.currentTime < b.start(0) && b.end(0) - b.start(0) >= 0.2) video.currentTime = b.start(0) + 0.05;
+    });
+    hls.on(Hls.Events.FRAG_LOADED, () => { if (!shown && !guard) guard = setTimeout(() => { if (video.readyState < 2) drop('화면 없음'); }, 4000); });
   }
 
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
@@ -4034,16 +4125,7 @@
         start(sourceUrl);
         return true;
       };
-      if (progressive) {
-        let shown = false, guard = null;
-        video.addEventListener('loadeddata', () => { shown = true; clearTimeout(guard); }, { once: true });
-        hls.on(Hls.Events.BUFFER_APPENDED, () => {
-          const b = video.buffered;
-          if (!shown && b.length && video.currentTime < b.start(0) && b.end(0) - b.start(0) >= 0.9) video.currentTime = b.start(0) + 0.05;
-        });
-        // 조각을 다 받고도 4초 동안 화면이 없으면 이 방식이 안 맞는 기기로 본다
-        hls.on(Hls.Events.FRAG_LOADED, () => { if (!shown && !guard) guard = setTimeout(() => { if (video.readyState < 2) dropProgressive('화면 없음'); }, 4000); });
-      }
+      if (progressive) tuneProgressive(hls, video, dropProgressive);
       video.__openSrc = sourceUrl;
       if (video.__openAttach) video.__openAttach();
       loadBar.watch(hls);
@@ -4842,13 +4924,17 @@
       if (performance.now() - openT0 > 50) video.__openPrep = { label: '주소 받기', ms: performance.now() - openT0 };
 
       if (streamType === 'video') {
+        const cur = () => playSeq === cctvPlaybackSequence;
+        video.addEventListener('loadeddata', () => { if (cur()) { loadBar.finish(state); video.play().catch(() => {}); } }, { once: true });
+        if (needMp4Stream() && isGoyangStream(streamUrl)) {
+          playMp4Stream(video, streamUrl, cur, why => {
+            videoWrap.innerHTML = '<div class="video-state"><div>고양시 영상을 열지 못했어요</div><small>' + escapeHtml(why) + '</small></div>';
+          });
+          return;
+        }
         // MP4/WebM 등 직접 파일은 HLS.js에 전달하지 않고 video.src로 재생한다.
         video.src = streamUrl;
-        video.addEventListener('loadedmetadata', () => {
-          if (playSeq !== cctvPlaybackSequence) return;
-          state?.remove();
-          video.play().catch(() => {});
-        }, { once: true });
+        video.addEventListener('loadedmetadata', () => { if (cur()) video.play().catch(() => {}); }, { once: true });
         video.addEventListener('error', () => {
           if (playSeq !== cctvPlaybackSequence) return;
           const code = video.error?.code;
@@ -5416,12 +5502,25 @@
     const ready = () => { if (isCurrent()) { loadBar.finish(state); video.play().catch(() => {}); } };
     const fail = () => { if (isCurrent() && onFail) return onFail(); if (isCurrent()) wrap.innerHTML = '<div class="video-state"><div>경기도 영상을 열지 못했어요</div><a href="https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3" target="_blank" rel="noopener" style="color:var(--accent)">경기도교통정보센터에서 보기 ↗</a></div>'; };
     // 서버가 HLS 목록을 주면 hls.js, 영상 파일(mp4)을 주면 그대로 재생
-    const direct = () => { video.addEventListener('loadeddata', ready, { once: true }); video.addEventListener('error', fail, { once: true }); video.src = url; video.load(); };
+    const direct = () => { video.addEventListener('loadeddata', ready, { once: true }); video.addEventListener('error', () => { if (needMp4Stream() && isCurrent()) playMp4Stream(video, url, isCurrent, fail); else fail(); }, { once: true }); video.src = url; video.load(); };
     if (window.Hls && Hls.isSupported()) {
-      const hls = new Hls(FAST_LIVE_HLS_CONFIG);
+      const progressive = hlsProgressiveOk();
+      const hls = new Hls(progressive ? { ...FAST_LIVE_HLS_CONFIG, progressive: true } : FAST_LIVE_HLS_CONFIG);
       activeHls = hls;
-      hls.on(Hls.Events.MANIFEST_PARSED, ready);
-      hls.on(Hls.Events.ERROR, (_, d) => { if (!d.fatal || activeHls !== hls) return; try { hls.destroy(); } catch (_) {} activeHls = null; if (isCurrent()) direct(); });
+      const drop = why => {
+        if (!progressive || activeHls !== hls || !isCurrent()) return false;
+        console.warn('[HLS] 받으면서 재생 실패 → 예전 방식으로', why);
+        try { localStorage.setItem(HLS_PROG_OFF_KEY, String(Date.now())); } catch (_) {}
+        try { hls.destroy(); } catch (_) {} activeHls = null;
+        playGgSrc(wrap, url, isCurrent, onFail);
+        return true;
+      };
+      if (progressive) tuneProgressive(hls, video, drop);
+      loadBar.watch(hls);
+      video.addEventListener('loadeddata', ready, { once: true });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => { if (isCurrent()) video.play().catch(() => {}); });
+      hls.on(Hls.Events.ERROR, (_, d) => { if (!d.fatal || activeHls !== hls) return;
+        if (d.type !== Hls.ErrorTypes.NETWORK_ERROR && drop(d.details)) return; try { hls.destroy(); } catch (_) {} activeHls = null; if (isCurrent()) direct(); });
       hls.loadSource(url); hls.attachMedia(video);
     } else direct();
   }
