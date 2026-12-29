@@ -641,17 +641,21 @@
   .video-wrap{ background:#000; }
   .video-wrap video{ object-fit:contain; background:#000; }
   .video-state{ background:radial-gradient(ellipse at center, #10151e 0%, #05070a 70%); }
-  /* 영상이 뜨기 전 로딩바: 가는 줄 위로 빛이 흐른다(남은 시간을 알 수 없어 퍼센트는 표시하지 않음) */
+  /* 영상이 뜨기 전 로딩바: 실제 단계(서버 응답 → 목록 → 영상 조각 받는 양 → 첫 화면)에 맞춰 찬다. 값은 loadBar가 --p로 넣는다 */
   .video-state .spin{
-    position:relative; width:min(180px, 46%); height:3px; margin:0 0 4px; border:0; border-radius:999px; overflow:hidden;
+    position:relative; width:min(200px, 52%); height:4px; margin:0 0 4px; border:0; border-radius:999px; overflow:hidden;
     background:rgba(255,255,255,.09); animation:none; flex:none;
   }
-  .video-state .spin::after{
-    content:""; position:absolute; top:0; bottom:0; left:0; width:45%; border-radius:inherit;
-    background:linear-gradient(90deg, transparent, var(--accent) 45%, #ffd9ae 80%, transparent);
-    animation:loadflow 1.5s cubic-bezier(.45,.1,.55,.9) infinite;
+  .video-state .spin::before{
+    content:""; position:absolute; inset:0; border-radius:inherit; transform-origin:0 50%; transform:scaleX(var(--p,.03));
+    background:linear-gradient(90deg, var(--accent), #ffd9ae); transition:transform .25s ease-out;
   }
-  @keyframes loadflow{ from{ transform:translateX(-110%); } to{ transform:translateX(235%); } }
+  .video-state .spin::after{
+    content:""; position:absolute; inset:0; width:35%; background:linear-gradient(90deg, transparent, rgba(255,255,255,.28), transparent);
+    animation:loadflow 1.6s ease-in-out infinite;
+  }
+  .video-state.load-done{ opacity:0; transition:opacity .25s .12s; pointer-events:none; }
+  @keyframes loadflow{ from{ transform:translateX(-110%); } to{ transform:translateX(300%); } }
   .video-state:has(.spin) > div:not(.spin):not(.still-note){ animation:loadtext 1.5s ease-in-out infinite alternate; }
   @keyframes loadtext{ from{ opacity:.7; } to{ opacity:1; } }
   .mjpeg-view{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#05070a; }
@@ -2172,6 +2176,7 @@
   const lastAutoReopen = new Map(); // camKey -> ts (패널 열 때 자동 재탐색 throttle)
 
   function stopVideo() {
+    loadBar.reset();
     try { window.__stopJeonju?.(); } catch (_) {}
     try { document.getElementById('cctvVideo')?.__saveStill?.(); } catch (_) {}
     if (activeHls) { try { activeHls.destroy(); } catch (e) {} activeHls = null; }
@@ -3804,8 +3809,46 @@
       return j.url;
     } catch (_) { return ''; } finally { clearTimeout(tm); }
   }
+  /* 로딩바. stage(지금, 다음)로 실제 단계를 알리면 '지금'까지 채우고, 다음 소식이 올 때까지는 '다음'을 넘지 않게 조금씩만 다가간다. */
+  const loadBar = (() => {
+    const wrap = document.getElementById('videoWrap');
+    let p = 0, ceil = 0, frag = null, timer = null;
+    const paint = () => { const el = wrap.querySelector('.video-state .spin'); if (el) el.style.setProperty('--p', (p / 100).toFixed(3)); return el; };
+    const tick = () => {
+      const st = frag && frag.stats;
+      if (st && st.total > 0) p = Math.max(p, 55 + 35 * Math.min(1, st.loaded / st.total));   // 첫 영상 조각을 실제로 받은 만큼
+      else p += Math.max(0, ceil - p) * 0.025;
+      if (!paint()) { clearInterval(timer); timer = null; }
+    };
+    const run = () => { if (!timer) timer = setInterval(tick, 120); };
+    const stage = (now, next) => { p = Math.max(p, now); ceil = Math.max(next, p); paint(); run(); };
+    new MutationObserver(() => { if (wrap.querySelector('.video-state .spin')) { paint(); run(); } }).observe(wrap, { childList: true });
+    // 미디어 이벤트는 위로 전달되지 않으므로 캡처 단계에서 받는다
+    wrap.addEventListener('loadstart', () => stage(15, 30), true);
+    wrap.addEventListener('loadedmetadata', () => stage(70, 95), true);
+    wrap.addEventListener('loadeddata', () => { p = 100; paint(); }, true);
+    return {
+      reset() { p = 3; ceil = 15; frag = null; },
+      stage,
+      watch(hls) {
+        const E = Hls.Events;
+        frag = null; stage(18, 38);
+        hls.on(E.MANIFEST_PARSED, () => stage(42, 50));
+        hls.on(E.LEVEL_LOADED, () => stage(50, 55));
+        hls.on(E.FRAG_LOADING, (_, d) => { if (!frag) { frag = d.frag; stage(55, 85); } });
+        hls.on(E.FRAG_LOADED, () => stage(90, 97));
+      },
+      finish(state) {   // 다 채운 모습을 잠깐 보여 준 뒤 자연스럽게 걷는다
+        if (!state || !state.isConnected || state.__done) return;
+        state.__done = true; p = 100; paint();
+        state.classList.add('load-done');
+        setTimeout(() => state.remove(), 400);
+      },
+    };
+  })();
+
   /* 아이폰·사파리의 교량 카메라: hls.js로 열다가 막히면 사파리 자체 플레이어로 바꿔 연다.
-     - hls.js는 목록 응답이 없으면 20초씩 여러 번 기다려 '연결 중'에 오래 멈춰 있는다 → 8초 안에 화면이 없으면 전환
+     - hls.js는 목록 응답이 없으면 20초씩 여러 번 기다려 '연결 중'에 오래 멈춰 있는다 → 12초 안에 화면이 없으면 전환
      - 자체 플레이어는 다른 사이트 영상도 CORS 없이 튼다. 이 방법으로 나온 적이 있으면 하루 동안 처음부터 이걸로 연다
      - 휴대폰에는 콘솔이 없으므로 끝내 안 되면 이유를 화면에 적는다 */
   const FLOOD_NATIVE_KEY = 'flood-native-first-v1';
@@ -3820,7 +3863,9 @@
       if (!isCurrent()) return;
       try { localStorage.removeItem(FLOOD_NATIVE_KEY); } catch (_) {}
       if (await tryNewUrl() || !isCurrent()) return;
-      wrap.innerHTML = '<div class="video-state"><div>교량 카메라에 연결하지 못했어요</div><small>' + escapeHtml(why.join(' · ')) + '</small></div>';
+      wrap.innerHTML = '<div class="video-state"><div>교량 카메라가 켜지지 않았어요</div>'
+        + (floodPopupUrl(url) ? '<a href="' + escapeHtml(floodPopupUrl(url)) + '" target="_blank" rel="noopener" style="color:var(--accent)">홍수통제소에서 보기 ↗</a>' : '')
+        + '<small>' + escapeHtml(why.join(' · ')) + '</small></div>';
     };
     const goNative = () => {
       if (moved || !isCurrent()) return;
@@ -3833,19 +3878,24 @@
       if (state && !state.isConnected) wrap.prepend(state);
       let tries = 0, over = false;
       const stop = () => { over = true; clearTimeout(limit); };
-      const limit = setTimeout(() => { if (over || !isCurrent()) return; stop(); why.push('자체 플레이어 15초 응답 없음'); fail(); }, 15000);
+      // 꺼져 있는 카메라: 공식 팝업 주소로 다시 깨운 다음 영상을 요청한다
+      const wake = delay => setTimeout(async () => {
+        await wakeFloodCam(url, 2500);
+        if (!over && isCurrent()) { v.src = url; v.load(); v.play().catch(() => {}); }
+      }, delay);
+      const limit = setTimeout(() => { if (over || !isCurrent()) return; stop(); why.push('다시 깨워도 30초 동안 켜지지 않음'); fail(); }, 30000);
       v.addEventListener('loadeddata', () => {
         stop(); if (!isCurrent()) return;
-        state?.remove();
+        loadBar.finish(state);
         try { localStorage.setItem(FLOOD_NATIVE_KEY, String(Date.now())); } catch (_) {}
       }, { once: true });
       v.addEventListener('error', () => {
         if (over || !isCurrent()) return;
-        if (tries++ < 2) { setTimeout(() => { if (!over && isCurrent()) { v.src = url; v.load(); v.play().catch(() => {}); } }, 500); return; }
+        if (tries++ < 4) { wake(1200); return; }
         stop(); why.push('자체 플레이어 오류 ' + (v.error ? v.error.code : '')); fail();
       });
-      setMsg('다른 방법으로 다시 연결 중…');
-      v.src = url; v.load(); v.play().catch(() => {});
+      setMsg('카메라를 다시 깨우는 중…');
+      wake(0);
     };
     let nativeFirst = false;
     try { nativeFirst = Date.now() - Number(localStorage.getItem(FLOOD_NATIVE_KEY) || 0) < 864e5; } catch (_) {}
@@ -3855,8 +3905,8 @@
     if (activeHls) activeHls.on(Hls.Events.ERROR, (_, d) => { last = (d.details || d.type || '') + (d.response && d.response.code ? ' ' + d.response.code : ''); });
     setTimeout(() => {
       if (moved || !isCurrent() || video.readyState >= 2) return;
-      why.push(last || '8초 응답 없음'); goNative();
-    }, 8000);
+      why.push(last || '12초 응답 없음'); goNative();
+    }, 12000);
   }
 
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
@@ -3865,14 +3915,17 @@
     video.__openSrc = primaryUrl;
     const onReady = () => {
       if (!isCurrentSafe()) return;
-      if (state?.classList.contains('has-still')) {
-        // 지난 장면은 새 영상의 첫 화면이 준비된 뒤에 치운다(검은 화면이 끼지 않게)
-        if (video.readyState >= 2) state.remove();
-        else {
-          video.addEventListener('loadeddata', () => state.remove(), { once: true });
-          setTimeout(() => state.remove(), 8000);
+      // 로딩 화면(지난 장면 포함)은 새 영상의 첫 화면이 준비된 뒤에 치운다(검은 화면이 끼지 않게)
+      if (state) {
+        if (video.readyState >= 2) loadBar.finish(state);
+        else if (!state.__waiting) {
+          state.__waiting = true;
+          video.addEventListener('loadeddata', () => loadBar.finish(state), { once: true });
+          // 자동 재생이 막혀 멈춰 있으면 재생 버튼을 누를 수 있게 치운다
+          setTimeout(() => { if (video.paused) state.remove(); }, 8000);
+          setTimeout(() => state.remove(), 25000);
         }
-      } else state?.remove();
+      }
       video.play().catch(() => {});
     };
 
@@ -3975,6 +4028,7 @@
       activeHls = hls;
       video.__openSrc = sourceUrl;
       if (video.__openAttach) video.__openAttach();
+      loadBar.watch(hls);
       hls.loadSource(sourceUrl);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, onReady);
@@ -4740,7 +4794,7 @@
           const t0 = performance.now();
           const back = () => { if (playSeq === cctvPlaybackSequence) openCctv({ ...c, __busanViaWorker: true }, marker); };
           const giveUp = setTimeout(back, 8000);
-          v.addEventListener('loadeddata', () => { clearTimeout(giveUp); if (playSeq !== cctvPlaybackSequence) return; stt?.remove(); v.play().catch(() => {}); console.log(`[부산] 직접 재생 ${Math.round(performance.now() - t0)}ms`); }, { once: true });
+          v.addEventListener('loadeddata', () => { clearTimeout(giveUp); if (playSeq !== cctvPlaybackSequence) return; loadBar.finish(stt); v.play().catch(() => {}); console.log(`[부산] 직접 재생 ${Math.round(performance.now() - t0)}ms`); }, { once: true });
           v.addEventListener('error', () => { clearTimeout(giveUp); back(); }, { once: true });
           v.src = `https://safecity.busan.go.kr/playlist/${bk}/index.m3u8`;
           return;
@@ -4872,11 +4926,11 @@
     const base = m && FLOOD_POPUPS[m[1].toLowerCase()];
     return base ? base + m[2] : '';
   };
-  function wakeFloodCam(u) {
+  function wakeFloodCam(u, maxWait = 800) {
     const popup = floodPopupUrl(u);
     if (!popup) return Promise.resolve();
     const call = fetch(popup, { mode: 'no-cors', cache: 'no-store', referrerPolicy: 'no-referrer' }).catch(() => {});
-    return Promise.race([call, new Promise(done => setTimeout(done, 800))]);
+    return Promise.race([call, new Promise(done => setTimeout(done, maxWait))]);
   }
   /* 홍수통제소 카메라의 마지막 장면을 이 브라우저에만 저장해 두고(최근 60곳), 다음에 열 때 영상이 켜지는 동안 보여 준다. */
   const STILL_CACHE = 'flood-last-still-v1', STILL_MAX = 60;
@@ -5338,7 +5392,7 @@
     const video = wrap.querySelector('video'), state = wrap.querySelector('#cctvState');
     video.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : true;
     video.muted = !getSoundOn();
-    const ready = () => { if (isCurrent()) { state?.remove(); video.play().catch(() => {}); } };
+    const ready = () => { if (isCurrent()) { loadBar.finish(state); video.play().catch(() => {}); } };
     const fail = () => { if (isCurrent() && onFail) return onFail(); if (isCurrent()) wrap.innerHTML = '<div class="video-state"><div>경기도 영상을 열지 못했어요</div><a href="https://gits.gg.go.kr/web/trafficInfo/webMapInfo.do?opt=3" target="_blank" rel="noopener" style="color:var(--accent)">경기도교통정보센터에서 보기 ↗</a></div>'; };
     // 서버가 HLS 목록을 주면 hls.js, 영상 파일(mp4)을 주면 그대로 재생
     const direct = () => { video.addEventListener('loadeddata', ready, { once: true }); video.addEventListener('error', fail, { once: true }); video.src = url; video.load(); };
