@@ -1346,9 +1346,9 @@
     if (!item) return 'gone';
     const lbc = item.snippet && item.snippet.liveBroadcastContent;
     const d = item.liveStreamingDetails;
+    if (d && d.actualEndTime) return 'ended'; // 'live'로 표시돼도 종료 시각이 있으면 종료 (live-redirect와 같은 기준)
     if (lbc === 'live') return 'live';
     if (lbc === 'upcoming') return 'upcoming';
-    if (d && d.actualEndTime) return 'ended';
     if (d && d.actualStartTime) return 'live';
     return 'vod';
   }
@@ -1580,7 +1580,7 @@
     return Date.now() - row.ts > RESOLVED_TTL;
   }
 
-  function setStoredVideoId(cam, videoId) {
+  function setStoredVideoId(cam, videoId, meta) {
     if (!videoId) return;
     const all = loadResolvedMap();
     const key = camKey(cam);
@@ -1589,6 +1589,8 @@
       name: displayCamName(cam.name),
       ts: Date.now()
     };
+    if (meta && meta.title) all[key].ytTitle = meta.title;
+    if (meta && meta.liveStart) all[key].liveStart = meta.liveStart;
     saveResolvedMap(all);
     saveSuccessToFirebase(key, all[key]);
   }
@@ -1644,11 +1646,15 @@
       setResolveStatus(cam, 'offline', '현재 라이브 진행중이지 않음');
       return false;
     }
+    // 한도 초과·시간 초과처럼 "확인하지 못한" 경우: 종료된 게 아닌 기존 ID는 지우지 않는다
+    // (지우면 Firebase에서도 삭제돼 다른 기기에서까지 재생이 안 된다)
+    const kept = getStoredVideoId(cam);
+    const keep = !!kept && !isNotLive(kept);
     if (e && (e.code === 'quota' || isQuotaMessage(e.message))) {
-      setResolveStatus(cam, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
+      if (!keep) setResolveStatus(cam, 'quota', 'YouTube 할당량 초과 · 내일 자동 재시도');
       return true;
     }
-    setResolveStatus(cam, 'error', (e && e.message) || '라이브 확인 실패');
+    if (!keep) setResolveStatus(cam, 'error', (e && e.message) || '라이브 확인 실패');
     return false;
   }
 
@@ -1708,7 +1714,7 @@
         if (!d || d.type !== 'live-redirect-result') return;
         cleanup();
         if (d.ok && d.videoId) {
-          resolve(d.videoId);
+          resolve(d);
         } else {
           const msg = d.message || d.error || '라이브 없음';
           const err = new Error(msg);
@@ -1736,9 +1742,11 @@
     }
     if (cam.videoId && !force) return cam.videoId;
     if (!cam.externalUrl) return cam.videoId || null;
-    const id = await resolveFromLiveRedirect(cam.externalUrl, !!force);
-    setStoredVideoId(cam, id);
-    return id;
+    const r = await resolveFromLiveRedirect(cam.externalUrl, !!force);
+    // live-redirect가 방금 방송 중임을 확인해 준 ID는 YouTube에 다시 묻지 않는다
+    if (r.state === 'live') viewerCache.set(r.videoId, { count: Number(r.viewers) || 0, state: 'live', ts: Date.now() });
+    setStoredVideoId(cam, r.videoId, r);
+    return r.videoId;
   }
 
   /** 강제 재해석 + 라이브 여부 검증. 진짜 라이브 ID면 반환, 아니면 offline/error 기록 후 null */
@@ -2826,12 +2834,7 @@
       delete cam.videoId;
       await saveCamsToFirebase();
     }
-    clearStoredVideoId(cam);
-    try {
-      const all = loadResolvedMap();
-      delete all[camKey(cam)];
-      saveResolvedMap(all);
-    } catch (_) {}
+    // 기존 ID는 미리 지우지 않는다: 새 ID를 찾으면 덮어쓰고, 확인에 실패하면 그대로 둔다
     if (!cam.externalUrl) throw Object.assign(new Error('live-redirect 링크가 없어 자동 해석할 수 없습니다'), { code: 'no_url' });
     return await ensureVideoId(cam, true);
   }
@@ -2866,7 +2869,7 @@
         ? 'YouTube API 일일 할당량이 소진되었습니다. 내일 다시 시도해 주세요.'
         : ('갱신 실패: ' + (e.message || e));
       alert(msg);
-      if (activeCamForPanel === cam) renderOfflineUI(cam);
+      if (activeCamForPanel === cam && !getStoredVideoId(cam)) renderOfflineUI(cam);
       btn.textContent = 'ID 갱신';
       btn.disabled = false;
     }
@@ -5813,7 +5816,7 @@
     }
     const v = getStoredVideoId(c);
     if (!v) return true;
-    return isVideoIdStale(c) || isNotLive(v);
+    return isNotLive(v); // 기간만 지난 ID는 autoMaintain에서 방송 중인지 확인해 연장한다
   }
 
   async function runResolveQueue(missingCams) {
@@ -5892,6 +5895,14 @@
       // 1) 캐시된 ID들의 라이브 상태를 한꺼번에 점검 (50개당 1유닛)
       const ids = cams.map(getStoredVideoId).filter(Boolean);
       await fetchConcurrentViewersBatch(ids);
+      // 1.5) 기간은 지났지만 아직 방송 중인 ID는 다시 찾지 않고 저장 기간만 연장한다
+      for (const c of cams) {
+        if (c.videoId || !c.externalUrl || !isVideoIdStale(c)) continue;
+        const row = loadResolvedMap()[camKey(c)];
+        if (row && row.videoId && getLiveState(row.videoId) === 'live') {
+          setStoredVideoId(c, row.videoId, { title: row.ytTitle, liveStart: row.liveStart });
+        }
+      }
       // 2) 종료됨/만료/재확인 주기 지난 오프라인 캠 재해석
       const targets = cams.filter(needsResolve);
       updateListMeta();
