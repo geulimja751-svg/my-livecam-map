@@ -658,16 +658,13 @@
     transition:background .2s, border-color .2s;
   }
   .video-footer a:hover, .video-footer button.btn-refresh:hover{ background:rgba(255,255,255,.09); }
-  /* 영상 아래 줄: 왼쪽 시청자 수, 오른쪽은 위에 스위치·아래에 한 덩어리로 묶은 버튼. 모든 카메라가 같은 구조 */
-  .video-footer{ padding:10px 18px 6px; gap:12px; flex-wrap:nowrap; }
-  .video-footer .viewers-label{ flex:1 1 auto; min-width:0; font-family:inherit; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
-  .video-footer .footer-actions{ flex:none; flex-direction:column; align-items:flex-end; gap:7px; }
+  /* 영상 아래 줄: 첫 줄 왼쪽에 작은 시청자 수, 오른쪽에 스위치. 다음 줄 오른쪽에 작은 버튼들. 모든 카메라가 같은 구조 */
+  .video-footer{ padding:10px 18px 6px; gap:12px; flex-wrap:nowrap; align-items:flex-start; }
+  .video-footer .viewers-label{ flex:1 1 auto; min-width:0; font-size:11px; line-height:22px; }
+  .video-footer .footer-actions{ flex:none; flex-direction:column; align-items:flex-end; gap:8px; }
   .video-footer .footer-switches{ display:flex; gap:14px; }
-  .video-footer .footer-btns{ display:flex; overflow:hidden; border:1px solid var(--line-strong); border-radius:999px; background:rgba(255,255,255,.04); }
-  .video-footer .footer-btns :is(a, button.btn-refresh){
-    margin-left:-1px; padding:4px 12px; font-size:11px; line-height:18px; box-sizing:border-box;
-    border:0; border-left:1px solid var(--line-strong); border-radius:0; background:none;
-  }
+  .video-footer .footer-btns{ display:flex; gap:6px; }
+  .video-footer .footer-btns :is(a, button.btn-refresh){ padding:3px 11px; font-size:11px; line-height:18px; box-sizing:border-box; }
   .video-footer label.ctrl-label{ flex-direction:row-reverse; gap:7px; min-height:22px; }
   .video-footer label.ctrl-label input{
     appearance:none; -webkit-appearance:none; flex:none; position:relative; width:32px; height:19px; margin:0;
