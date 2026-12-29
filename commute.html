@@ -157,14 +157,23 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 
 /* 대시보드 */
 .dash{display:grid;gap:12px;margin:4px 0 6px}
-@media (min-width:900px){ .dash{grid-template-columns:1.3fr 1fr;align-items:stretch} }
+@media (min-width:900px){
+  .dash{grid-template-columns:minmax(380px,1fr) 1.5fr;grid-template-areas:"v m" "d m";align-items:stretch}
+  .dash-side{display:contents}
+  #verdict{grid-area:v} #depart{grid-area:d} #rmap{grid-area:m}
+  .dash .vt{font-size:18px} .dash .vroutes{margin-top:8px}
+  .dash .vr{padding:8px 0} .dash .vr .mn{font-size:21px} .dash .vr .nm{font-size:14px}
+  .dash .vr .apps{margin-top:6px} .dash .chip{padding:3px 8px} .dash .go{padding:6px 11px}
+  .dash .chart{height:64px;margin-top:10px}
+  #depart{padding:14px}
+}
 .dash-side{display:flex;flex-direction:column;gap:12px;min-width:0}
 #rmap{display:flex;flex-direction:column;padding:14px;flex:1}
 .rm-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;font-size:15px}
 .rm-legend{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;font-size:11px;color:var(--mut)}
 .rm-legend i{display:inline-block;width:14px;height:4px;border-radius:2px;background:var(--c);margin-right:-4px}
 #rmBox{position:relative;flex:1;min-height:240px;border-radius:14px;overflow:hidden;background:#0b0f16}
-@media (min-width:900px){ #rmBox{min-height:300px} }
+@media (min-width:900px){ #rmBox{min-height:480px} }
 .rm-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--mut);text-align:center;padding:12px}
 #rmBox .leaflet-container{background:#0b0f16;font:inherit}
 .rm-cam{width:20px;height:20px;border-radius:50%;background:#1e3a8a;border:2px solid #fff;color:#fff;font-size:10.5px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 3px rgba(140,200,255,.25)}
@@ -172,6 +181,9 @@ header{background:linear-gradient(var(--bg) 70%, rgba(7,9,13,0));padding:10px 0 
 .rm-pin.o{background:#5fd39a} .rm-pin.d{background:#ff6b7a}
 .rm-tip{background:rgba(10,14,22,.9);color:#fff;border:0;border-radius:8px;font-size:12px;padding:4px 8px;box-shadow:none}
 .rm-tip::before{display:none}
+.arrow-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.arrow-draw{position:absolute;inset:0;z-index:6;cursor:crosshair;background:rgba(0,0,0,.25);display:flex;align-items:flex-start;justify-content:center;touch-action:none}
+.arrow-draw span{margin-top:38px;font-size:12px;font-weight:700;background:rgba(10,14,22,.85);padding:5px 10px;border-radius:999px;pointer-events:none}
 .tile.flash{outline:3px solid #8cc8ff;outline-offset:-3px;transition:outline-color .6s}
 .card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur)}
 .verdict.good{background:linear-gradient(135deg,rgba(95,211,154,.16),rgba(140,200,255,.08)),var(--card);border-color:rgba(95,211,154,.28)}
@@ -975,12 +987,54 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ---------- 타일 ---------- */
+/* 카메라 화면 위 "내 진행 방향" 화살표: 코스·출근/퇴근별(카메라 목록이 따로라서) 카메라마다 하나. 좌표는 화면 비율(0~1) */
+function findCam(id){ return (cur().cams || []).find(x => x.id === id); }
+function drawArrow(c){
+  const t = tiles[c.id]; if (!t) return;
+  t.el.querySelector(".arrow-svg")?.remove();
+  const a = c.arrow; if (!Array.isArray(a) || a.length !== 4) return;
+  const [x1, y1, x2, y2] = a.map(v => v * 100);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "arrow-svg"); svg.setAttribute("viewBox", "0 0 100 100"); svg.setAttribute("preserveAspectRatio", "none");
+  const mid = "am" + c.id;
+  svg.innerHTML = `<defs><marker id="${mid}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4ade80"/></marker></defs>
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgba(0,0,0,.45)" stroke-width="9" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+    <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#4ade80" stroke-opacity=".85" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" marker-end="url(#${mid})"/>`;
+  t.el.appendChild(svg);
+}
+function startArrow(id){
+  const c = findCam(id), t = tiles[id]; if (!c || !t) return;
+  if (c.arrow && !confirm("이 카메라의 방향 화살표를 다시 그릴까요?\n[취소]를 누르면 화살표를 지울지 물어봐요.")) {
+    if (confirm("화살표를 지울까요?")) { delete c.arrow; persist(); drawArrow(c); }
+    return;
+  }
+  const prev = c.arrow;
+  const ov = document.createElement("div"); ov.className = "arrow-draw";
+  ov.innerHTML = "<span>내가 달리는 방향으로 끌어 주세요</span>";
+  t.el.appendChild(ov);
+  let p0 = null, svg = null;
+  const pos = e => { const r = ov.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))]; };
+  const done = () => { ov.remove(); document.removeEventListener("keydown", esc_); };
+  const esc_ = e => { if (e.key === "Escape") { c.arrow = prev; if (!prev) delete c.arrow; done(); drawArrow(c); } };
+  document.addEventListener("keydown", esc_);
+  ov.addEventListener("pointerdown", e => { e.preventDefault(); ov.setPointerCapture(e.pointerId); p0 = pos(e); });
+  ov.addEventListener("pointermove", e => {
+    if (!p0) return;
+    const p = pos(e); c.arrow = [...p0, ...p]; drawArrow(c); t.el.appendChild(ov);
+  });
+  ov.addEventListener("pointerup", e => {
+    if (!p0) return;
+    const p = pos(e);
+    if (Math.hypot(p[0] - p0[0], p[1] - p0[1]) < 0.05) { c.arrow = prev; if (!prev) delete c.arrow; done(); drawArrow(c); return; }   // 너무 짧으면 취소
+    c.arrow = [...p0, ...p].map(v => +v.toFixed(3)); persist(); done(); drawArrow(c);
+  });
+}
 function makeTile(c){
   const el = document.createElement("div");
   el.className = "tile";
   el.innerHTML = `<video muted playsinline autoplay></video>
     <div class="bar"><button class="hd" title="끌어서 이동">⠿</button>
-      <button class="zoom" title="확대">⤢</button><button class="rf" title="이 카메라 새로고침">⟳</button><button class="edt" title="수정">✎</button><button class="del" title="삭제">✕</button></div>
+      <button class="zoom" title="확대">⤢</button><button class="rf" title="이 카메라 새로고침">⟳</button><button class="arw" title="내 진행 방향 그리기">➚</button><button class="edt" title="수정">✎</button><button class="del" title="삭제">✕</button></div>
     <div class="lbl"></div><span class="tno"></span><span class="tspd"></span>
     <div class="msg">영상을 불러오지 못했어요<button class="retry">재시도</button></div>`;
   el.querySelector(".lbl").textContent = c.name;
@@ -991,6 +1045,8 @@ function makeTile(c){
   t.video.onclick = () => toggleBig(el, t.video);
   el.querySelector(".rf").onclick = () => manualReload(c.id);
   el.querySelector(".edt").onclick = () => openModal(c.id);
+  el.querySelector(".arw").onclick = e => { e.stopPropagation(); startArrow(c.id); };
+  drawArrow(c);
   el.querySelector(".del").onclick = () => removeCam(c.id);
   el.querySelector(".retry").onclick = () => manualReload(c.id);
   el.querySelector(".hd").addEventListener("pointerdown", e => startDrag(e, c.id));
@@ -1598,7 +1654,8 @@ function renderNavSettings(){
     const h2 = document.createElement("h4"); h2.textContent = rt.name; box.appendChild(h2);
     const ta = mkTa("출근 경유지 (한 줄에 하나, 최대 5개, 지나가는 순서대로)", cfg.v, "비우면 기본 경로와 같아요");
     const tb = mkTa("퇴근 경유지 (선택) — 반대 차선 좌표를 따로 넣고 싶을 때", cfg.vb, "비우면 출근 경유지를 거꾸로 사용해요");
-    fields[rt.id] = {ta, tb};
+    const td = mk("이 코스만 도착지 다르게 (선택) — 테스트용 등. 이 코스는 추천 비교에서 빠져요", cfg.d, "text", "비우면 공통 도착지");
+    fields[rt.id] = {ta, tb, td};
   });
   const row = document.createElement("div"); row.className = "btns";
   const ok = document.createElement("button"); ok.className = "on"; ok.textContent = "저장";
@@ -1616,7 +1673,7 @@ function renderNavSettings(){
     nav.keys = {...nav.keys, ...next};   // its 키는 유지
     nav.proxy = kP.value.trim() || nav.proxy || "";   // 빈칸이면 기존 워커 주소 유지
     nav.od = {o: odO.value.trim() || (nav.od || {}).o || "", d: odD.value.trim() || (nav.od || {}).d || ""};
-    state.routes.forEach(rt => { const f = fields[rt.id]; nav.routes[rt.id] = {v:f.ta.value.trim(), vb:f.tb.value.trim()}; });
+    state.routes.forEach(rt => { const f = fields[rt.id]; nav.routes[rt.id] = {v:f.ta.value.trim(), vb:f.tb.value.trim(), d:f.td.value.trim()}; });
     nvBase.go = nvBase.back = null;
     saveNav();
     box.style.display = "none";
@@ -1915,11 +1972,12 @@ function routePlan(rid, dir){
   if (!od.o || !od.d) return null;
   const cfg = nav.routes[rid] || {};
   // 출발·도착은 공통(출근 기준). 퇴근은 뒤집고, 퇴근 전용 경유지가 있으면 그걸 쓰고 없으면 출근 경유지를 거꾸로 쓴다.
+  const dd = (cfg.d || "").trim() || od.d;   // 코스별 도착지(선택)
   if (dir === "back") {
     const vb = viaLines(cfg.vb);
-    return {o:od.d, d:od.o, v: vb.length ? vb : viaLines(cfg.v).reverse(), own: vb.length > 0};
+    return {o:dd, d:od.o, v: vb.length ? vb : viaLines(cfg.v).reverse(), own: vb.length > 0};
   }
-  return {o:od.o, d:od.d, v: viaLines(cfg.v)};
+  return {o:od.o, d:dd, v: viaLines(cfg.v)};
 }
 // 경유 없는 기본 경로
 function basePlan(dir){
@@ -2166,7 +2224,8 @@ function renderDash(opt = {}){
     return;
   }
   const rows = configured.map(rt => ({rt, r:d.res[rt.id]})).filter(x => x.r);
-  const ok = rows.filter(x => x.r.best != null).sort((a, b) => a.r.best - b.r.best);
+  const ownDest = id => !!((nav.routes[id] || {}).d || "").trim();   // 도착지가 다른 코스는 비교에서 뺀다
+  const ok = rows.filter(x => x.r.best != null && !ownDest(x.rt.id)).sort((a, b) => a.r.best - b.r.best);
   rows.forEach(x => { if (x.r.best != null) x.di = deltaInfo(x.rt.id, dir, x.r); });
 
   let head = "", sub = "", tone = "none";
@@ -2208,7 +2267,7 @@ function renderDash(opt = {}){
     }).join("");
     const link = naviLink(r);
     return `<div class="vr">
-      <div class="nm">${esc(rt.name)}${rt.id === fastestId ? ' <span class="best">추천</span>' : ""}</div>
+      <div class="nm">${esc(rt.name)}${rt.id === fastestId ? ' <span class="best">추천</span>' : ""}${ownDest(rt.id) ? ' <span class="chip">도착지 다름</span>' : ""}</div>
       <div class="mn lv-${di.lv}">${minutesText(r.best)}</div>
       <div class="sub">${usual} · ${(r.dist / 1000).toFixed(1)}km</div>
       <div class="dl lv-${di.lv}">${esc(di.text)}</div>
