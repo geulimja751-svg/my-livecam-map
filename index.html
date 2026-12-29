@@ -5362,13 +5362,28 @@
     const cell = 0.002, grid = new Map(), key = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
     items.forEach(c => { const la = Number(c.lat), lo = Number(c.lng); if (la > 34.8 && la < 35.5 && lo > 128.7 && lo < 129.5) { const k = key(la, lo); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c); } });
     const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
-    const st = { added: 0, filled: 0, skip: 0 };
+    const st = { added: 0, filled: 0, skip: 0, same: [] };
     list.forEach(([names, lat, lng, keys, gb]) => {
       const { title, labels } = busanNames(names);
       const alt = keys.map((k, i) => ({ u: busanPlayUrl(k), n: labels[i] }));
       const a = Math.floor(lat / cell), b = Math.floor(lng / cell);
       let near = null, nm = 1e9;
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((a + i) + ':' + (b + j)) || []).forEach(c => { const m = dist(lat, lng, Number(c.lat), Number(c.lng)); if (m < nm) { nm = m; near = c; } });
+      // 교통 카메라: 좌표가 조금 달라도(250m 안) 교차로 이름이 같으면 이미 있는 UTIC·ITS 카메라와 같은 것이다
+      // (예: 송정삼거리는 두 목록의 좌표가 50m 다르다). 부산 목록끼리는 (상)/(하)처럼 다른 카메라라 비교하지 않는다.
+      if (gb === '810') {
+        let same = null, sm = 250;
+        for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) (grid.get((a + i) + ':' + (b + j)) || []).forEach(c => {
+          if (String(c.id).startsWith('busan:')) return;
+          const m = dist(lat, lng, Number(c.lat), Number(c.lng));
+          if (m <= sm && uticCoreSame(c.name, title)) { sm = m; same = c; }
+        });
+        if (same) {
+          if (String(same.url || '').trim() || same.uticId) st.same.push(`${title}(${Math.round(sm)}m)`);
+          else { same.url = alt[0].u; if (alt.length > 1) same.busanAlt = alt; st.filled++; }
+          return;
+        }
+      }
       if (near && nm <= 40 && (String(near.url || '').trim() || near.uticId)) { st.skip++; return; }
       if (near && nm <= 60 && !String(near.url || '').trim() && !near.uticId) {
         near.url = alt[0].u; if (alt.length > 1) near.busanAlt = alt; st.filled++; return;
@@ -5380,7 +5395,7 @@
       const k = key(lat, lng); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(item);
       st.added++;
     });
-    console.log(`[부산] 새로 ${st.added}개 추가, 빈 카메라 ${st.filled}개 채움, 이미 있는 곳 ${st.skip}개 건너뜀`);
+    console.log(`[부산] 새로 ${st.added}개 추가, 빈 카메라 ${st.filled}개 채움, 이미 있는 곳 ${st.skip}개 건너뜀, 이름이 같아 합친 곳 ${st.same.length}개` + (st.same.length ? ': ' + st.same.join(' / ') : ''));
   }
   // 한 자리에 카메라가 여럿인 마커: 왼쪽 위 [1|2] 로 바꿔 본다
   // 키보드 숫자 1·2…로도 바꾼다(검색창 등 입력 중에는 무시)
