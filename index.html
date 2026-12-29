@@ -658,19 +658,18 @@
     transition:background .2s, border-color .2s;
   }
   .video-footer a:hover, .video-footer button.btn-refresh:hover{ background:rgba(255,255,255,.09); }
-  /* 영상 아래 줄: [시청자 수 ··· 컨트롤러·소리 스위치] / [버튼들을 같은 너비로].
-     YouTube 버튼이 없는 카메라(KBS·CCTV)는 [스위치 ··· 새 탭] 한 줄 */
-  .video-footer{ padding:12px 18px 10px; gap:10px 8px; justify-content:flex-start; }
+  /* 영상 아래 줄: 스위치는 어느 카메라든 첫 줄 왼쪽. 오른쪽에는 시청자 수(YouTube) 또는 새 탭(KBS·CCTV).
+     YouTube는 작은 버튼들을 다음 줄에 둔다 */
+  .video-footer{ padding:8px 18px 4px; gap:6px; justify-content:flex-start; }
   .video-footer .footer-actions{ display:contents; }
-  .video-footer .viewers-label{ margin-right:auto; font-size:12px; }
+  .video-footer .viewers-label{ order:1; margin-left:auto; font-size:12px; }
   .video-footer .viewers-label:empty{ display:none; }
-  .video-footer a, .video-footer button.btn-refresh{ padding:7px 14px; line-height:18px; text-align:center; box-sizing:border-box; }
-  .video-footer .btn-refresh{ margin-left:auto; }
-  .video-footer .btn-refresh[style*="none"] + a{ margin-left:auto; }
-  .video-footer:has(#openYtBtn:not([style*="none"]))::before{ content:""; order:1; flex:0 0 100%; height:0; margin-top:-16px; }
-  .video-footer:has(#openYtBtn:not([style*="none"])) :is(a, .btn-refresh){ order:2; flex:1 1 0; margin-left:0 !important; padding:8px 6px; }
-  .video-footer label.ctrl-label{ gap:7px; min-height:28px; }
-  .video-footer label.ctrl-label + label.ctrl-label{ margin-left:6px; }
+  .video-footer a, .video-footer button.btn-refresh{ padding:3px 11px; font-size:11px; line-height:18px; box-sizing:border-box; }
+  .video-footer #openTabBtn{ margin-left:auto; }
+  .video-footer:has(#openYtBtn:not([style*="none"]))::before{ content:""; order:2; flex:0 0 100%; height:0; margin-top:-6px; }
+  .video-footer:has(#openYtBtn:not([style*="none"])) :is(#openTabBtn, #openYtBtn, .btn-refresh){ order:3; margin-left:0; }
+  .video-footer label.ctrl-label{ gap:7px; min-height:26px; }
+  .video-footer #soundLabel{ margin-left:6px; }
   .video-footer label.ctrl-label input{
     appearance:none; -webkit-appearance:none; flex:none; position:relative; width:32px; height:19px; margin:0;
     border-radius:999px; background:rgba(255,255,255,.14); cursor:pointer; transition:background .2s;
