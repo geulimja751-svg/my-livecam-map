@@ -4993,6 +4993,8 @@
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
           if (liveUticId(c) && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
+          // 번호 없는 부산 카메라: 안전ON이 안 나오면 부산교통 영상으로 연다
+          if (c.uticDataItem?.busanIts && busanKeyOf(c.cctvurl)) { openCctv({ ...c, cctvurl: c.uticDataItem.busanIts }, marker); return; }
           // ITS 주소는 인증값이 만료됐을 수 있으니 최신 주소를 받아 한 번만 다시 시도
           if (ktictIdOf(c.cctvurl) && !c.__ktictRetried) {
             videoWrap.innerHTML = '<div class="video-state"><div class="spin"></div><div>영상 주소가 만료돼 새 주소를 받는 중…</div></div>';
@@ -5394,13 +5396,56 @@
     if (labels.every(l => /^(\d*|고정?\d*|인근)$/.test(l))) labels = clean.map((_, i) => `${i + 1}`);
     return { title, labels };
   }
+  /* 부산교통(its-stream…/cctv_N)과 부산 안전ON(N_이름)은 같은 카메라를 같은 번호로 내보낸다(2026-12-30에 126대 화면으로 확인).
+     안전ON이 화질이 훨씬 좋고(320×240 → 1920×1080) 여는 시간도 짧아 안전ON을 먼저 쓰고, 안 나오면 부산교통 영상으로 연다. */
+  const BUSAN_ON_BAD = n => n >= 600 || n === 201;   // 안전ON에서 영상이 안 나오는 번호
+  // 저장된 주소가 다른 카메라 것이던 곳: UTIC 번호 → [잘못 저장된 영상, 맞는 번호(0이면 번호로 조회)]
+  const BUSAN_WRONG = { L230181: ['cctv_58', 113], L230132: ['cctv_1010', 35], L230103: ['cctv_271', 44], L230008: ['cctv_704', 299], L230205: ['cctv_181', 0], L230251: ['cctv_34', 144],
+    L230143: ['cctv_217', 0], L230134: ['cctv_1012', 0], L230207: ['cctv_213', 79], L230137: ['cctv_1017', 122], L230204: ['2026-EC-03-007', 203], L230104: ['cctv_117', 41], L230233: ['cctv_408', 99],
+    L230142: ['cctv_63', 95], L230154: ['cctv_39', 0], L230155: ['cctv_138', 0], L230153: ['cctv_84', 0], L230206: ['cctv_625', 0], L230162: ['cctv_20', 21], L230345: ['cctv_78', 131], L230180: ['cctv_90', 75],
+    L230150: ['cctv_263', 130], L230262: ['2026-EC-04-465', 88], L230139: ['cctv_201', 0], L230215: ['2026-EC-03-003', 54], L230159: ['cctv_146', 22] };
+  function fixBusan(items, list) {
+    const RE = /its-stream\d*\.busan\.go\.kr[^/]*\/[^/]+\/([^/]+?)\.stream\//;
+    const dist = (a, b) => Math.hypot((a.lat - b.lat) * 111000, (a.lng - b.lng) * 90900);
+    const on = new Map();
+    list.forEach(([names, lat, lng, keys, gb]) => { const m = gb === '810' && /^(\d{3})_/.exec(names[0] || ''); if (m && !BUSAN_ON_BAD(+m[1])) on.set(+m[1], { no: +m[1], lat, lng, url: busanPlayUrl(keys[0]) }); });
+    const all = [...on.values()], used = new Set(), st = { hq: 0, fixed: [], merged: [] };
+    const bus = items.filter(c => RE.test(c.url || ''));
+    const bus0 = bus.map(c => ({ c, url: c.url, wrong: c.uticId && BUSAN_WRONG[c.uticId] && BUSAN_WRONG[c.uticId][0] === RE.exec(c.url)[1] }));
+    bus.forEach(c => {
+      const name = RE.exec(c.url)[1], w = c.uticId && BUSAN_WRONG[c.uticId], wrong = w && w[0] === name;
+      const n = +(/^cctv_(\d+)$/.exec(name) || [])[1] || 0;
+      let b = on.get(wrong ? w[1] : n) || null;
+      if (!c.uticId && ((b && dist(b, c) > 600) || (!b && bus0.some(o => o.c !== c && o.url === c.url && !o.wrong && dist(o.c, c) > 2000)))) {
+        // 번호가 없는데 주소가 먼 곳의 카메라 것: 200m 안에서 가장 가까운 안전ON 카메라로 바꾼다
+        b = all.filter(x => dist(x, c) <= 200).sort((x, y) => dist(x, c) - dist(y, c))[0] || null;
+        st.fixed.push(c.name); c.busanIts = ''; c.url = b ? b.url : '';
+      } else if (wrong) { st.fixed.push(c.name); c.busanIts = ''; c.url = b ? b.url : ''; }
+      else if (b) { c.busanIts = c.url; c.url = b.url; }
+      if (b) { used.add(b.no); st.hq++; }
+    });
+    // 같은 영상을 쓰는 마커는 하나만 남긴다(UTIC 번호가 있는 것 먼저). 번호 없는 카메라는 같은 이름의 번호 있는 카메라가 있으면 숨긴다.
+    const nk = c => uticNameKey(c.name).replace(/^부산/, ''), byUrl = new Map(), drop = new Set();
+    const ided = new Map(); items.forEach(c => { if (/^L23/.test(c.uticId || '')) ided.set(nk(c), c); });
+    bus.slice().sort((a, b) => (b.uticId ? 1 : 0) - (a.uticId ? 1 : 0)).forEach(c => {
+      const twin = !c.uticId && ided.get(nk(c));
+      if (twin && dist(twin, c) < 3000) { drop.add(c); st.merged.push(c.name); return; }
+      if (!c.url) return;
+      if (byUrl.has(c.url)) { drop.add(c); st.merged.push(c.name); } else byUrl.set(c.url, c);
+    });
+    if (drop.size) for (let i = items.length - 1; i >= 0; i--) if (drop.has(items[i])) items.splice(i, 1);
+    console.log(`[부산] 안전ON 고화질로 ${st.hq}대, 주소 바로잡음 ${st.fixed.length}대: ${st.fixed.join(' / ')} · 중복 합침 ${st.merged.length}대: ${st.merged.join(' / ')}`);
+    return used;
+  }
   function fillBusan(items, list) {
+    const used = fixBusan(items, list);
     if (!list.length) return;
     const cell = 0.002, grid = new Map(), key = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
     items.forEach(c => { const la = Number(c.lat), lo = Number(c.lng); if (la > 34.8 && la < 35.5 && lo > 128.7 && lo < 129.5) { const k = key(la, lo); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c); } });
     const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
     const st = { added: 0, filled: 0, skip: 0, same: [] };
     list.forEach(([names, lat, lng, keys, gb]) => {
+      if (gb === '810' && used.has(+(/^(\d{3})_/.exec(names[0] || '') || [])[1])) return;   // 이미 그 번호의 카메라가 지도에 있다
       const { title, labels } = busanNames(names);
       const alt = keys.map((k, i) => ({ u: busanPlayUrl(k), n: labels[i] }));
       const a = Math.floor(lat / cell), b = Math.floor(lng / cell);
@@ -7534,7 +7579,7 @@
 
   // 주소 뒤에 ?audit=1 을 붙여 열면 지역별 카메라 점검 화면을 띄운다
   if (new URLSearchParams(location.search).has('audit')) {
-    const el = document.createElement('script'); el.src = (new URLSearchParams(location.search).get('audit') === 'busan' ? 'busan-compare.js?' : 'audit.js?') + Date.now(); document.body.appendChild(el);
+    const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);
   }
 
   /* 휴대폰 카메라 패널: 손잡이를 위아래로 끌어 높이 조절, 아래로 끝까지 내리면 닫기 */
