@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.49';
+const VERSION = '3.50';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2630,30 +2630,6 @@ async function handleGoyangList(cors) {
   return new Response(JSON.stringify(list), { headers: h });
 }
 
-// 평택시 교통정보센터 CCTV 목록 → [[번호, 이름, 위도, 경도], …]. 영상은 CCTV{번호}0 (예: 1055 → CCTV10550).
-async function handlePyeongtaekList(cors) {
-  let list = memGet('PYEONGTAEK_LIST');
-  if (!list) {
-    const res = await fetchWithTimeout('https://its.pyeongtaek.go.kr/common/getCctvCtlr.do', {
-      method: 'POST',
-      headers: { 'User-Agent': UA, 'Referer': 'https://its.pyeongtaek.go.kr/traffic/cctv.do', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-    }, 15000);
-    const body = await res.json().catch(() => null);
-    list = [];
-    for (const c of Array.isArray(body) ? body : Object.values(body || {}).find(Array.isArray) || []) {
-      const n = Number(c.cctv_mngm_nmbr), lat = Number(c.y_crdn), lng = Number(c.x_crdn);
-      if (!(n >= 1000 && n <= 9999) || !(lat > 36.8 && lat < 37.3 && lng > 126.6 && lng < 127.3)) continue;
-      list.push([n, String(c.istl_lctn_nm || '').trim(), lat, lng, String(c.web_rtc_id || '').slice(0, 40)]);
-    }
-    if (list.length < 30) return json({ ok: false, error: 'pyeongtaek_list_empty', n: list.length, status: res.status }, 502, cors);
-    memSet('PYEONGTAEK_LIST', list, 6 * 3600);
-  }
-  const h = new Headers(cors);
-  h.set('Content-Type', 'application/json; charset=utf-8');
-  h.set('Cache-Control', 'public, max-age=21600');
-  return new Response(JSON.stringify(list), { headers: h });
-}
-
 // 부산 안전ON(safecity.busan.go.kr) 재난감시(800)·교통정보(810) CCTV.
 // 목록: [[이름들[], 위도, 경도, 영상키[], 구분], …]  (원본은 lat/lon 칸이 서로 바뀌어 있다)
 // 영상: /playlist/{키}/index.m3u8 은 누구에게나 200으로 열리지만 CORS 헤더가 없어, 서명된 /hls 중계로 넘긴다.
@@ -3147,28 +3123,6 @@ export default {
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
-      if (url.pathname === '/probe') {   // 임시: 평택 영상 번호 확인용
-        const pop = url.searchParams.get('pop'), pt = url.searchParams.get('pt');
-        if (url.searchParams.has('from')) {
-          const f = Number(url.searchParams.get('from')) || 1001;
-          const rows = await Promise.all(Array.from({ length: 40 }, async (_, i) => {
-            const r = await fetch(`https://its.pyeongtaek.go.kr/traffic/popupCctv.do?cctv_mngm_nmbr=${f + i}`, { headers: { 'User-Agent': UA, Referer: 'https://its.pyeongtaek.go.kr/traffic/cctv.do' } });
-            const t = await r.text(); return (f + i) + ' ' + ((t.match(/<title>[^<]*- (.*?) CCTV/) || [])[1] || '-') + ' ' + ((t.match(/8896\/(\w+)\//) || [])[1] || '-');
-          }));
-          return new Response(rows.join('\n'), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
-        }
-        if (/^\d{4}$/.test(pop || '')) {
-          const r = await fetch(`https://its.pyeongtaek.go.kr/traffic/popupCctv.do?cctv_mngm_nmbr=${pop}`, { headers: { 'User-Agent': UA, Referer: 'https://its.pyeongtaek.go.kr/traffic/cctv.do' } });
-          return new Response((await r.text()).split('\n').filter(l => /8896|m3u8|mp4|title|openVideo|CCTV1|<source|<video/i.test(l)).join('\n').slice(0, 4000), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
-        }
-        if (/^CCTV\d{5}$/.test(pt || '')) {
-          const t = `https://its1.pyeongtaek.go.kr:8896/${pt}/video1_stream.m3u8`;
-          if (url.searchParams.has('h')) { const r = await fetch(t, { headers: { 'User-Agent': UA, Origin: 'https://geulimja751-svg.github.io' } }); return new Response(r.status + '\n' + [...r.headers].map(x => x.join(': ')).join('\n') + '\n\n' + (await r.text()).slice(0, 1500), { headers: { 'content-type': 'text/plain; charset=utf-8' } }); }
-          const su = new URL('/hls', url.origin); su.searchParams.set('u', t); su.searchParams.set('s', await hmacHex(env.HLS_SECRET, t));
-          return handleHls(new Request(su.toString(), { headers: request.headers }), su, env, cors);
-        }
-      }
-      if (url.pathname === '/pyeongtaek/list.json') return await handlePyeongtaekList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
       const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);

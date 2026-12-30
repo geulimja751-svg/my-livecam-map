@@ -1,7 +1,0 @@
-<!doctype html><meta charset="utf-8"><title>번호 확인(임시)</title><style>body{margin:0;background:#000;color:#fff;font:12px sans-serif;display:grid;grid-template-columns:repeat(5,1fr);gap:2px}div{position:relative;overflow:hidden}video{width:100%;display:block}.s{height:92px}.s video{position:absolute;bottom:0}b{position:absolute;left:0;top:0;background:#c00;padding:1px 4px;z-index:2}</style><script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script><body><script>
-const q=new URLSearchParams(location.search),W='https://utic-cctv-proxy.soop-proxy.workers.dev';
-const ids=q.get('ids')?q.get('ids').split(','):Array.from({length:q.get('to')-q.get('from')+1},(_,i)=>+q.get('from')+i);
-ids.forEach((n,i)=>{const d=document.createElement('div');d.className=q.has('pt')?'':'s';d.innerHTML='<b>'+n+'</b><video muted playsinline></video>';document.body.append(d);const v=d.querySelector('video');
-const u=q.has('pt')?W+'/probe?pt=CCTV'+n:W+'/tcp-hls?u='+encodeURIComponent('http://211.34.147.236:2935/live/'+n+'s.stream/playlist.m3u8');
-setTimeout(()=>{const h=new Hls({maxBufferLength:2,maxMaxBufferLength:3});h.loadSource(u);h.attachMedia(v);h.on(Hls.Events.ERROR,(e,x)=>{if(x.fatal){d.firstChild.textContent=n+' X '+(x.response?.code||x.details);h.destroy()}});v.addEventListener('timeupdate',()=>{if(v.currentTime>0&&v.videoWidth){v.pause();h.stopLoad()}});v.play().catch(()=>{})},i*150)});
-</script>
