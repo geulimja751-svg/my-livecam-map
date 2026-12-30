@@ -1380,6 +1380,8 @@
   const STATUS_DOC   = db.collection('livecam').doc('status');
   const CAMS_DOC     = db.collection('livecam').doc('cameras');
 
+  const GOOGLE_DOC   = db.collection('livecam').doc('google_map');   // 구글 한글 지도 데모 키 { key, day, used }
+
   const MAPTILER_KEY = 'EhogGAwYASE0hk398mb8';
   const YOUTUBE_API_KEY = 'AIzaSyBbGHS7EXSuj1t9V187FIr1flIfDMec3xA';
   const VIEWERS_SS_KEY = 'livecam-viewers-v1';
@@ -2122,9 +2124,9 @@
     }
   };
   /* ===== 한글 지도 =====
-     1) 이 기기에 구글 키가 있으면 구글 한글 지도, 2) 없거나 막히면 벡터 지도의 이름표를 한글로 바꿔 쓰고,
+     1) 구글 데모 키가 저장돼 있으면 구글 한글 지도, 2) 없거나 막히면 벡터 지도의 이름표를 한글로 바꿔 쓰고,
      3) 벡터 지도를 못 그리는 기기면 OSM 그림 지도. */
-  const GOOGLE_KEY_STORE = 'livecam_google_map_key';     // 이 브라우저에만 저장(코드·DB에 올리지 않는다)
+  const GOOGLE_KEY_STORE = 'livecam_google_map_key';     // 파이어베이스에 저장하지 못했을 때만 이 브라우저에 둔다
   const GOOGLE_USE_STORE = 'livecam_google_map_use';
   const GOOGLE_DAILY_MAX = 90;                           // 데모 키 하루 100번보다 조금 적게
   const GOOGLE_MUTANT_JS = 'https://cdn.jsdelivr.net/npm/leaflet.gridlayer.googlemutant@0.15.0/dist/Leaflet.GoogleMutant.js';
@@ -2135,16 +2137,39 @@
     try { const u = JSON.parse(readStore(GOOGLE_USE_STORE) || '{}'); return u.d === googleDay() ? Number(u.n) || 0 : 0; } catch (_) { return 0; }
   }
   function addGoogleUse() {
-    try { localStorage.setItem(GOOGLE_USE_STORE, JSON.stringify({ d: googleDay(), n: googleUsed() + 1 })); } catch (_) {}
+    const d = googleDay();
+    try { localStorage.setItem(GOOGLE_USE_STORE, JSON.stringify({ d, n: googleUsed() + 1 })); } catch (_) {}
+    if (googleShared.key && !readStore(GOOGLE_KEY_STORE)) {   // 모든 기기의 사용 횟수를 함께 센다
+      const used = googleShared.day === d ? firebase.firestore.FieldValue.increment(1) : 1;
+      GOOGLE_DOC.set({ day: d, used }, { merge: true }).catch(() => {});
+    }
   }
-  const googleUsable = () => !googleBlocked && !!readStore(GOOGLE_KEY_STORE) && (!!googleLayer || googleUsed() < GOOGLE_DAILY_MAX);
+  let googleShared = {}, googleSharedLoad = null;
+  function loadGoogleShared() {
+    if (!googleSharedLoad) {
+      googleSharedLoad = Promise.race([
+        GOOGLE_DOC.get().then(x => (x.exists && x.data()) || {}),
+        new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), 5000))
+      ]).then(d => { googleShared = d; })
+        .catch(e => { googleSharedLoad = null; console.warn('[한글 지도] 저장된 키를 읽지 못함:', e.message); });
+    }
+    return googleSharedLoad;
+  }
+  const googleKey = () => readStore(GOOGLE_KEY_STORE) || String(googleShared.key || '');
+  const googleUsedAll = () => Math.max(googleUsed(), googleShared.day === googleDay() ? Number(googleShared.used) || 0 : 0);
+  async function googleUsable() {
+    if (googleBlocked) return false;
+    if (googleLayer) return true;
+    if (!readStore(GOOGLE_KEY_STORE)) await loadGoogleShared();
+    return !googleBlocked && !!googleKey() && googleUsedAll() < GOOGLE_DAILY_MAX;
+  }
   function ensureGoogle() {
     if (!googleLoad) {
       googleLoad = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('시간 초과')), 10000);
         window.__googleMapReady = () => { clearTimeout(timer); resolve(); };
         window.gm_authFailure = () => { clearTimeout(timer); reject(new Error('키 거절')); onGoogleFail('키 거절 또는 한도 초과'); };
-        const q = new URLSearchParams({ key: readStore(GOOGLE_KEY_STORE), language: 'ko', loading: 'async', callback: '__googleMapReady' });
+        const q = new URLSearchParams({ key: googleKey(), language: 'ko', loading: 'async', callback: '__googleMapReady' });
         const el = document.createElement('script');
         el.async = true;
         el.src = 'https://maps.googleapis.com/maps/api/js?' + q;
@@ -2213,7 +2238,7 @@
   }
   const createPlainLayer = () => L.tileLayer(styles.dark.url, { ...styles.dark.options, className: '' });
   async function createKoreanLayer() {
-    if (googleUsable()) {
+    if (await googleUsable()) {
       try { await ensureGoogle(); if (!googleBlocked) return getGoogleLayer(); }
       catch (e) { onGoogleFail(e.message); }
     }
@@ -2267,31 +2292,54 @@
     if (map.getZoom() > styles[name].mapMaxZoom) map.setZoom(styles[name].mapMaxZoom);
   }
 
-  // 구글 키 넣는 창: 주소 끝에 ?google 을 붙여 열 때만 나온다. 키는 이 브라우저에만 저장한다.
+  // 구글 키 넣는 창: 주소 끝에 ?google 을 붙여 열 때만 나온다. 키는 파이어베이스에 저장해 모든 기기에서 같이 쓴다.
   let googleKeyJustSaved = false;
-  function openGoogleKeyBox(msg) {
+  async function openGoogleKeyBox(msg) {
+    await loadGoogleShared();
     document.getElementById('googleKeyModal')?.remove();
-    const has = !!readStore(GOOGLE_KEY_STORE);
+    const has = !!googleKey(), localOnly = !!readStore(GOOGLE_KEY_STORE);
     const box = document.createElement('div');
     box.id = 'googleKeyModal';
     box.className = 'modal-overlay show';
     box.innerHTML = `<form class="modal-box"><h3>구글 한글 지도 키</h3>
       <div class="coord" style="font-family:inherit"></div>
-      <div class="field"><input type="text" name="livecam-map-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${has ? '저장된 키 있음 · 바꾸려면 새 키 입력' : '키 붙여넣기'}" aria-label="구글 지도 키" style="-webkit-text-security:disc"></div>
+      <div class="field"><input type="text" name="livecam-map-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${localOnly ? '이 기기에 있는 키 사용' : has ? '저장된 키 있음 · 바꾸려면 새 키 입력' : '키 붙여넣기'}" aria-label="구글 지도 키" style="-webkit-text-security:disc"></div>
       <div class="modal-actions"><button type="button" class="btn-cancel" data-a="close">닫기</button>${has ? '<button type="button" class="btn-cancel" data-a="del">키 지우기</button>' : ''}<button type="submit" class="btn-generate">저장</button></div></form>`;
     const note = box.querySelector('.coord'), input = box.querySelector('input');
-    note.textContent = msg || `이 브라우저에만 저장됩니다. 오늘 사용 ${googleUsed()}/${GOOGLE_DAILY_MAX}번`;
-    box.addEventListener('click', e => {
+    note.textContent = msg || (localOnly
+      ? '키가 이 기기에만 있어요. 저장을 누르면 모든 기기에서 쓸 수 있습니다. '
+      : '한 번 저장하면 모든 기기에서 쓰입니다. ') + `사이트 방문자도 볼 수 있으니 카드를 등록하지 않은 데모 키만 넣으세요. 오늘 사용 ${googleUsedAll()}/${GOOGLE_DAILY_MAX}번`;
+    const clearLocal = () => { try { localStorage.removeItem(GOOGLE_KEY_STORE); localStorage.removeItem(GOOGLE_USE_STORE); } catch (_) {} };
+    box.addEventListener('click', async e => {
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'close') box.remove();
-      if (a === 'del') { try { localStorage.removeItem(GOOGLE_KEY_STORE); localStorage.removeItem(GOOGLE_USE_STORE); } catch (_) {} location.replace(location.pathname); }
+      if (a === 'del') {
+        try { if (googleShared.key) await GOOGLE_DOC.delete(); }
+        catch (err) { note.textContent = '지우지 못했어요: ' + (err.code || err.message); return; }
+        clearLocal();
+        location.replace(location.pathname);
+      }
     });
-    box.querySelector('form').addEventListener('submit', e => {
+    box.querySelector('form').addEventListener('submit', async e => {
       e.preventDefault();
-      const key = input.value.trim();
+      const key = input.value.trim() || readStore(GOOGLE_KEY_STORE);
       if (!/^[\w.-]{20,200}$/.test(key)) { note.textContent = '키 모양이 맞지 않아요. 앞뒤가 잘리지 않았는지 확인해 주세요.'; return; }
-      try { localStorage.setItem(GOOGLE_KEY_STORE, key); sessionStorage.setItem('livecam_google_new', '1'); }
-      catch (_) { note.textContent = '이 브라우저에서는 저장이 막혀 있어요.'; return; }
+      const btn = box.querySelector('[type=submit]');
+      btn.disabled = true; btn.textContent = '저장 중…';
+      try {
+        await Promise.race([
+          GOOGLE_DOC.set({ key, day: googleDay(), used: 0 }),
+          new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), 8000))
+        ]);
+        clearLocal();
+      } catch (err) {
+        console.warn('[한글 지도] 파이어베이스 저장 실패:', err.code || err.message);
+        try { localStorage.setItem(GOOGLE_KEY_STORE, key); } catch (_) {}
+        btn.disabled = false; btn.textContent = '다시 저장';
+        note.textContent = `파이어베이스에 저장하지 못했어요(${err.code || err.message}). 우선 이 기기에만 저장했습니다.`;
+        return;
+      }
+      try { sessionStorage.setItem('livecam_google_new', '1'); } catch (_) {}
       location.replace(location.pathname);
     });
     document.body.appendChild(box);
