@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.40';
+const VERSION = '3.41';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1322,6 +1322,11 @@ async function resolveAll(env, cctvId, probeOrigin) {
     ['BUSAN_ITS', async () => stepBusan(env, info, cctvId)],
   ];
 
+  let unverified = null;
+  const keepUnverified = c => {
+    if (!unverified && /^https:\/\//i.test(c.url) && !c.url.includes('211.236.72.94')) unverified = c;
+  };
+
   for (const [name, run] of steps) {
     let cands = [];
 
@@ -1378,7 +1383,9 @@ async function resolveAll(env, cctvId, probeOrigin) {
             attempts,
           };
         }
+        if (p.status === 403 || p.status >= 520) keepUnverified(c);
       } catch (e) {
+        keepUnverified(c);
         attempts.push({
           step: name + ':probe',
           host: safeHost(c.url),
@@ -1386,6 +1393,21 @@ async function resolveAll(env, cctvId, probeOrigin) {
         });
       }
     }
+  }
+
+  // 워커(해외)에서만 막힌 것일 수 있는 시청 자체 주소(인증서 체인 누락 526, 해외 접속 시간 초과 등)는
+  // 브라우저가 직접 열어 보게 주소를 그대로 넘긴다.
+  if (unverified) {
+    return {
+      ok: true,
+      ...meta,
+      resolver: 'UNVERIFIED_DIRECT',
+      upstream: unverified.url,
+      https: true,
+      acao: null,
+      probeOrigin,
+      attempts,
+    };
   }
 
   const busy = attempts.some(a => a.busy);
@@ -1587,6 +1609,7 @@ async function handleStream(request, url, env, ctx, cors) {
     (
       rec.resolver === 'CLOUDFLARE_KV_DIRECT' ||
       rec.resolver === 'FLOOD_DIRECT' ||
+      rec.resolver === 'UNVERIFIED_DIRECT' ||
       corsOk
     );
 
