@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.44';
+const VERSION = '3.45';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2600,8 +2600,6 @@ async function handleBusanList(cors, why) {
     const body = await res.json().catch(() => null);
     list = []; BUSAN_DROPPED = [];
     for (const c of Array.isArray(body) ? body : []) {
-      // 안전ON 지도에 공개되는 재난감시(800)·교통(810)만 쓴다. 820은 놀이터·골목 생활방범용이라 공식 지도에도 나오지 않는다.
-      if (!/^8[01]0$/.test(String(c.gbcd || ''))) continue;
       let a = Number(c.lat), b = Number(c.lon);
       const lat = Math.min(a, b), lng = Math.max(a, b);
       if (!(lat > 34.8 && lat < 35.5 && lng > 128.7 && lng < 129.5)) { BUSAN_DROPPED.push([c.sensor_name, c.gbcd, '좌표', c.lat, c.lon]); continue; }
