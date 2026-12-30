@@ -4992,7 +4992,7 @@
           if (playSeq !== cctvPlaybackSequence) return;
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
-          if (c.uticId && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
+          if (liveUticId(c) && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
           // ITS 주소는 인증값이 만료됐을 수 있으니 최신 주소를 받아 한 번만 다시 시도
           if (ktictIdOf(c.cctvurl) && !c.__ktictRetried) {
             videoWrap.innerHTML = '<div class="video-state"><div class="spin"></div><div>영상 주소가 만료돼 새 주소를 받는 중…</div></div>';
