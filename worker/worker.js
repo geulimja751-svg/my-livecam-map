@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.42';
+const VERSION = '3.43';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2589,27 +2589,29 @@ async function handleGoyangList(cors) {
 // 목록: [[이름들[], 위도, 경도, 영상키[], 구분], …]  (원본은 lat/lon 칸이 서로 바뀌어 있다)
 // 영상: /playlist/{키}/index.m3u8 은 누구에게나 200으로 열리지만 CORS 헤더가 없어, 서명된 /hls 중계로 넘긴다.
 const BUSAN_BASE = 'https://safecity.busan.go.kr';
-const BUSAN_KEY_RE = /^[A-Za-z0-9+/]{16,200}={0,2}$/;
-async function handleBusanList(cors) {
+const BUSAN_KEY_RE = /^[A-Za-z0-9+/]{16,512}={0,2}$/;
+let BUSAN_DROPPED = [];   // 목록에서 빠진 카메라와 이유(점검용)
+async function handleBusanList(cors, why) {
   let list = memGet('BUSAN_LIST');
   if (!list) {
     const res = await fetchWithTimeout(`${BUSAN_BASE}/iots/vmap/sensor_cctv2.do`, {
       headers: { 'User-Agent': UA, 'Accept': 'application/json' },
     }, 15000);
     const body = await res.json().catch(() => null);
-    list = [];
+    list = []; BUSAN_DROPPED = [];
     for (const c of Array.isArray(body) ? body : []) {
       let a = Number(c.lat), b = Number(c.lon);
       const lat = Math.min(a, b), lng = Math.max(a, b);
-      if (!(lat > 34.8 && lat < 35.5 && lng > 128.7 && lng < 129.5)) continue;
+      if (!(lat > 34.8 && lat < 35.5 && lng > 128.7 && lng < 129.5)) { BUSAN_DROPPED.push([c.sensor_name, c.gbcd, '좌표', c.lat, c.lon]); continue; }
       const keys = String(c.cctv || '').replace(/\s+/g, '').split(',').filter(k => BUSAN_KEY_RE.test(k));
-      if (!keys.length) continue;
+      if (!keys.length) { BUSAN_DROPPED.push([c.sensor_name, c.gbcd, c.cctv ? '영상 주소 형식' : '영상 주소 없음', lat, lng, String(c.cctv || '').length]); continue; }
       const names = String(c.sensor_name || '').split(',').map(x => x.trim());
       list.push([names.slice(0, keys.length), lat, lng, keys, String(c.gbcd || '')]);
     }
     if (list.length < 50) return json({ ok: false, error: 'busan_list_empty', n: list.length }, 502, cors);
     memSet('BUSAN_LIST', list, 6 * 3600);
   }
+  if (why) return json({ ok: true, count: list.reduce((o, x) => { o[x[4]] = (o[x[4]] || 0) + 1; return o; }, {}), dropped: BUSAN_DROPPED }, 200, cors);
   const h = new Headers(cors);
   h.set('Content-Type', 'application/json; charset=utf-8');
   h.set('Cache-Control', 'public, max-age=21600');
@@ -3034,7 +3036,7 @@ export default {
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
-      if (url.pathname === '/busan/list.json') return await handleBusanList(cors);
+      if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
 
       if (url.pathname === '/tcp-hls') {
