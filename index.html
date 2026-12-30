@@ -5378,7 +5378,7 @@
   }
   const loadGgList = () => loadCachedList('gg-cctv-list-v1', '/gg/list.json', 100, '경기도');
   const loadGoyangList = () => loadCachedList('goyang-cctv-list-v1', '/goyang/list.json', 50, '고양시');
-  const loadBusanList = async () => (await loadCachedList('busan-cctv-list-v2', '/busan/list.json', 50, '부산')).filter(x => x[4] === '800' || x[4] === '810');   // 안전ON 지도에 공개되는 재난감시·교통만
+  const loadBusanList = () => loadCachedList('busan-cctv-list-v3', '/busan/list.json', 50, '부산');
   /* 부산 안전ON 카메라: 이미 지도에 있는 곳(40m 안에 주소나 UTIC 번호가 있는 카메라)은 건너뛰고,
      주소가 빈 카메라는 채우고, 나머지는 새로 넣는다. 한 자리에 두 대면 마커 하나에 [1|2] 선택기를 단다. */
   const busanPlayUrl = k => `${KBS_AUTO_WORKER_ORIGIN}/busan/play.m3u8?k=${encodeURIComponent(k)}`;
