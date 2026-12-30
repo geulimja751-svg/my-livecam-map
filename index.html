@@ -4040,7 +4040,8 @@
         + (prep ? ` · ${prep.label} ${sec(prep.ms)}` : '')
         + (steps ? ` — 워커: ${steps}` : '')
         + (out.manifest ? ` · 목록 도착 ${sec(out.manifest)}` : '')
-        + (out.frag ? ` · 첫 조각 ${sec(out.frag)}${out.kb ? ` (${out.kb}KB${out.dur ? `, ${out.dur.toFixed(1)}초 분량` : ''})` : ''}` : '');
+        + (out.frag ? ` · 첫 조각 ${sec(out.frag)}${out.kb ? ` (${out.kb}KB${out.dur ? `, ${out.dur.toFixed(1)}초 분량` : ''})` : ''}` : '')
+        + (hlsProgressiveOk() ? '' : ' · 받으면서 재생 꺼짐');
       console.log('[영상 속도]', (video.__openName ? video.__openName + ' — ' : '') + text);
       const src = document.getElementById('panelSrc');   // 휴대폰에는 콘솔이 없으므로 패널 맨 아래 source 줄에도 적는다
       if (src && video.isConnected && !/ 열기 [\d.]+초/.test(src.textContent)) src.textContent += ' · ' + text;
@@ -4239,7 +4240,7 @@
 
   /* 받으면서 바로 틀기: 10초짜리 영상 조각을 끝까지 받지 않아도, 앞부분만 들어오면 첫 화면을 띄운다(hls.js progressive).
      이 기기에서 문제가 생기면 곧바로 예전 방식(조각을 다 받은 뒤 재생)으로 다시 열고 3일 동안 예전 방식을 쓴다. */
-  const HLS_PROG_OFF_KEY = 'hls-progressive-off-v1';
+  const HLS_PROG_OFF_KEY = 'hls-progressive-off-v2';
   function hlsProgressiveOk() {
     try { return Date.now() - Number(localStorage.getItem(HLS_PROG_OFF_KEY) || 0) > 3 * 864e5; } catch (_) { return true; }
   }
