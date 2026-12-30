@@ -4110,6 +4110,10 @@
         (host === '61.85.173.230' && u.pathname.match(/^\/hls-server\/ITS-\d{1,5}\.stream/i)));
       if (city) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:1935${city[0]}/playlist.m3u8`)}`;
 
+      // 수원시(2935 포트)
+      const suwon = host === '211.34.147.236' && u.port === '2935' && u.pathname.match(/^\/live\/\d{1,4}s?\.stream/i);
+      if (suwon) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:2935${suwon[0]}/playlist.m3u8`)}`;
+
       return '';
     } catch (_) {
       return '';
@@ -4619,6 +4623,16 @@
           return;
         }
 
+        // 평택시: 공식 페이지처럼 브라우저 자체 재생으로 한 번 더 연다(hls.js가 교차 출처로 막히는 경우)
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && /^manifest/i.test(data.details || '')
+            && primaryUrl.startsWith('https://its1.pyeongtaek.go.kr:8896/') && video.canPlayType('application/vnd.apple.mpegurl')) {
+          destroyHls(hls);
+          video.addEventListener('loadedmetadata', onReady, { once: true });
+          video.addEventListener('error', () => { if (isCurrentSafe()) onFailure('영상 서버에 연결하지 못했어요'); }, { once: true });
+          video.src = primaryUrl;
+          video.load();
+          return;
+        }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           // 0) 401·403·404·410은 다시 시도해도 같은 결과(주소 만료·삭제) → 바로 실패로 넘겨 주소 갱신 등을 하게 한다.
           //    (예전에는 startLoad() 재시도가 목록 요청을 다시 보내지 않아 '연결 중'에서 멈춰 있었다)
@@ -5709,6 +5723,49 @@
     });
     console.log(`[익산시] ${n}개 연결`);
   }
+  /* 평택시 교통정보센터(its.pyeongtaek.go.kr) 공식 목록·팝업에서 2026-12-31에 74곳 모두 확인: [번호, 이름, 위도, 경도].
+     영상은 CCTV{번호}0, 1066번부터는 번호가 2씩 밀린다. UTIC 목록은 좌표가 이름과 어긋나 있어 시 좌표로 바로잡는다.
+     해외·워커에서는 접속이 막혀 브라우저에서 직접 재생한다. */
+  const PT_CAMS = [[1050,"갈평11길앞사거리",37.066111,127.044722],[1051,"갈평2로사거리",37.060833,127.046944],[1008,"경기도립도서관사거리",37.095125,127.063583],[1065,"고덕IC앞사거리",37.0275,127.040833],[1058,"고덕국제화계획지구사거리",37.051891,127.047295],[1040,"고덕산업단지1",37.026981,127.053217],[1041,"고덕산업단지2",37.037584,127.04899],[1064,"고덕성당사거리",37.034722,127.040833],[1062,"고덕여염13길앞사거리",37.041389,127.045555],[1056,"국립농산물품질관리원사거리",37.058889,127.046667],[1057,"국민건강보험공단사거리",37.055265,127.043923],[1027,"국민은행청북지점",37.018895,126.914964],[1001,"군문교삼거리",36.985476,127.080926],[1036,"굿모닝병원사거리",36.991073,127.12153],[1014,"궁안교",37.017472,127.018558],[1054,"근린공원사거리",37.058889,127.036111],[1019,"금곡삼거리",36.996522,126.9388],[1017,"기산교차로",36.950344,126.912408],[1069,"남산삼거리",36.950666,127.055565],[1010,"내기리삼거리",36.982292,126.880869],[1053,"댕단산사거리",37.054167,127.025],[1049,"동우빌딩사거리",36.983016,126.929002],[1078,"드림테크산단",37.051604,126.983393],[1055,"르플로랑아파트사거리",37.058888,127.043875],[1002,"리더스타워사거리",36.992046,127.125709],[1037,"마산사거리",37.091661,127.089937],[1024,"만호사거리",36.961344,126.854205],[1047,"배다리공원사거리",36.998656,127.116795],[1025,"배수펌프장사거리",36.984199,126.857051],[1003,"법원사거리",37.00354,127.088114],[1038,"비전사거리",36.998773,127.111532],[1005,"비전지하차도",36.988011,127.116125],[1023,"서평택IC사거리",36.989144,126.862878],[1042,"선거관리위원회",37.052067,127.055745],[1004,"송탄IC삼거리",37.043023,127.109154],[1043,"송탄터미널",37.079195,127.057953],[1032,"송화삼거리",36.952274,127.052931],[1048,"수원지방법원평택지원",37.009648,127.098272],[1060,"시립파밀리에어린이집사거리",37.048333,127.046667],[1076,"신궁교차로",36.97859,127.07727],[1059,"신협고덕지점사거리",37.048333,127.043889],[1052,"안재홍선생생가앞사거리",37.055,127.020278],[1031,"안정리사거리",36.96425,127.053553],[1013,"안중사거리",36.99035,126.938497],[1012,"안중오거리",36.989461,126.932883],[1026,"안중파출소앞사거리",36.984565,126.920758],[1061,"어울림스퀘어아파트사거리",37.044829,127.043895],[1063,"에이스에스타워삼거리",37.044167,127.056944],[1028,"오성산단사거리",37.023333,126.943188],[1044,"오수중계펌프장사거리",36.97712,126.84143],[1020,"용성3리",37.014453,126.946272],[1071,"원정2리사거리",36.996054,126.846307],[1045,"원정변전소사거리",36.992632,126.839296],[1072,"원정삼거리",37.009597,126.817356],[1046,"이곡사거리",37.005052,127.104215],[1018,"인광육교",36.923003,126.913161],[1070,"지제교차로",37.017971,127.051141],[1021,"청북교차로",37.049033,126.9311],[1029,"청원로삼거리",37.039759,126.942686],[1077,"추팔공업단지사거리",36.96365,127.068748],[1039,"칠괴산단사거리",37.033835,127.09855],[1033,"통복사거리",36.998248,127.080648],[1074,"팽성IC",36.957331,126.986749],[1030,"팽성북로",36.972509,127.040544],[1034,"평택경찰서오거리",36.994281,127.09032],[1073,"평택대교",36.963334,126.973379],[1075,"평택만호사거리",36.961913,126.855243],[1066,"포승지구 01",36.953833,126.861831],[1067,"포승지구 02",36.948922,126.867173],[1068,"포승지구 03",36.956844,126.866918],[1006,"한신주유소삼거리",37.011619,127.072411],[1035,"합정초교삼거리",36.988437,127.098087],[1016,"현덕교차로",36.917933,126.910811],[1011,"현화교차로",36.99075,126.912497]];
+  const ptKey = t => { const w = String(t || '').trim().split(/\s+/); while (w.length > 1 && /^(경기도?|평택시?)$/.test(w[0])) w.shift(); return w.join('').toLowerCase(); };
+  const PT_BY_NAME = new Map(PT_CAMS.map(p => [ptKey(p[1]), p]));
+  const inPyeongtaek = (la, lo) => la > 36.88 && la < 37.15 && lo > 126.75 && lo < 127.18;
+  const ptOf = (name, la, lo) => inPyeongtaek(Number(la), Number(lo)) && PT_BY_NAME.get(ptKey(name)) || null;
+  // 사용자가 직접 옮긴 카메라와 주소가 있는 카메라는 건드리지 않는다
+  function fixPyeongtaekPlaces(items, open) {
+    items.forEach(c => {
+      if (String(c.url || '').trim() || Number(c.lat) !== Number(c.originalLat) || Number(c.lng) !== Number(c.originalLng)) return;
+      const p = ptOf(c.name, c.lat, c.lng);
+      if (p) { c.lat = c.originalLat = p[2]; c.lng = c.originalLng = p[3]; }
+    });
+    return open.map(o => { const p = /^E34/.test(o[0]) && ptOf(o[1], o[2], o[3]); return p ? [o[0], o[1], p[2], p[3]] : o; });
+  }
+  function fillPyeongtaekUrls(items) {
+    let n = 0;
+    items.forEach(c => {
+      const p = !String(c.url || '').trim() && !liveUticId(c) && ptOf(c.name, c.lat, c.lng);
+      if (!p) return;
+      c.url = `https://its1.pyeongtaek.go.kr:8896/CCTV${(p[0] < 1066 ? p[0] : p[0] + 2) * 10}/index.m3u8`;
+      n++;
+    });
+    console.log(`[평택시] ${n}개 연결`);
+  }
+  /* 수원시(http라 워커 /tcp-hls 경유): 영상에 찍힌 교차로 이름으로 2026-12-31에 확인. 경기도 목록에서 못 찾은 카메라만 채운다. */
+  const SUWON_STREAMS = { 'CJ연구소': 61, '광교중앙역삼거리': 62, '산의초교사거리': 63, '신대저수지': 64, '호반마을삼거리': 65, '센트럴파크로사거리': 66, '광교중앙로사거리': 67, '가람마을사거리': 68,
+    '이의중삼거리': 69, '경찰청고개': 70, '에콘힐사거리': 71, '오목천교사거리': 72, '호매실홈플러스사거리': 73, '두암골사거리': 74, '학술림삼거리': 75, '칠보산학술림앞': 75, '호매실도서관사거리': 76,
+    '호매실지하차도사거리': 77, '호매실지하차도위사거리': 77, '호매실사거리': 78, '능골사거리': 79, '큰우물사거리': 80, '세삼사거리': 81, '구운오거리': 82, '평동사거리': 83, '매교역사거리': 84,
+    '안죽골삼거리': 85, '박지성삼거리': 86, '산드레미사거리': 87, '서천사거리': 88, '고등동사거리': 89, '천천초교사거리': 90, '가온마을305동사거리': 91, '산업단지교차로6': 92, '삼성디지털시티사거리': 94, '교육원삼거리': 95 };
+  function fillSuwonUrls(items) {
+    let n = 0;
+    items.forEach(c => {
+      if (String(c.url || '').trim() || liveUticId(c) || !(c.lat > 37.2 && c.lat < 37.35 && c.lng > 126.92 && c.lng < 127.1)) return;
+      const k = String(c.name || '').trim().replace(/^(경기도?\s+)?(수원시?\s+)?/, '').replace(/\s+/g, '');
+      if (!Object.hasOwn(SUWON_STREAMS, k)) return;
+      c.url = `http://211.34.147.236:2935/live/${SUWON_STREAMS[k]}s.stream/playlist.m3u8`;
+      n++;
+    });
+    console.log(`[수원시] ${n}개 연결`);
+  }
   /* 아산시 교통정보센터: 2026-12-31에 화면에 찍힌 이름으로 확인. UTIC 번호 → 영상 번호. 없는 번호는 영상이 꺼져 있던 곳. */
   const ASAN_STREAMS = { 1: 19, 2: 49, 3: 13, 4: 31, 6: 17, 8: 12, 9: 38, 10: 39, 11: 34, 12: 10, 14: 20, 15: 30, 16: 14, 17: 32, 18: 37, 20: 36, 21: 27, 22: 15, 23: 24, 25: 28,
     26: 11, 28: 16, 30: 23, 31: 25, 32: 21, 33: 22, 34: 5, 35: 35, 36: 29, 37: 4, 38: 18, 40: 26, 41: 33 };
@@ -6202,7 +6259,7 @@
     // 2) 이름은 달라도 30m 안에 있는 것(이름이 맞는 카메라가 먼저 가져간 뒤에 본다)
     byPlace.forEach(c => { const hit = around(c).find(({ g, m }) => m <= 30 && !used.has(g[0])); if (hit) put(c, hit.g); else pend.push(c); });
     // 3) 남은 것: 지역명·괄호·동측/접근로/주변·번호를 뗀 핵심 이름이 같으면 2km 안에서 한 번 더 찾는다. 잘 맞는 짝부터 정한다.
-    //    다른 카메라가 이미 쓰는 영상은, 이름이 똑같은 같은 장소(400m)일 때만 함께 쓴다(엉뚱한 곳의 영상이 붙지 않게).
+    //    다른 카메라가 이미 쓰는 영상은, 이름이 똑같은 같은 장소(1.2km)일 때만 함께 쓴다(엉뚱한 곳의 영상이 붙지 않게).
     const cores = list.map(g => listCore(g[1]));
     const plain = t => { const w = String(t || '').trim().split(/\s+/); while (w.length > 1 && LIST_CITY.test(w[0])) w.shift(); return uticNameKey(w.join('')); };
     const kind = t => (String(t || '').replace(/\([^)]*\)/g, '').match(/(사|삼|오)거리/) || [])[1] || '';
@@ -6222,7 +6279,7 @@
     pairs.sort((x, y) => y.score - x.score);
     const done = new Set();
     pairs.forEach(p => { if (!done.has(p.c) && !used.has(p.g[0])) { put(p.c, p.g); done.add(p.c); } });
-    pairs.forEach(p => { if (!done.has(p.c) && p.same && p.m <= 400) { put(p.c, p.g); done.add(p.c); } });
+    pairs.forEach(p => { if (!done.has(p.c) && p.same && p.m <= 1200) { put(p.c, p.g); done.add(p.c); } });
     pend.forEach(c => { if (!done.has(c) && leftRe.test(c.name || '')) left.push(c.name); });
     console.log(`[${tag}] ${n}개 연결` + (leftRe.source === '$^' ? '' : `, 못 맞춘 카메라 ${left.length}개` + (left.length ? ': ' + left.slice(0, 30).join(' / ') : '')));
   }
@@ -6408,14 +6465,16 @@
         });
       });
       const openList = await openListP;
-      const merged = mergeUticOpenList(itemsAll, Array.isArray(openList) ? openList : []);
+      const merged = mergeUticOpenList(itemsAll, fixPyeongtaekPlaces(itemsAll, Array.isArray(openList) ? openList : []));
       uticData = merged.items;
       fillYangsanUrls(uticData);
       fillIksanUrls(uticData);
       fillAsanWonjuUrls(uticData);
       fillJeonjuUrls(uticData);
+      fillPyeongtaekUrls(uticData);
       fillGoyangUrls(uticData, await goyangListP);   // 고양시 자체 영상이 먼저(토큰 없이 바로 재생)
       fillGgUrls(uticData, await ggListP);
+      fillSuwonUrls(uticData);
       fillBusan(uticData, await busanListP);
       fillBusanSmart(uticData, await smartListP);
       console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
