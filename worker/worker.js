@@ -109,12 +109,15 @@ const TCP_HLS_CITY = {
   '211.34.248.240': /^\/live\/T\d{1,4}\.stream(?:_\d{3,4}p)?\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i, // 원주
   '59.27.229.206': /^\/live\/CCTV_\d{1,4}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,       // 아산
   '61.85.173.230': /^\/hls-server\/ITS-\d{1,5}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,  // 익산
+  '211.34.147.236': /^\/live\/\d{1,4}s?\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,        // 수원(2935 포트)
 };
+const TCP_HLS_PORT = { '211.34.147.236': '2935' };   // 나머지는 모두 1935
+const tcpHlsPort = host => TCP_HLS_PORT[host] || '1935';
 function validateGenericTcpHlsUrl(raw) {
   try {
     const u = new URL(raw);
     return u.protocol === 'http:' &&
-      u.port === '1935' &&
+      u.port === tcpHlsPort(u.hostname) &&
       // 시 교통정보센터마다 영상 이름 형식이 다르다(사용자가 각 시 공식 페이지에서 찾은 주소)
       (TCP_HLS_CITY[u.hostname] ? TCP_HLS_CITY[u.hostname].test(u.pathname) :
       TCP_HLS_HOSTS.has(u.hostname) &&
@@ -384,7 +387,7 @@ function isSpecialTcpUpstream(target) {
     const u = new URL(target);
     return u.protocol === 'http:' &&
       /^\d{1,3}(?:\.\d{1,3}){3}$/.test(u.hostname) &&
-      u.port === '1935' &&
+      u.port === tcpHlsPort(u.hostname) &&
       isSafeUpstream(target);
   } catch {
     return false;
@@ -582,7 +585,7 @@ async function fetchSpecialTcpHttp(target, init = {}) {
   }
 
   const socket = connect(
-    { hostname: u.hostname, port: 1935 },
+    { hostname: u.hostname, port: Number(u.port) || 1935 },
     { secureTransport: 'off', allowHalfOpen: true }
   );
 
@@ -2627,6 +2630,30 @@ async function handleGoyangList(cors) {
   return new Response(JSON.stringify(list), { headers: h });
 }
 
+// 평택시 교통정보센터 CCTV 목록 → [[번호, 이름, 위도, 경도], …]. 영상은 CCTV{번호}0 (예: 1055 → CCTV10550).
+async function handlePyeongtaekList(cors) {
+  let list = memGet('PYEONGTAEK_LIST');
+  if (!list) {
+    const res = await fetchWithTimeout('https://its.pyeongtaek.go.kr/common/getCctvCtlr.do', {
+      method: 'POST',
+      headers: { 'User-Agent': UA, 'Referer': 'https://its.pyeongtaek.go.kr/traffic/cctv.do', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    }, 15000);
+    const body = await res.json().catch(() => null);
+    list = [];
+    for (const c of Array.isArray(body) ? body : Object.values(body || {}).find(Array.isArray) || []) {
+      const n = Number(c.cctv_mngm_nmbr), lat = Number(c.y_crdn), lng = Number(c.x_crdn);
+      if (!(n >= 1000 && n <= 9999) || !(lat > 36.8 && lat < 37.3 && lng > 126.6 && lng < 127.3)) continue;
+      list.push([n, String(c.istl_lctn_nm || '').trim(), lat, lng, String(c.web_rtc_id || '').slice(0, 40)]);
+    }
+    if (list.length < 30) return json({ ok: false, error: 'pyeongtaek_list_empty', n: list.length, status: res.status }, 502, cors);
+    memSet('PYEONGTAEK_LIST', list, 6 * 3600);
+  }
+  const h = new Headers(cors);
+  h.set('Content-Type', 'application/json; charset=utf-8');
+  h.set('Cache-Control', 'public, max-age=21600');
+  return new Response(JSON.stringify(list), { headers: h });
+}
+
 // 부산 안전ON(safecity.busan.go.kr) 재난감시(800)·교통정보(810) CCTV.
 // 목록: [[이름들[], 위도, 경도, 영상키[], 구분], …]  (원본은 lat/lon 칸이 서로 바뀌어 있다)
 // 영상: /playlist/{키}/index.m3u8 은 누구에게나 200으로 열리지만 CORS 헤더가 없어, 서명된 /hls 중계로 넘긴다.
@@ -3119,16 +3146,8 @@ export default {
       const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
-      if (url.pathname === '/probe') {   // 임시: 평택·수원 교통정보센터 공개 페이지 확인용
-        const T = b => new Response(b, { headers: { 'content-type': 'text/plain; charset=utf-8' } });
-        const h = url.searchParams.get('h'), p = url.searchParams.get('p') || '/';
-        if (h === 'gg') { const l = await (await handleGgList(cors)).json(); return T(l.filter(x => x[0] === 6723 || (Math.abs(x[2] - 37.35) < .03 && Math.abs(x[3] - 127.21) < .03) || (Math.abs(x[2] - 37.2654) < .006 && Math.abs(x[3] - 127.0158) < .008)).map(x => x.join(' ')).join('\n')); }
-        if (!['its.pyeongtaek.go.kr', 'its.suwon.go.kr'].includes(h) || !/^\/[\w\/.\-]*$/.test(p)) return T('no');
-        const r = await fetch(`https://${h}${p}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
-        const t = await r.text(), re = /cctv|<script[^>]+src|m3u8|\.json/i;
-        return T(r.status + ' ' + t.length + '\n' + (url.searchParams.has('all') ? t.slice(0, 30000) : t.split('\n').map(x => x.trim()).filter(x => re.test(x)).map(x => x.slice(0, 260)).join('\n').slice(0, 14000)));
-      }
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
+      if (url.pathname === '/pyeongtaek/list.json') return await handlePyeongtaekList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
       const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);
