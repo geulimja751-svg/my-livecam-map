@@ -5443,7 +5443,7 @@
     const cell = 0.002, grid = new Map(), key = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
     items.forEach(c => { const la = Number(c.lat), lo = Number(c.lng); if (la > 34.8 && la < 35.5 && lo > 128.7 && lo < 129.5) { const k = key(la, lo); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c); } });
     const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
-    const st = { added: 0, filled: 0, skip: 0, same: [] };
+    const st = { added: 0, filled: 0, skip: 0, same: [], left: [] };
     list.forEach(([names, lat, lng, keys, gb]) => {
       if (gb === '810' && used.has(+(/^(\d{3})_/.exec(names[0] || '') || [])[1])) return;   // 이미 그 번호의 카메라가 지도에 있다
       const { title, labels } = busanNames(names);
@@ -5461,13 +5461,19 @@
           if (m <= sm && uticCoreSame(c.name, title)) { sm = m; same = c; }
         });
         if (same) {
-          if (String(same.url || '').trim() || same.uticId) st.same.push(`${title}(${Math.round(sm)}m)`);
-          else { same.url = alt[0].u; if (alt.length > 1) same.busanAlt = alt; st.filled++; }
+          const u = String(same.url || '').trim();
+          if (!u || /its-stream/.test(u)) { if (u) same.busanIts = u; same.url = alt[0].u; if (alt.length > 1) same.busanAlt = alt; st.filled++; }
+          else { st.same.push(`${title}(${Math.round(sm)}m)`); st.left.push(`${title} = ${same.name}(이름 같음, ${Math.round(sm)}m)`); }
           return;
         }
       }
-      if (near && nm <= 40 && (String(near.url || '').trim() || near.uticId)) { st.skip++; return; }
-      if (near && nm <= 60 && !String(near.url || '').trim() && !near.uticId) {
+      // 40m 안에 카메라가 있어도 재난감시나 번호가 다른 교통 카메라는 다른 카메라다. 주소를 번호로 조회하던 카메라만 안전ON 영상으로 채우고, ITS 등 다른 기관 교통 카메라와 겹칠 때만 건너뛴다.
+      const nearBusan = near && (/busan/.test(near.url || '') || near.busanKind);
+      if (gb === '810' && near && nm <= 40 && !nearBusan) {
+        if (near.uticId && !String(near.url || '').trim()) { near.url = alt[0].u; if (alt.length > 1) near.busanAlt = alt; st.filled++; return; }
+        if (String(near.url || '').trim()) { st.skip++; st.left.push(`${title} ↔ ${near.name}(${Math.round(nm)}m)`); return; }
+      }
+      if (gb === '810' && near && nm <= 60 && !String(near.url || '').trim() && !near.uticId) {
         near.url = alt[0].u; if (alt.length > 1) near.busanAlt = alt; st.filled++; return;
       }
       const id = 'busan:' + keys[0].slice(-24);
@@ -5477,6 +5483,7 @@
       const k = key(lat, lng); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(item);
       st.added++;
     });
+    window.__busanLeft = st.left;
     console.log(`[부산] 새로 ${st.added}개 추가, 빈 카메라 ${st.filled}개 채움, 이미 있는 곳 ${st.skip}개 건너뜀, 이름이 같아 합친 곳 ${st.same.length}개` + (st.same.length ? ': ' + st.same.join(' / ') : ''));
   }
   // 한 자리에 카메라가 여럿인 마커: 왼쪽 위 [1|2] 로 바꿔 본다
