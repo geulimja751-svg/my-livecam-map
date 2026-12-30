@@ -2198,7 +2198,7 @@
     if (googleLayers[currentStyle] && tileLayer === googleLayers[currentStyle]) switchStyle(currentStyle, true);
   }
   // 한 번 만든 구글 지도는 계속 다시 써서 사용량을 늘리지 않는다.
-  // 어두운 배경, 장소 그림표(마크)는 모두 끄고 글자는 한 가지 회색 계열로만 보여 준다
+  // 어두운 배경. 음식점·박물관·역 같은 작은 그림표는 색을 낮춰 보여 주고, 도로 번호판 등 나머지 그림은 끈다
   const GOOGLE_CALM = [
     { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
     { elementType: 'geometry', stylers: [{ color: '#1b212b' }] },
@@ -2208,6 +2208,8 @@
     { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#e3e9f0' }] },
     { featureType: 'landscape.man_made', elementType: 'geometry', stylers: [{ color: '#202834' }] },
     { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#202834' }] },
+    { featureType: 'poi', elementType: 'labels.icon', stylers: [{ visibility: 'on' }, { saturation: -45 }, { lightness: -15 }] },
+    { featureType: 'transit', elementType: 'labels.icon', stylers: [{ visibility: 'on' }, { saturation: -45 }, { lightness: -15 }] },
     { featureType: 'poi', elementType: 'labels.text.fill', stylers: [{ color: '#7d8998' }] },
     { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#1c2b27' }] },
     { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#333d4b' }] },
@@ -2245,8 +2247,8 @@
     (st.layers || []).forEach(l => {
       if (l.type === 'symbol' && l.layout && /name/.test(JSON.stringify(l.layout['text-field'] || ''))) {
         l.layout['text-field'] = ['coalesce', ['get', 'name:ko'], ['get', 'name']];
-        // 장소 그림표는 빼고 글자만 차분하게, 지명은 어두운 지도에서 묻히지 않게
-        if (l['source-layer'] === 'poi') { delete l.layout['icon-image']; l.paint = { ...l.paint, 'text-color': '#7d8998' }; }
+        // 장소 그림표와 글자는 차분하게, 지명은 어두운 지도에서 묻히지 않게
+        if (l['source-layer'] === 'poi') l.paint = { ...l.paint, 'text-color': '#7d8998', 'icon-opacity': 0.75 };
         if (l['source-layer'] === 'place') l.paint = { ...l.paint, 'text-color': '#c9d3de' };
       }
     });
@@ -3966,6 +3968,12 @@
         return `${KBS_AUTO_WORKER_ORIGIN}/khoa-seafog.m3u8?u=${encodeURIComponent(u.toString())}`;
       }
 
+      // 부천: 저장된 서버(stream6)가 안 열리면 같은 영상을 stream1에서 받는다
+      if (/^stream\d+\.bcits\.go\.kr$/i.test(u.hostname) && u.hostname.toLowerCase() !== 'stream1.bcits.go.kr') {
+        u.hostname = 'stream1.bcits.go.kr';
+        return u.toString();
+      }
+
       // KBS 기상 CCTV(:12903): 직접 재생이 반복 실패할 때만 Worker 경유
       if (isKbsMeteorologicalDirectUrl(raw)) {
         return `${KBS_AUTO_WORKER_ORIGIN}/kbs-weather.m3u8?u=${encodeURIComponent(u.toString())}`;
@@ -4399,19 +4407,21 @@
     const start = (sourceUrl) => {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
       const wonju = /211\.34\.248\.240/.test(sourceUrl);
-      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl) && !wonju;   // 교량은 서버가 까다로워, 원주는 조각을 통째로 받아 고쳐야 해서 제외
+      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl);   // 교량은 서버가 까다로워 제외
       const hls = new Hls(progressive ? { ...buildConfig(), progressive: true } : buildConfig());
       activeHls = hls;
       const dropProgressive = why => {
         if (!progressive || activeHls !== hls || !isCurrentSafe()) return false;
+        destroyHls(hls);
+        // 원주에서 실패하는 것은 원본이 깨진 카메라라서다 → 다른 카메라의 재생 방식은 그대로 두고 작은 영상으로 바꾼다
+        if (wonju && /\.stream(%2F|\/)/.test(sourceUrl)) { console.warn('[원주] 원본이 깨져 작은 영상으로', why); start(sourceUrl.replace(/\.stream(%2F|\/)/, '.stream_160p$1')); return true; }
         console.warn('[HLS] 받으면서 재생 실패 → 예전 방식으로', why);
         try { localStorage.setItem(HLS_PROG_OFF_KEY, String(Date.now())); } catch (_) {}
-        destroyHls(hls);
         start(sourceUrl);
         return true;
       };
       if (progressive) tuneProgressive(hls, video, dropProgressive);
-      if (wonju) muteTsAudio(hls);
+      else if (wonju) muteTsAudio(hls);
       video.__openSrc = sourceUrl;
       if (video.__openAttach) video.__openAttach();
       loadBar.watch(hls);
@@ -5524,6 +5534,59 @@
      L34001~40은 번호가 같고, 41~53은 +55, 57은 +57, 60~93은 -19. 영상이 꺼져 있거나 확인 못 한 곳은 0. */
   const WONJU_OFF = new Set([20, 27, 54, 55, 56, 58, 59, 64]);
   const wonjuStream = n => WONJU_OFF.has(n) || n < 1 || n > 93 ? 0 : n <= 40 ? n : n <= 53 ? n + 55 : n === 57 ? 114 : n - 19;
+  /* 영상 주소가 없는 카메라를 국가교통정보센터(ITS) 목록에서 위치·이름으로 찾아 카메라 번호를 적어 둔다.
+     영상 주소는 시간이 지나면 만료되므로 번호만 저장하고, 누를 때 새 주소를 받는다(fetchFreshKtict).
+     ITS는 해외에서 안 열리므로 한국에서 볼 때 일주일에 한 번만 찾고, 결과는 모든 기기에서 같이 쓴다. */
+  const ITS_LINK_DOC = db.collection('livecam').doc('cctv_its');
+  let itsLinks = null;
+  const noStream = c => !String(c.url || '').trim() && !liveUticId(c);
+  const setItsLinks = (items, links) => { let n = 0; items.forEach(c => { const id = noStream(c) && links[failKey(c)]; if (id) { c.url = `https://cctvsec.ktict.co.kr/${id}/`; n++; } }); return n; };
+  async function applyItsLinks(items) {
+    try {
+      const d = await Promise.race([ITS_LINK_DOC.get(), new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), 4000))]);
+      itsLinks = (d.exists && d.data()) || {};
+      const n = setItsLinks(items, itsLinks.links || {});
+      if (n) console.log(`[ITS 연결] 저장된 번호로 ${n}개 연결`);
+    } catch (e) { console.warn('[ITS 연결] 저장된 번호를 읽지 못함', e.message); }
+  }
+  async function findItsLinks(items) {
+    if (!itsLinks || !failRecordOk) return '한국에서 열 때만 찾습니다';
+    if (Date.now() - (Number(itsLinks.at) || 0) < 7 * 864e5) return itsLinks.stat || '';
+    const todo = items.filter(noStream), groups = new Map();
+    todo.forEach(c => { const k = Math.round(c.lat / 0.2) + ':' + Math.round(c.lng / 0.2); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); });
+    const areas = [...groups.values()].filter(l => l.length >= 3).sort((a, b) => b.length - a.length).slice(0, 12);
+    const links = { ...(itsLinks.links || {}) }, used = new Set(Object.values(links)), stat = [];
+    try {
+      for (const l of areas) {
+        const la = l.map(c => +c.lat), lo = l.map(c => +c.lng), rows = new Map();
+        for (const type of ['all', 'its']) {
+          const p = new URLSearchParams({ apiKey: ITS_API_KEY, type, cctvType: '1', minX: Math.min(...lo) - 0.004, maxX: Math.max(...lo) + 0.004, minY: Math.min(...la) - 0.004, maxY: Math.max(...la) + 0.004, getType: 'json' });
+          const text = await (await fetch(`${ITS_ENDPOINT}?${p}`, { signal: AbortSignal.timeout(20000) })).text();
+          if (/초과|limit|exceed|quota/i.test(text)) throw new Error('ITS 할당량 초과');
+          let list = []; try { list = JSON.parse(text)?.response?.data || []; } catch (_) {}
+          (Array.isArray(list) ? list : [list]).forEach(x => { const id = ktictIdOf(x.cctvurl); if (id) { rows.set(id, x); if (type !== 'all' && !ktictType[id]) ktictType[id] = type; } });
+        }
+        const pairs = [];
+        l.forEach(c => rows.forEach((x, id) => {
+          const m = Math.hypot((c.lat - x.coordy) * 111000, (c.lng - x.coordx) * 111000 * Math.cos(c.lat * Math.PI / 180));
+          if (m > 250) return;
+          const same = uticCoreSame(c.name, x.cctvname) || uticNameSim(c.name, x.cctvname) >= 0.5;
+          if (same || m <= 25) pairs.push({ c, id, score: (same ? 1000 : 0) - m });
+        }));
+        let n = 0;
+        pairs.sort((a, b) => b.score - a.score).forEach(p => { const k = failKey(p.c); if (!links[k] && !used.has(p.id)) { links[k] = p.id; used.add(p.id); n++; } });
+        stat.push(`${String(l[0].name).trim().split(/\s+/).slice(0, 2).join(' ')} 부근 ${l.length}대: ITS 카메라 ${rows.size}대, 연결 ${n}대` + (rows.size && !n ? ` (예: ${[...rows.values()].slice(0, 3).map(x => x.cctvname).join(', ')})` : ''));
+      }
+      saveKtictType();
+      const text = stat.join('\n');
+      const n = setItsLinks(items, links);
+      await ITS_LINK_DOC.set({ at: Date.now(), links, stat: text });
+      console.log(`[ITS 연결] 새로 ${n}개 연결\n` + text);
+      if (n) { uticCctvLayer.clearLayers(); uticMarkerById.clear(); renderUticMarkersInView(); }
+      return text;
+    } catch (e) { console.warn('[ITS 연결] 찾기 실패', e.message); return '실패: ' + e.message + (stat.length ? '\n' + stat.join('\n') : ''); }
+  }
+
   function fillAsanWonjuUrls(items) {
     let a = 0, w = 0;
     items.forEach(c => {
@@ -6173,8 +6236,10 @@
       fillBusan(uticData, await busanListP);
       fillBusanSmart(uticData, await smartListP);
       console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
+      await applyItsLinks(uticData);
       uticLoaded = true;
       renderUticMarkersInView();
+      window.__itsLinkDone = findItsLinks(uticData);
       const urlFields = c => [c.url, c.cctvurl, c.streamUrl, c.stream_url, c.videoUrl, c.originalUrl];
       const floodControlCount = uticData.filter(c => urlFields(c).some(isFloodControlCctvUrl)).length;
       console.log(`[UTIC] 원본 ${uticData.length.toLocaleString()}개 CCTV 로드 완료 / 홍수통제소 ${floodControlCount}개`);

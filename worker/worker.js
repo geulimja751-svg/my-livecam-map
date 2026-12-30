@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.47';
+const VERSION = '3.48';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1660,6 +1660,35 @@ function withTiming(t0, response, name) {
   } catch (_) { return response; }
 }
 
+// 원주시 영상은 소리의 시각 값이 조각마다 튀어 화면이 멈춘다. 조각을 흘려보내면서 목차(PMT)의 소리 항목만 가린다.
+// 크기가 바뀌지 않고 기다리지도 않으므로, 브라우저가 받는 대로 바로 재생할 수 있다.
+const TS_HIDE_AUDIO = new Set(['211.34.248.240']);
+function hideTsAudioStream() {
+  let rest = new Uint8Array(0), pmt = -1;
+  const fix = (d, i) => {
+    if (!(d[i + 1] & 0x40)) return;
+    const pid = ((d[i + 1] & 0x1f) << 8) | d[i + 2];
+    if (pid !== 0 && pid !== pmt) return;
+    let o = i + 4; if (d[i + 3] & 0x20) o += 1 + d[o];
+    o += 1 + d[o];
+    const end = Math.min(o + 3 + (((d[o + 1] & 0x0f) << 8) | d[o + 2]) - 4, i + 188);
+    if (pid === 0) { for (let k = o + 8; k + 4 <= end; k += 4) if ((d[k] << 8) | d[k + 1]) { pmt = ((d[k + 2] & 0x1f) << 8) | d[k + 3]; break; } return; }
+    for (let k = o + 12 + (((d[o + 10] & 0x0f) << 8) | d[o + 11]); k + 5 <= end; k += 5 + (((d[k + 3] & 0x0f) << 8) | d[k + 4])) if ([0x03, 0x04, 0x0f, 0x11].includes(d[k])) d[k] = 0x7f;
+  };
+  return new TransformStream({
+    transform(chunk, controller) {
+      const d = new Uint8Array(rest.length + chunk.length);
+      d.set(rest); d.set(chunk, rest.length);
+      let i = 0;
+      for (; i + 188 <= d.length && d[i] === 0x47; i += 188) fix(d, i);
+      if (i + 188 <= d.length) i = d.length;   // 줄이 어긋난 데이터는 손대지 않고 그대로 보낸다
+      if (i) controller.enqueue(d.subarray(0, i));
+      rest = d.slice(i);
+    },
+    flush(controller) { if (rest.length) controller.enqueue(rest); },
+  });
+}
+
 async function handleHls(request, url, env, cors) {
   if (!env.HLS_SECRET) {
     return json({
@@ -1767,7 +1796,8 @@ async function handleHls(request, url, env, cors) {
       try { await res.body?.cancel(); } catch {}
       return new Response(null, { status: res.status, headers: mediaHeaders });
     }
-    return new Response(res.body, { status: res.status, headers: mediaHeaders });
+    const quiet = !range && res.body && TS_HIDE_AUDIO.has(new URL(finalUrl).hostname) && /\.ts$/i.test(upstreamPath);
+    return new Response(quiet ? res.body.pipeThrough(hideTsAudioStream()) : res.body, { status: res.status, headers: mediaHeaders });
   }
 
   const ctype =
