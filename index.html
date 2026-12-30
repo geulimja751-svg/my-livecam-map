@@ -1021,11 +1021,14 @@
   .cctv-marker.busan-smart{ background:#a3e635; border-color:#1a2e05; border-radius:3px; transform-origin:center; box-shadow:0 0 0 3px rgba(163,230,53,.35), 0 0 10px rgba(163,230,53,.5); }
   .cctv-marker.busan-smart::after{ content:''; position:absolute; inset:3px; border-radius:1px; background:rgba(26,46,5,.55); }
   .smart-arrow{ background:none; border:0; }
-  .smart-arrow i{ position:absolute; left:50%; top:50%; width:26px; height:26px; margin:-13px; display:grid; place-items:center; border-radius:50%; background:rgba(10,14,24,.78); border:1.5px solid rgba(163,230,53,.75); color:#d9f99d; font:700 14px/1 system-ui; font-style:normal; box-shadow:0 2px 8px rgba(0,0,0,.45); cursor:pointer; transition:transform .15s, background .15s; }
+  .smart-dir{ position:absolute; left:0; top:0; }
+  .smart-arrow i{ position:absolute; left:0; top:0; width:24px; height:24px; margin:-13px; display:grid; place-items:center; border-radius:50%; background:rgba(10,14,24,.78); border:1.5px solid rgba(163,230,53,.75); color:#d9f99d; font:700 14px/1 system-ui; font-style:normal; box-shadow:0 2px 8px rgba(0,0,0,.45); cursor:pointer; transition:transform .15s, background .15s; }
   .smart-arrow i b{ display:block; transform:rotate(var(--r)); font-weight:800; }
   .smart-arrow i:hover{ transform:scale(1.12); }
+  .smart-arrow:hover span, .smart-arrow.on span{ opacity:1; }
+  .smart-arrow:hover{ z-index:1000 !important; }
   .smart-arrow.on i{ background:#22c55e; border-color:#dcfce7; color:#fff; }
-  .smart-arrow span{ position:absolute; left:50%; top:calc(50% + 16px); transform:translateX(-50%); white-space:nowrap; padding:2px 6px; border-radius:6px; background:rgba(10,14,24,.78); color:#e5e7eb; font:600 11px/1.2 system-ui; pointer-events:none; }
+  .smart-arrow span{ position:absolute; left:0; top:16px; transform:translateX(-50%); opacity:0; transition:opacity .15s; white-space:nowrap; padding:2px 6px; border-radius:6px; background:rgba(10,14,24,.78); color:#e5e7eb; font:600 11px/1.2 system-ui; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -4875,7 +4878,7 @@
     const uticEditable = c.source === 'UTIC' && !c.uticDataItem?.__openOnly;
     if (uticEditBtn) uticEditBtn.style.display = uticEditable ? '' : 'none';
     if (uticDeleteBtn) uticDeleteBtn.style.display = uticEditable ? '' : 'none';
-    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : `${c.source || 'ITS'} CCTV`;
+    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : `${c.source || 'ITS'} CCTV`;
     document.getElementById('panelSrc').textContent = `source: ${c.source || 'ITS'}`;
     // UTIC/ITS CCTV는 YouTube 영상 제목 대신 실제 카메라 이름을 표시한다.
     setPanelYtMeta(null, { title: c.cctvname || 'CCTV' });
@@ -5492,15 +5495,19 @@
   }
   let smartLayer = null;
   function clearSmartArrows() { if (smartLayer) { smartLayer.remove(); smartLayer = null; } }
+  // 교차로 마커 둘레(반지름 34px)에 방면마다 화살표를 실제 방향으로 둔다. 확대 정도와 상관없이 겹치지 않는다.
   function showSmartArrows(c, cur) {
     clearSmartArrows();
-    const alt = c.uticDataItem?.busanAlt || [];
+    const alt = c.uticDataItem?.busanAlt || [], it = c.uticDataItem;
+    if (!it) return;
     smartLayer = L.layerGroup();
+    const R = 34;
     alt.forEach((x, i) => {
-      if (!Number.isFinite(x.lat) || !Number.isFinite(x.lng)) return;
-      const deg = Number.isFinite(x.deg) ? x.deg : 0;
-      const icon = L.divIcon({ className: 'smart-arrow' + (i === cur ? ' on' : ''), iconSize: [0, 0], html: `<i style="--r:${deg}deg"><b>↑</b></i><span>${escapeHtml(x.n)}</span>` });
-      const m = L.marker([x.lat, x.lng], { icon, zIndexOffset: 900, keyboard: false });
+      const deg = Number.isFinite(x.deg) ? x.deg : i * (360 / alt.length);
+      const a = deg * Math.PI / 180, dx = Math.round(Math.sin(a) * R), dy = Math.round(-Math.cos(a) * R);
+      const html = `<div class="smart-dir" style="transform:translate(${dx}px,${dy}px)"><i style="--r:${deg}deg"><b>↑</b></i><span>${escapeHtml(x.n)}</span></div>`;
+      const icon = L.divIcon({ className: 'smart-arrow' + (i === cur ? ' on' : ''), iconSize: [0, 0], html });
+      const m = L.marker([Number(it.lat), Number(it.lng)], { icon, zIndexOffset: 900, keyboard: false, title: x.n });
       m.on('click', () => { if (i !== cur && activeMarker) openCctv({ ...c, cctvurl: x.u }, activeMarker); });
       smartLayer.addLayer(m);
     });
