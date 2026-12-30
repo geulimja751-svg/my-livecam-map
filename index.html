@@ -3632,7 +3632,8 @@
     if (!value) return false;
     try { value = decodeURIComponent(value); } catch (_) {}
     value = value.replace(/&amp;/gi, '&').toLowerCase();
-    return value.includes('nakdongriver.go.kr') || value.includes('cctvlo.nakdongriver');
+    // 한강(hrfco)·금강·영산강·낙동강 홍수통제소 모두. (예전엔 낙동강만 봐서 다른 강의 교량이 일반 카메라 색으로 나왔다)
+    return /\b(hrfco|geumriver|yeongsanriver|nakdongriver)\.go\.kr/.test(value);
   }
 
   // KBS 기상관측 CCTV(:12903)는 원본 서버 직접 연결을 먼저 시도한다.
@@ -7505,6 +7506,11 @@
       setTimeout(() => { try { map.invalidateSize(); } catch (_) {} }, 50);
     });
   })();
+
+  // 주소 뒤에 ?audit=1 을 붙여 열면 지역별 카메라 점검 화면을 띄운다
+  if (new URLSearchParams(location.search).has('audit')) {
+    const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);
+  }
 
   /* 휴대폰 카메라 패널: 손잡이를 위아래로 끌어 높이 조절, 아래로 끝까지 내리면 닫기 */
   (function initMobileSheet(){
