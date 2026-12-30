@@ -2113,7 +2113,7 @@
       options: { attribution: '&copy; OSM', subdomains: 'abc', maxZoom: 20, maxNativeZoom: 19, className: 'dark-tiles' },
       mapMaxZoom: 19
     },
-    clean: { type: 'maptiler-raster', mapMaxZoom: 19 },
+    clean: { type: 'korean', mapMaxZoom: 19 },
     satellite: {
       type: 'raster',
       url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -2121,54 +2121,187 @@
       mapMaxZoom: 19
     }
   };
-  function createCartoLayer() {
-    return L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: 'CARTO', subdomains: 'abcd', maxZoom: 20
-    });
+  /* ===== 한글 지도 =====
+     1) 이 기기에 구글 키가 있으면 구글 한글 지도, 2) 없거나 막히면 벡터 지도의 이름표를 한글로 바꿔 쓰고,
+     3) 벡터 지도를 못 그리는 기기면 OSM 그림 지도. */
+  const GOOGLE_KEY_STORE = 'livecam_google_map_key';     // 이 브라우저에만 저장(코드·DB에 올리지 않는다)
+  const GOOGLE_USE_STORE = 'livecam_google_map_use';
+  const GOOGLE_DAILY_MAX = 90;                           // 데모 키 하루 100번보다 조금 적게
+  const GOOGLE_MUTANT_JS = 'https://cdn.jsdelivr.net/npm/leaflet.gridlayer.googlemutant@0.15.0/dist/Leaflet.GoogleMutant.js';
+  let googleLayer = null, googleLoad = null, googleBlocked = false;
+  const readStore = k => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
+  const googleDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });   // 구글 한도는 태평양 시간 자정에 풀린다
+  function googleUsed() {
+    try { const u = JSON.parse(readStore(GOOGLE_USE_STORE) || '{}'); return u.d === googleDay() ? Number(u.n) || 0 : 0; } catch (_) { return 0; }
   }
-  function createStyleLayer(name) {
-    const s = styles[name];
-    if (s.type === 'maptiler-raster') {
-      if (!MAPTILER_KEY || typeof L.maplibreGL !== 'function') return createCartoLayer();
-      const gl = L.maplibreGL({
-        style: `https://api.maptiler.com/maps/streets-v2/style.json?key=${MAPTILER_KEY}`,
-        attribution: 'MapTiler OSM',
-      });
+  function addGoogleUse() {
+    try { localStorage.setItem(GOOGLE_USE_STORE, JSON.stringify({ d: googleDay(), n: googleUsed() + 1 })); } catch (_) {}
+  }
+  const googleUsable = () => !googleBlocked && !!readStore(GOOGLE_KEY_STORE) && (!!googleLayer || googleUsed() < GOOGLE_DAILY_MAX);
+  function ensureGoogle() {
+    if (!googleLoad) {
+      googleLoad = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('시간 초과')), 10000);
+        window.__googleMapReady = () => { clearTimeout(timer); resolve(); };
+        window.gm_authFailure = () => { clearTimeout(timer); reject(new Error('키 거절')); onGoogleFail('키 거절 또는 한도 초과'); };
+        const q = new URLSearchParams({ key: readStore(GOOGLE_KEY_STORE), language: 'ko', loading: 'async', callback: '__googleMapReady' });
+        const el = document.createElement('script');
+        el.async = true;
+        el.src = 'https://maps.googleapis.com/maps/api/js?' + q;
+        el.onerror = () => { clearTimeout(timer); reject(new Error('구글 지도 연결 실패')); };
+        document.head.appendChild(el);
+      }).then(() => loadScriptOnce(GOOGLE_MUTANT_JS));
+    }
+    return googleLoad;
+  }
+  function onGoogleFail(why) {
+    if (googleBlocked) return;
+    googleBlocked = true;
+    console.warn('[한글 지도] 구글 대신 기본 한글 지도로:', why);
+    if (googleKeyJustSaved) openGoogleKeyBox('구글 지도를 열지 못했어요. 키를 다시 확인해 주세요. 지금은 기본 한글 지도가 나옵니다.');
+    if (currentStyle === 'clean' && tileLayer === googleLayer) switchStyle('clean', true);
+  }
+  // 한 번 만든 구글 지도는 계속 다시 써서 사용량을 늘리지 않는다.
+  function getGoogleLayer() {
+    if (!googleLayer) {
+      googleLayer = L.gridLayer.googleMutant({ type: 'roadmap', maxZoom: 20 });
+      googleLayer.on('spawned', addGoogleUse);
+      let shown = false, waited = 0;
+      googleLayer.once('tileload', () => { shown = true; });
+      const watch = setInterval(() => {
+        if (googleBlocked) { clearInterval(watch); return; }
+        if (googleLayer._mutantContainer && googleLayer._mutantContainer.querySelector('.gm-err-container')) { clearInterval(watch); onGoogleFail('구글 오류 화면'); return; }
+        if (!shown && tileLayer === googleLayer && ++waited >= 12) { clearInterval(watch); onGoogleFail('지도 그림이 오지 않음'); }
+        else if (shown && ++waited >= 30) clearInterval(watch);
+      }, 1000);
+    }
+    return googleLayer;
+  }
+
+  const KO_STYLES = [
+    { url: `https://api.maptiler.com/maps/streets-v2/style.json?key=${MAPTILER_KEY}`, attribution: 'MapTiler &copy; OSM' },
+    { url: 'https://tiles.openfreemap.org/styles/liberty', attribution: 'OpenFreeMap &copy; OpenMapTiles &copy; OSM' }
+  ];
+  let koStyleFrom = 0;
+  // 이름이 들어가는 글자를 모두 한글 이름(없으면 현지 이름)으로 바꾼다. 도로 번호 같은 글자는 그대로 둔다.
+  function koreanizeStyle(st) {
+    (st.layers || []).forEach(l => {
+      if (l.type === 'symbol' && l.layout && /name/.test(JSON.stringify(l.layout['text-field'] || ''))) {
+        l.layout['text-field'] = ['coalesce', ['get', 'name:ko'], ['get', 'name']];
+      }
+    });
+    return st;
+  }
+  async function loadKoStyle() {
+    for (; koStyleFrom < KO_STYLES.length; koStyleFrom++) {
+      const k = KO_STYLES[koStyleFrom];
+      try {
+        const r = await fetch(k.url, { signal: AbortSignal.timeout(8000) });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return { style: koreanizeStyle(await r.json()), attribution: k.attribution };
+      } catch (e) { console.warn('[한글 지도] 다음 지도로:', e.message); }
+    }
+    koStyleFrom = 0;
+    throw new Error('한글 지도를 받지 못함');
+  }
+  let webglOk = null;
+  function hasWebgl() {
+    if (webglOk === null) {
+      try { const g = document.createElement('canvas').getContext('webgl2'); webglOk = !!g; g?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (_) { webglOk = false; }
+    }
+    return webglOk;
+  }
+  const createPlainLayer = () => L.tileLayer(styles.dark.url, { ...styles.dark.options, className: '' });
+  async function createKoreanLayer() {
+    if (googleUsable()) {
+      try { await ensureGoogle(); if (!googleBlocked) return getGoogleLayer(); }
+      catch (e) { onGoogleFail(e.message); }
+    }
+    try {
+      if (!hasWebgl()) throw new Error('벡터 지도를 그릴 수 없는 기기');
+      const [ko] = await Promise.all([loadKoStyle(), ensureMaplibre()]);
+      const gl = L.maplibreGL({ style: ko.style, attribution: ko.attribution });
       gl.on('add', () => {
-        const mMap = gl.getMaplibreMap();
-        const apply = () => { if (typeof mMap.setLanguage === 'function') mMap.setLanguage('ko'); };
-        if (mMap.isStyleLoaded && mMap.isStyleLoaded()) apply();
-        else mMap.once('load', apply);
+        gl.getMaplibreMap()?.on('error', e => {
+          // 사용량 초과 등으로 거절되면 다음 지도로 한 번 넘어간다
+          if (![401, 402, 403, 429].includes(e?.error?.status) || koStyleFrom >= KO_STYLES.length - 1 || tileLayer !== gl) return;
+          koStyleFrom++;
+          switchStyle('clean', true);
+        });
       });
       return gl;
+    } catch (e) {
+      console.warn('[한글 지도] 그림 지도로:', e.message);
+      return createPlainLayer();
     }
-    return L.tileLayer(s.url, s.options);
+  }
+  function createStyleLayer(name) {
+    return L.tileLayer(styles[name].url, styles[name].options);
   }
   let tileLayer = createStyleLayer('satellite').addTo(map);
   let currentStyle = 'satellite';
   map.setMaxZoom(styles.satellite.mapMaxZoom);
   let styleSwitchSeq = 0;
-  async function switchStyle(name) {
-    if (name === currentStyle) return;
+  let wantedStyle = 'satellite';
+  async function switchStyle(name, again = false) {
+    if (name === wantedStyle && !again) return;
+    wantedStyle = name;
     const seq = ++styleSwitchSeq;
-    if (styles[name]?.type === 'maptiler-raster' && MAPTILER_KEY) {
-      try { await ensureMaplibre(); } catch (e) { console.warn('[MapLibre]', e.message); }
-      if (seq !== styleSwitchSeq) return; // 그 사이 다른 스타일을 눌렀으면 무시
-    }
     document.querySelectorAll('#styleSwitch button').forEach(b =>
       b.classList.toggle('active', b.dataset.style === name)
     );
-    try { if (tileLayer) map.removeLayer(tileLayer); } catch (e) {}
-    try {
-      tileLayer = createStyleLayer(name).addTo(map);
-      currentStyle = name;
-      map.setMaxZoom(styles[name].mapMaxZoom);
-      if (map.getZoom() > styles[name].mapMaxZoom) map.setZoom(styles[name].mapMaxZoom);
-    } catch (e) {
-      tileLayer = createCartoLayer().addTo(map);
-      currentStyle = name;
+    // 새 지도가 준비될 때까지 이전 지도를 그대로 둔다
+    const next = name === 'clean' ? await createKoreanLayer() : createStyleLayer(name);
+    if (seq !== styleSwitchSeq) return; // 그 사이 다른 스타일을 눌렀으면 무시
+    const before = tileLayer;
+    tileLayer = next;
+    currentStyle = name;
+    try { if (before) map.removeLayer(before); } catch (e) {}
+    try { next.addTo(map); }
+    catch (e) {
+      console.warn('[지도]', e.message);
+      try { map.removeLayer(next); } catch (_) {}
+      tileLayer = createPlainLayer().addTo(map);
     }
+    map.setMaxZoom(styles[name].mapMaxZoom);
+    if (map.getZoom() > styles[name].mapMaxZoom) map.setZoom(styles[name].mapMaxZoom);
   }
+
+  // 구글 키 넣는 창: 주소 끝에 ?google 을 붙여 열 때만 나온다. 키는 이 브라우저에만 저장한다.
+  let googleKeyJustSaved = false;
+  function openGoogleKeyBox(msg) {
+    document.getElementById('googleKeyModal')?.remove();
+    const has = !!readStore(GOOGLE_KEY_STORE);
+    const box = document.createElement('div');
+    box.id = 'googleKeyModal';
+    box.className = 'modal-overlay show';
+    box.innerHTML = `<form class="modal-box"><h3>구글 한글 지도 키</h3>
+      <div class="coord" style="font-family:inherit"></div>
+      <div class="field"><input type="text" name="livecam-map-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${has ? '저장된 키 있음 · 바꾸려면 새 키 입력' : '키 붙여넣기'}" aria-label="구글 지도 키" style="-webkit-text-security:disc"></div>
+      <div class="modal-actions"><button type="button" class="btn-cancel" data-a="close">닫기</button>${has ? '<button type="button" class="btn-cancel" data-a="del">키 지우기</button>' : ''}<button type="submit" class="btn-generate">저장</button></div></form>`;
+    const note = box.querySelector('.coord'), input = box.querySelector('input');
+    note.textContent = msg || `이 브라우저에만 저장됩니다. 오늘 사용 ${googleUsed()}/${GOOGLE_DAILY_MAX}번`;
+    box.addEventListener('click', e => {
+      const a = e.target.closest('button')?.dataset.a;
+      if (a === 'close') box.remove();
+      if (a === 'del') { try { localStorage.removeItem(GOOGLE_KEY_STORE); localStorage.removeItem(GOOGLE_USE_STORE); } catch (_) {} location.replace(location.pathname); }
+    });
+    box.querySelector('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const key = input.value.trim();
+      if (!/^[\w.-]{20,200}$/.test(key)) { note.textContent = '키 모양이 맞지 않아요. 앞뒤가 잘리지 않았는지 확인해 주세요.'; return; }
+      try { localStorage.setItem(GOOGLE_KEY_STORE, key); sessionStorage.setItem('livecam_google_new', '1'); }
+      catch (_) { note.textContent = '이 브라우저에서는 저장이 막혀 있어요.'; return; }
+      location.replace(location.pathname);
+    });
+    document.body.appendChild(box);
+  }
+  setTimeout(() => {
+    if (new URLSearchParams(location.search).has('google')) openGoogleKeyBox();
+    try {
+      if (sessionStorage.getItem('livecam_google_new')) { sessionStorage.removeItem('livecam_google_new'); googleKeyJustSaved = true; switchStyle('clean'); }
+    } catch (_) {}
+  }, 0);
   document.getElementById('styleSwitch').addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (btn) switchStyle(btn.dataset.style);
