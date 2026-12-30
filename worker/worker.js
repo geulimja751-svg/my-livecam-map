@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.48';
+const VERSION = '3.49';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -467,11 +467,17 @@ async function* decodeChunkedBody(reader, initial) {
       return;
     }
     if (size > 16 * 1024 * 1024) throw new Error('tcp_chunk_too_large');
-    if (!await ensure(size + 2)) throw new Error('tcp_chunk_truncated');
-    // subarray는 복사하지 않고 같은 메모리를 가리킨다(세그먼트마다 큰 복사를 피함).
-    const data = buffer.subarray(0, size);
-    buffer = buffer.subarray(size + 2);
-    yield data;
+    // 영상 조각 하나가 통째로 한 덩어리(수 MB)로 오는 서버가 있어, 덩어리가 끝나기를 기다리지 않고 받은 만큼 바로 넘긴다.
+    let left = size;
+    while (left > 0) {
+      if (!buffer.length && !await ensure(1)) throw new Error('tcp_chunk_truncated');
+      const data = buffer.subarray(0, Math.min(left, buffer.length));
+      buffer = buffer.subarray(data.length);
+      left -= data.length;
+      yield data;
+    }
+    if (!await ensure(2)) throw new Error('tcp_chunk_truncated');
+    buffer = buffer.subarray(2);
   }
 }
 
