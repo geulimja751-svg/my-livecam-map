@@ -1016,6 +1016,16 @@
   .cam-pick{ position:absolute; top:8px; left:8px; z-index:3; display:flex; gap:2px; padding:2px; border-radius:999px; background:rgba(10,14,24,.62); backdrop-filter:blur(6px); }
   .cam-pick button{ border:0; background:transparent; color:#cbd5e1; font:600 11px/1 inherit; padding:5px 10px; border-radius:999px; cursor:pointer; }
   .cam-pick button.on{ background:rgba(34,197,94,.28); color:#fff; }
+  .cam-pick .dir{ display:inline-block; width:12px; margin-right:4px; font-style:normal; line-height:1; transition:transform .2s; }
+  /* 부산 스마트교차로: 연두색 마름모, 열면 방면별 화살표가 실제 방향으로 펼쳐진다 */
+  .cctv-marker.busan-smart{ background:#a3e635; border-color:#1a2e05; border-radius:3px; transform-origin:center; box-shadow:0 0 0 3px rgba(163,230,53,.35), 0 0 10px rgba(163,230,53,.5); }
+  .cctv-marker.busan-smart::after{ content:''; position:absolute; inset:3px; border-radius:1px; background:rgba(26,46,5,.55); }
+  .smart-arrow{ background:none; border:0; }
+  .smart-arrow i{ position:absolute; left:50%; top:50%; width:26px; height:26px; margin:-13px; display:grid; place-items:center; border-radius:50%; background:rgba(10,14,24,.78); border:1.5px solid rgba(163,230,53,.75); color:#d9f99d; font:700 14px/1 system-ui; font-style:normal; box-shadow:0 2px 8px rgba(0,0,0,.45); cursor:pointer; transition:transform .15s, background .15s; }
+  .smart-arrow i b{ display:block; transform:rotate(var(--r)); font-weight:800; }
+  .smart-arrow i:hover{ transform:scale(1.12); }
+  .smart-arrow.on i{ background:#22c55e; border-color:#dcfce7; color:#fff; }
+  .smart-arrow span{ position:absolute; left:50%; top:calc(50% + 16px); transform:translateX(-50%); white-space:nowrap; padding:2px 6px; border-radius:6px; background:rgba(10,14,24,.78); color:#e5e7eb; font:600 11px/1.2 system-ui; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -1292,6 +1302,7 @@
   <label><input type="checkbox" data-f="traffic" checked><i style="--c:#ffb020"></i>교통 CCTV</label>
   <label><input type="checkbox" data-f="flood" checked><i style="--c:#22d3ee"></i>교량 (홍수통제소)</label>
   <label><input type="checkbox" data-f="busanDis" checked><i style="--c:#a78bfa"></i>부산 재난감시</label>
+  <label><input type="checkbox" data-f="smart" checked><i style="--c:#a3e635"></i>부산 스마트교차로</label>
   <label><input type="checkbox" data-f="nourl" checked><i style="--c:#ff4d5e"></i>영상 주소 없는 카메라</label>
   <div class="fp-actions"><button type="button" data-fa="all">모두 보기</button></div>
 </div>
@@ -2938,6 +2949,7 @@
   });
 
   function closeCam() {
+    clearSmartArrows();
     panel.classList.remove('open');
     stopVideo();
     document.getElementById('videoFooter').style.display = 'none';
@@ -2994,12 +3006,13 @@
 
   /* 지도 필터: 종류별로 마커를 숨긴다. 고른 값은 이 브라우저에 기억한다. */
   const MAP_FILTER_KEY = 'map-filter-v1';
-  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, traffic: true, flood: true, busanDis: true, nourl: true };
+  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, traffic: true, flood: true, busanDis: true, smart: true, nourl: true };
   let mapFilter = (() => { try { return { ...MAP_FILTER_DEFAULT, ...JSON.parse(localStorage.getItem(MAP_FILTER_KEY) || '{}') }; } catch (_) { return { ...MAP_FILTER_DEFAULT }; } })();
   const camFilterKind = cam => isKbsDisasterCam(cam) ? 'kbs' : isSeaFogCam(cam) ? 'seafog' : 'yt';
   const camFilterPass = cam => mapFilter[camFilterKind(cam)] !== false;
   function cctvFilterKind(c) {
     if (c.busanKind === '재난') return 'busanDis';
+    if (c.busanSmart) return 'smart';
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return 'flood';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'nourl';
     return 'traffic';
@@ -3197,6 +3210,7 @@
     return out.sort((a, b) => a.score - b.score).slice(0, 8).map(r => r.c);
   }
   function cctvKindLabel(c) {
+    if (c.busanSmart) return '부산 스마트교차로';
     if (c.busanKind) return `부산 ${c.busanKind} CCTV`;
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return '홍수통제소 CCTV';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'CCTV · 영상 주소 없음';
@@ -4347,7 +4361,8 @@
     if (isFloodControl) classes.push('flood-control');
     if (!String(url || '').trim() && !liveUticId(camera)) classes.push('unavailable');
     if (camera?.busanKind === '재난') classes.push('busan-disaster');
-    if ((camera?.busanAlt || []).length > 1) classes.push('multi-view');
+    if (camera?.busanSmart) classes.push('busan-smart');
+    if ((camera?.busanAlt || []).length > 1 && !camera?.busanSmart) classes.push('multi-view');
     return classes.join(' ');
   }
 
@@ -4820,6 +4835,19 @@
 
   async function openCctv(c, marker) {
     const playSeq = ++cctvPlaybackSequence, openT0 = performance.now();
+    const smartId = c.uticDataItem?.busanSmart;
+    if (!smartId) clearSmartArrows();
+    if (smartId && !c.uticDataItem.busanAlt) {
+      try {
+        const cams = await loadSmartCams(smartId);
+        if (playSeq !== cctvPlaybackSequence) return;
+        if (cams.length) {
+          c.uticDataItem.busanAlt = cams.map(x => ({ u: x.u, n: x.label, deg: x.d, fb: x.fb, lat: x.lat, lng: x.lng }));
+          c = { ...c, cctvurl: cams[0].u };
+        }
+      } catch (e) { console.warn('[스마트교차로] 카메라 목록 실패', e.message); }
+      if (playSeq !== cctvPlaybackSequence) return;
+    }
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
     marker.getElement()?.classList.add('active');
@@ -4885,7 +4913,7 @@
       }
       const workerPlaybackUrl = getAutoWorkerPlaybackUrl(originalStreamUrl);
       let streamUrl = workerPlaybackUrl || originalStreamUrl;
-      const corsFallbackUrl = uticFallback || getHlsCorsFallbackUrl(originalStreamUrl);
+      const corsFallbackUrl = uticFallback || (c.uticDataItem?.busanAlt || []).find(x => x.u === originalStreamUrl)?.fb || getHlsCorsFallbackUrl(originalStreamUrl);
       if (playSeq !== cctvPlaybackSequence) return; // 늦게 도착한 이전 CCTV 응답은 무시
       if (!streamUrl) {
         // 경기도 시내 카메라: 영상이 기관별 인증 주소로만 나와 여기서 틀 수 없다 → 공식 지도로 안내(카메라별 바로가기 주소는 없음)
@@ -4920,6 +4948,7 @@
       if (isGgStream(streamUrl)) { playGg(videoWrap, streamUrl, () => playSeq === cctvPlaybackSequence); return; }
       if (jeonjuIdOf(streamUrl)) { playJeonju(videoWrap, jeonjuIdOf(streamUrl), () => playSeq === cctvPlaybackSequence); return; }
 
+      if (/\/busan\/smart\/I\d+\.json$/.test(streamUrl)) { videoWrap.innerHTML = '<div class="video-state">스마트교차로 카메라 목록을 받지 못했어요<br><small>잠시 뒤 다시 눌러 주세요</small></div>'; return; }
       const streamType = getExternalUrlType(streamUrl);
       if (streamType === 'unsupported') {
         videoWrap.innerHTML = '<div class="video-state">지원하지 않는 영상 주소입니다.<br><small>HTTP/HTTPS 방식의 .m3u8, .mp4 등의 주소를 사용해 주세요.</small></div>';
@@ -5437,6 +5466,46 @@
     console.log(`[부산] 안전ON 고화질로 ${st.hq}대, 주소 바로잡음 ${st.fixed.length}대: ${st.fixed.join(' / ')} · 중복 합침 ${st.merged.length}대: ${st.merged.join(' / ')}`);
     return used;
   }
+  /* 부산 스마트교차로: 교차로마다 마커 하나. 누르면 방면별 카메라를 받아 위쪽 버튼과 지도 화살표로 고른다. */
+  function fillBusanSmart(items, list) {
+    let n = 0;
+    list.forEach(([id, name, lat, lng]) => {
+      if (!/^I\d{6}$/.test(id) || !(lat > 34.8 && lat < 35.5)) return;
+      const key = 'smart:' + id, title = '부산 ' + name;
+      items.push({ id: key, name: title, lat, lng, url: `${KBS_AUTO_WORKER_ORIGIN}/busan/smart/${id}.json`, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: key, __openOnly: true, busanSmart: id });
+      n++;
+    });
+    console.log(`[부산 스마트교차로] ${n}곳`);
+  }
+  const smartCamCache = new Map();
+  // '만덕 119안전센터_동' → '동', '조만교 김해방면' → '김해방면'
+  const smartLabel = (n, ixr) => { const s = String(n || '').trim(); const t = s.includes('_') ? s.split('_').pop() : s.replace(ixr || '', '').trim(); return (t || s).slice(0, 10); };
+  async function loadSmartCams(id) {
+    if (smartCamCache.has(id)) return smartCamCache.get(id);
+    const r = await fetch(`${KBS_AUTO_WORKER_ORIGIN}/busan/smart/${id}.json`);
+    const j = await r.json();
+    if (!Array.isArray(j)) throw new Error(j && j.error || '목록 없음');
+    const ixr = (uticData.find(c => c.busanSmart === id)?.name || '').replace(/^부산 /, '');
+    const cams = j.map(x => ({ ...x, label: smartLabel(x.n, ixr) }));
+    smartCamCache.set(id, cams);
+    return cams;
+  }
+  let smartLayer = null;
+  function clearSmartArrows() { if (smartLayer) { smartLayer.remove(); smartLayer = null; } }
+  function showSmartArrows(c, cur) {
+    clearSmartArrows();
+    const alt = c.uticDataItem?.busanAlt || [];
+    smartLayer = L.layerGroup();
+    alt.forEach((x, i) => {
+      if (!Number.isFinite(x.lat) || !Number.isFinite(x.lng)) return;
+      const deg = Number.isFinite(x.deg) ? x.deg : 0;
+      const icon = L.divIcon({ className: 'smart-arrow' + (i === cur ? ' on' : ''), iconSize: [0, 0], html: `<i style="--r:${deg}deg"><b>↑</b></i><span>${escapeHtml(x.n)}</span>` });
+      const m = L.marker([x.lat, x.lng], { icon, zIndexOffset: 900, keyboard: false });
+      m.on('click', () => { if (i !== cur && activeMarker) openCctv({ ...c, cctvurl: x.u }, activeMarker); });
+      smartLayer.addLayer(m);
+    });
+    smartLayer.addTo(map);
+  }
   function fillBusan(items, list) {
     const used = fixBusan(items, list);
     if (!list.length) return;
@@ -5507,7 +5576,8 @@
     const cur = Math.max(0, alt.findIndex(x => x.u === c.cctvurl));
     const pick = document.createElement('div');
     pick.className = 'cam-pick';
-    pick.innerHTML = alt.map((x, i) => `<button type="button" data-i="${i}" class="${i === cur ? 'on' : ''}" title="키보드 ${i + 1}">${escapeHtml(x.n)}</button>`).join('');
+    pick.innerHTML = alt.map((x, i) => `<button type="button" data-i="${i}" class="${i === cur ? 'on' : ''}" title="키보드 ${i + 1}">${Number.isFinite(x.deg) ? `<i class="dir" style="transform:rotate(${x.deg}deg)">↑</i>` : ''}${escapeHtml(x.n)}</button>`).join('');
+    if (c.uticDataItem?.busanSmart) showSmartArrows(c, cur);
     pick.addEventListener('click', e => {
       const i = Number(e.target.closest('button')?.dataset.i);
       if (!Number.isInteger(i) || i === cur) return;
@@ -5727,6 +5797,7 @@
       const ggListP = loadGgList();
       const goyangListP = loadGoyangList();
       const busanListP = loadBusanList();
+      const smartListP = loadCachedList('busan-smart-list-v1', '/busan/smart.json', 20, '부산 스마트교차로');
       const snapshots = await Promise.all(chunks);
       const seen = new Set();
       const itemsAll = [];
@@ -5761,6 +5832,7 @@
       fillGoyangUrls(uticData, await goyangListP);   // 고양시 자체 영상이 먼저(토큰 없이 바로 재생)
       fillGgUrls(uticData, await ggListP);
       fillBusan(uticData, await busanListP);
+      fillBusanSmart(uticData, await smartListP);
       console.log(`[UTIC] 공개 목록 합치기: 주소 없던 ${merged.st.filled}개 연결, 기존 ${merged.st.linked}개에 번호 연결, 새 카메라 ${merged.st.added}개 추가, 중복 ${merged.st.dup}개 숨김`);
       uticLoaded = true;
       renderUticMarkersInView();

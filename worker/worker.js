@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.45';
+const VERSION = '3.46';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2617,6 +2617,48 @@ async function handleBusanList(cors, why) {
   h.set('Cache-Control', 'public, max-age=21600');
   return new Response(JSON.stringify(list), { headers: h });
 }
+/* 부산교통정보서비스센터 스마트교차로: 교차로 목록(6시간)과, 누를 때만 그 교차로의 방면별 카메라(1시간)를 받아 준다. */
+const BSITS = 'https://its.busan.go.kr/api-n/v1/bsits/user/sints';
+const BSITS_HDR = { 'User-Agent': UA, 'Accept': 'application/json', 'Referer': 'https://its.busan.go.kr/traffic/smart' };
+const BSITS_HLS = /^https:\/\/its-stream\d{1,2}\.busan\.go\.kr:8443\/rtplive\/[A-Za-z0-9_.-]{1,60}\.stream\/playlist\.m3u8$/;
+async function handleBusanSmartList(cors) {
+  let list = memGet('BSMART');
+  if (!list) {
+    const res = await fetchWithTimeout(BSITS, { headers: BSITS_HDR }, 15000);
+    const body = await res.json().catch(() => null);
+    list = (Array.isArray(body) ? body : []).filter(x => String(x.useFlag) !== '0' && /^I\d{6}$/.test(x.ixrId || ''))
+      .map(x => [x.ixrId, String(x.ixrNm || '').trim(), Number(x.xcrdn), Number(x.ycrdn), String(x.areaCodeNm || '')])
+      .filter(x => x[2] > 34.8 && x[2] < 35.5 && x[3] > 128.7 && x[3] < 129.5);
+    if (list.length < 20) return json({ ok: false, error: 'smart_list_empty', n: list.length, status: res.status }, 502, cors);
+    memSet('BSMART', list, 6 * 3600);
+  }
+  const h = new Headers(cors);
+  h.set('Content-Type', 'application/json; charset=utf-8');
+  h.set('Cache-Control', 'public, max-age=21600');
+  return new Response(JSON.stringify(list), { headers: h });
+}
+async function handleBusanSmartCams(url, env, cors, id) {
+  let cams = memGet('BSC:' + id);
+  if (!cams) {
+    const res = await fetchWithTimeout(`${BSITS}/${id}/cameras`, { headers: BSITS_HDR }, 12000);
+    const body = await res.json().catch(() => null);
+    cams = [];
+    for (const c of Array.isArray(body) ? body : []) {
+      const u = String(c.hlsAddr || '').trim();
+      if (!BSITS_HLS.test(u)) continue;
+      const fb = new URL('/hls', url.origin);
+      fb.searchParams.set('u', u);
+      if (env.HLS_SECRET) fb.searchParams.set('s', await hmacHex(env.HLS_SECRET, u));
+      cams.push({ n: String(c.hmpgIstlLctn || c.istlLctn || '').trim(), o: Number(c.drct) || 0, d: Number(c.arrowDrct ?? c.cmraDrct), lat: Number(c.cmraXCrdn), lng: Number(c.cmraYCrdn), u, fb: fb.toString() });
+    }
+    cams.sort((a, b) => a.o - b.o);
+    memSet('BSC:' + id, cams, 3600);
+  }
+  const h = new Headers(cors);
+  h.set('Content-Type', 'application/json; charset=utf-8');
+  h.set('Cache-Control', 'public, max-age=900');
+  return new Response(JSON.stringify(cams), { headers: h });
+}
 async function handleBusanPlay(request, url, env, cors) {
   if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
   const k = (url.searchParams.get('k') || '').replace(/ /g, '+');
@@ -3037,6 +3079,9 @@ export default {
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
+      if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
+      const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);
+      if (smartMatch) return await handleBusanSmartCams(url, env, cors, smartMatch[1]);
       if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
 
       if (url.pathname === '/tcp-hls') {
