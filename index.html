@@ -5166,9 +5166,13 @@
   function fillYangsanUrls(items) {
     let n = 0;
     items.forEach(c => {
+      if (String(c.url || '').trim()) return;
       const m = /^L2400(\d\d)$/.exec(c.uticId || '');
-      if (!m || String(c.url || '').trim()) return;
-      const k = Number(m[1]);
+      // 이름이 달라 번호가 안 붙은 두 곳: 같은 자리(60m 안)의 어곡사거리(13)·양산축산농협삼거리(17)
+      const near = !m && !c.uticId && [[13, 35.373707, 129.027399], [17, 35.381917, 129.148181]].find(g =>
+        Math.hypot((c.lat - g[1]) * 111000, (c.lng - g[2]) * 90500) <= 60);
+      if (!m && !near) return;
+      const k = m ? Number(m[1]) : near[0];
       if (k < 1 || k > 31) return;
       c.url = `http://114.53.252.3:1935/live/mp4:CCTV${k > 28 ? k + 1 : k}.stream/playlist.m3u8`;
       n++;
