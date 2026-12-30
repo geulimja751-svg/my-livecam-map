@@ -5161,6 +5161,20 @@
     '여객선부두앞한전주':100, '보건소마을중간선착장앞한전주':102, '지도리여객선선착장앞조명탑':104, '승봉대합실옥상마을방송주':106, '이일레해수욕장화장실옥상통신주':108,
     '파출소앞해안도로자립식금속주':110, '중앙천배수갑문금속주':112, '노가리해변금속주':113, '장경리해수욕장가로등주':115, '십리포해수욕장인근경계탑':116,
   };
+  /* 양산시 교통정보센터(http라 워커 /tcp-hls 경유). 2026-12-30에 31대 모두 화면에 찍힌 이름으로 확인:
+     L240001~28은 번호가 같고, 29·30·31(사송롯데캐슬·내송역·13번교차로)은 영상 번호가 하나씩 뒤다. */
+  function fillYangsanUrls(items) {
+    let n = 0;
+    items.forEach(c => {
+      const m = /^L2400(\d\d)$/.exec(c.uticId || '');
+      if (!m || String(c.url || '').trim()) return;
+      const k = Number(m[1]);
+      if (k < 1 || k > 31) return;
+      c.url = `http://114.53.252.3:1935/live/mp4:CCTV${k > 28 ? k + 1 : k}.stream/playlist.m3u8`;
+      n++;
+    });
+    console.log(`[양산시] ${n}개 연결`);
+  }
   const ongjinKey = n => String(n || '').replace(/인천(광역시)?|옹진군?/g, '').replace(/[^가-힣A-Za-z0-9]/g, '');
   const ongjinSpots = Object.keys(ONGJIN_STREAMS).sort((a, b) => b.length - a.length);
   function fillOngjinUrls(items) {
@@ -5684,6 +5698,7 @@
       const openList = await openListP;
       const merged = mergeUticOpenList(itemsAll, Array.isArray(openList) ? openList : []);
       uticData = merged.items;
+      fillYangsanUrls(uticData);
       fillJeonjuUrls(uticData);
       fillGoyangUrls(uticData, await goyangListP);   // 고양시 자체 영상이 먼저(토큰 없이 바로 재생)
       fillGgUrls(uticData, await ggListP);
@@ -7515,7 +7530,7 @@
 
   // 주소 뒤에 ?audit=1 을 붙여 열면 지역별 카메라 점검 화면을 띄운다
   if (new URLSearchParams(location.search).has('audit')) {
-    const el = document.createElement('script'); el.src = (new URLSearchParams(location.search).get('audit') === 'yangsan' ? 'yangsan.js?' : 'audit.js?') + Date.now(); document.body.appendChild(el);
+    const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);
   }
 
   /* 휴대폰 카메라 패널: 손잡이를 위아래로 끌어 높이 조절, 아래로 끝까지 내리면 닫기 */
