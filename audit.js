@@ -42,6 +42,8 @@
   listText = '[목록] 카메라 ' + uticData.length + '대, 지역 ' + names.length + '곳\n' + names.map(n => n + ' | ' + reg.get(n).length + '대 | ' + top(reg.get(n))).join('\n')
     + '\n\n[교량] 홍수통제소 ' + uticData.filter(flood).length + '대 / 이름이 "교"로 끝나지만 홍수통제소가 아닌 카메라 ' + bridge.length + '대\n주소: ' + top(bridge)
     + '\n' + bridge.slice(0, 60).map(c => c.name + ' <' + hostOf(c) + '>').join(' / ');
+  const nu = {}; uticData.filter(c => hostOf(c) === '(주소 없음)').forEach(c => { const w = String(c.name || '').trim().split(/\s+/), k = (c.__rg || near(c)) + (PROV[w[0]] || w.length < 2 ? '' : '/' + w[0]); (nu[k] = nu[k] || []).push(c); });
+  listText = '[주소 없음] ' + Object.values(nu).reduce((a, l) => a + l.length, 0) + '대\n' + Object.entries(nu).sort((a, b) => b[1].length - a[1].length).slice(0, 40).map(([k, l]) => k + ' ' + l.length + '대: ' + l.slice(0, 3).map(c => c.name + ' (' + (+c.lat).toFixed(2) + ',' + (+c.lng).toFixed(2) + ')').join(', ')).join('\n') + '\n\n' + listText;
   show(); st('목록 점검이 끝났어요. 한국에서 접속 중이면 "재생 점검 시작"을 눌러 주세요(약 3~5분).');
   $('auRun').disabled = false;
 
