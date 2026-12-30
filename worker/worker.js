@@ -3119,6 +3119,15 @@ export default {
       const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
+      if (url.pathname === '/probe') {   // 임시: 평택·수원 교통정보센터 공개 페이지 확인용
+        const T = b => new Response(b, { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+        const h = url.searchParams.get('h'), p = url.searchParams.get('p') || '/';
+        if (h === 'gg') { const l = await (await handleGgList(cors)).json(); return T(l.filter(x => x[0] === 6723 || (Math.abs(x[2] - 37.35) < .03 && Math.abs(x[3] - 127.21) < .03) || (Math.abs(x[2] - 37.2654) < .006 && Math.abs(x[3] - 127.0158) < .008)).map(x => x.join(' ')).join('\n')); }
+        if (!['its.pyeongtaek.go.kr', 'its.suwon.go.kr'].includes(h) || !/^\/[\w\/.\-]*$/.test(p)) return T('no');
+        const r = await fetch(`https://${h}${p}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) });
+        const t = await r.text(), re = /cctv|<script[^>]+src|m3u8|\.json/i;
+        return T(r.status + ' ' + t.length + '\n' + (url.searchParams.has('all') ? t.slice(0, 30000) : t.split('\n').map(x => x.trim()).filter(x => re.test(x)).map(x => x.slice(0, 260)).join('\n').slice(0, 14000)));
+      }
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
