@@ -470,6 +470,11 @@
   .list-category-filters button:hover{ border-color:var(--accent); color:var(--text); }
   .list-category-filters button.active{ background:rgba(79,179,255,0.14); border-color:rgba(79,179,255,0.5); color:var(--accent); }
   .list-category-filters button[data-category="kbs"].active{ background:rgba(244,114,182,0.14); border-color:rgba(244,114,182,0.5); color:#F9A8D4; }
+  .list-category-filters button[data-category="coast"].active{ background:rgba(255,224,102,.14); border-color:rgba(255,224,102,.5); color:#ffe066; }
+  .list-items li.coast .tag{ background:#ffe066 !important; box-shadow:none; }
+  .list-items li.list-section-divider.coast{ color:#ffe066; }
+  .list-items li.list-section-divider.coast::before,
+  .list-items li.list-section-divider.coast::after{ background:rgba(255,224,102,.42); }
   .list-category-filters button[data-category="seafog"].active{ background:rgba(103,215,232,0.14); border-color:rgba(103,215,232,0.5); color:#67D7E8; }
   .list-items li .nm{
     flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0;
@@ -604,6 +609,9 @@
   .cam-marker.kbs-disaster.active{ --m:#ff9fd0; --g:rgba(255,159,208,.3); --g2:rgba(255,159,208,.1); }
   .cam-marker.seafog{ --m:#2dd4bf; --g:rgba(45,212,191,.24); --g2:rgba(45,212,191,.08); }   /* 해무관측소: 청록 */
   .cam-marker.seafog.active{ --m:#99f6e4; --g:rgba(153,246,228,.32); --g2:rgba(153,246,228,.1); }
+  /* 연안포털(해변 사진): 모래빛 노랑 + 흰 테두리 고리 */
+  .cam-marker.coast{ --m:#ffe066; --g:rgba(255,224,102,.3); --g2:rgba(255,224,102,.1); }
+  .cam-marker.coast.active{ --m:#22c55e; --g:rgba(34,197,94,.34); --g2:rgba(34,197,94,.12); }
   .cam-marker::before{
     content:''; position:absolute; inset:5px; border-radius:50%; background:var(--m); z-index:1;
     box-shadow:0 0 2px var(--m), 0 0 0 1px rgba(0,0,0,.35);
@@ -611,6 +619,7 @@
   }
   .cam-marker:hover::before{ transform:scale(1.25); }
   .cam-marker.active::before{ inset:3px; }
+  .cam-marker.coast::before{ inset:4px; border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.45); }
   .cam-marker::after{
     content:''; position:absolute; inset:-3px; border-radius:50%; pointer-events:none;
     background:radial-gradient(circle, var(--g) 0, var(--g2) 42%, transparent 70%);
@@ -1008,6 +1017,32 @@
   /* 아이패드 Safari 전체 화면: 왼쪽 위 닫기(✕) 버튼과 겹치지 않게 제목·날씨 카드를 아래로 */
   body.ambient.amb-applefs .amb-top{ padding-top:34px; padding-left:18px; }
 
+  /* 해변 사진 보기: 새 사진이 부드럽게 겹쳐 바뀌고, 휠·두 손가락·두 번 누르기로 확대한다 */
+  .coast-view{ position:absolute; inset:0; overflow:hidden; background:#05070b; touch-action:pan-y; user-select:none; -webkit-user-select:none; cursor:zoom-in; }
+  .coast-view.zoomed{ touch-action:none; cursor:grab; }
+  .coast-view.dragging{ cursor:grabbing; }
+  .coast-back{ position:absolute; inset:-30px; background:center/cover no-repeat; filter:blur(22px) brightness(.45); }
+  .coast-stage{ position:absolute; inset:0; transform-origin:0 0; will-change:transform; }
+  .coast-stage img{ position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; -webkit-user-drag:none; animation:coastIn .45s ease; }
+  @keyframes coastIn{ from{ opacity:0; } to{ opacity:1; } }
+  .coast-chip, .coast-reset{ position:absolute; bottom:10px; z-index:3; display:flex; align-items:center; gap:7px; padding:6px 11px; border-radius:999px; border:0;
+    background:rgba(8,12,20,.6); -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); color:#e5e7eb; font-family:inherit; font-size:11px; font-weight:600; line-height:1; }
+  .coast-chip{ left:10px; pointer-events:none; transition:opacity .4s; }
+  .coast-chip i{ width:7px; height:7px; border-radius:50%; background:#ffe066; flex:none; }
+  .coast-chip.tick i{ animation:coastTick .9s ease-out; }
+  @keyframes coastTick{ from{ box-shadow:0 0 0 0 rgba(255,224,102,.75); } to{ box-shadow:0 0 0 9px rgba(255,224,102,0); } }
+  .coast-chip span{ max-width:130px; overflow:hidden; white-space:nowrap; transition:max-width .5s ease, opacity .4s; }
+  .coast-chip.mini{ background:rgba(8,12,20,.35); gap:0; padding:6px; }
+  .coast-chip.mini span{ max-width:0; opacity:0; }   /* 사진에 찍힌 시각을 가리지 않게 점만 남긴다 */
+  .coast-chip.old i{ background:#94a3b8; }
+  .coast-reset{ right:10px; cursor:pointer; opacity:0; pointer-events:none; transition:opacity .2s; }
+  .coast-view.zoomed .coast-reset{ opacity:1; pointer-events:auto; }
+  body.ambient .coast-chip, body.ambient .coast-reset{ display:none; }
+  body.ambient.amb-cover .coast-stage img{ object-fit:cover; }
+  .panel.is-photo .footer-switches{ display:none; }
+  .panel-desc a.src-link, #panelDesc a{ color:#9cc9ff; text-decoration:none; }
+  #panelDesc a:hover{ text-decoration:underline; }
+
   #videoWrap iframe.yt-parked{ visibility:hidden; position:absolute; inset:0; }
   /* 영상 하나에 두 화면이 나란히 붙은 카메라: 왼쪽/오른쪽만 크게 보기 */
   .split-pick{ position:absolute; top:8px; right:8px; z-index:3; display:flex; gap:2px; padding:2px; border-radius:999px; background:rgba(10,14,24,.62); backdrop-filter:blur(6px); opacity:.55; transition:opacity .2s; }
@@ -1083,6 +1118,7 @@
       <button type="button" data-category="general">일반 카메라</button>
       <button type="button" data-category="kbs">KBS 재난포털</button>
       <button type="button" data-category="seafog">해무관측소</button>
+      <button type="button" data-category="coast">연안포털</button>
     </div>
     <div class="list-filters" id="listFilters">
       <button type="button" data-filter="all" class="active">전체</button>
@@ -1303,6 +1339,7 @@
   <label><input type="checkbox" data-f="yt" checked><i style="--c:#4fb3ff"></i>유튜브·일반</label>
   <label><input type="checkbox" data-f="kbs" checked><i style="--c:#f472b6"></i>KBS 재난포털</label>
   <label><input type="checkbox" data-f="seafog" checked><i style="--c:#2dd4bf"></i>해무·조위관측소</label>
+  <label><input type="checkbox" data-f="coast" checked><i style="--c:#ffe066"></i>연안포털 해변 (사진)</label>
   <div class="fp-group">CCTV <small>(ITS·UTIC 켰을 때)</small></div>
   <label><input type="checkbox" data-f="traffic" checked><i style="--c:#ffb020"></i>교통 CCTV</label>
   <label><input type="checkbox" data-f="flood" checked><i style="--c:#22d3ee"></i>교량 (홍수통제소)</label>
@@ -2098,9 +2135,27 @@
     }
   }
 
+  /* 해양수산부 연안포털 해변 사진(사용자가 이용 허락을 받음). [번호, 이름, 위도, 경도]
+     번호와 위치는 2026-12-31 포털 목록 기준. 코드에만 두고 Firebase에는 저장하지 않는다. */
+  const COAST_PAGE = 'https://coast.mof.go.kr/coastScene/coastMediaService.do';
+  const COAST_GATE = 'https://coast.mof.go.kr/serviceGateway.jsp?http://10.176.62.134:9001/tilemapApi.do?url=';
+  const COAST_LIST = [
+    [0,'영덕 고래불',36.59939,129.41139],[2,'거제 구조라',34.80855,128.69067],[4,'강릉 남항진',37.76296,128.95652],[9,'남해 상주',34.72078,127.98805],
+    [17,'경주 전촌·나정',35.78489,129.49128],[51,'강릉 강문',37.79462,128.91733],[52,'강릉 경포',37.80545,128.90784],[54,'강릉 염전',37.74198,128.98426],
+    [55,'강릉 영진',37.86916,128.84528],[57,'고성 공현진',38.35817,128.50905],[58,'고성 교암',38.29105,128.54697],[59,'고성 봉포',38.25275,128.56629],
+    [60,'고성 초도',38.4907,128.43038],[61,'군산 선유도',35.8162,126.41123],[62,'삼척 하맹방',37.39416,129.2254],[63,'보령 대천',36.30563,126.51605],
+    [65,'삼척 원평',37.31988,129.27222],[66,'서귀포 신양',33.435,126.92313],[67,'서귀포 중문',33.24498,126.4117],[69,'속초 영랑',38.21346,128.5983],
+    [71,'신안 대광',35.10307,126.06957],[72,'안산 방아머리',37.28392,126.56805],[73,'옹진 장골',37.24888,126.31591],[74,'울산 정자',35.62836,129.44183],
+    [75,'울산 진하',35.38342,129.3461],[76,'울진 월송정',36.74094,129.47209],[78,'태안 꽃지',36.49694,126.33521],[79,'태안 만리포',36.78642,126.1336],
+    [80,'부산 송도',35.07545,129.01676],[81,'부산 해운대',35.15865,129.15987],[82,'울진 봉평',37.0445,129.4138],[84,'울진 금음리',36.6737,129.4408],
+    [85,'목포 대반동',34.7888,126.366],[86,'여수 온동',34.8924,127.7269],[87,'속초 장사',38.2193,128.592],[88,'삼척 문암·초곡',37.31,129.2859],
+  ];
+  const coastCams = () => COAST_LIST.map(([id, name, lat, lng]) => ({ name: name + ' 해변', lat, lng, region: '한국', category: 'coast', coastId: id, desc: '연안포털 해변 사진' }));
+  const isCoastCam = c => c?.coastId != null;
+
   async function saveCamsToFirebase() {
     try {
-      await CAMS_DOC.set({ items: cams, updatedAt: Date.now() });
+      await CAMS_DOC.set({ items: cams.filter(c => !isCoastCam(c)), updatedAt: Date.now() });
       console.log('[Firebase] cameras 저장', cams.length, '개');
       return true;
     } catch (e) {
@@ -2423,6 +2478,7 @@
   function stopVideo() {
     window.__stopMp4Stream?.();
     loadBar.reset();
+    try { window.__stopCoast?.(); } catch (_) {}
     try { window.__stopJeonju?.(); } catch (_) {}
     try { document.getElementById('cctvVideo')?.__saveStill?.(); } catch (_) {}
     if (activeHls) { try { activeHls.destroy(); } catch (e) {} activeHls = null; }
@@ -2799,6 +2855,110 @@
     maxBufferHole: 0.3
   };
 
+  /* 해변 사진 보기: 포털과 같은 간격(4초, 휴대폰은 데이터를 아끼려고 8초)으로 새 사진을 받아 겹쳐 바꾼다.
+     다 받은 사진만 보여 주므로 깜빡이지 않고, 확대한 상태도 그대로다. 창을 닫거나 탭이 가려지면 멈춘다. */
+  function showCoast(cam) {
+    const wrap = document.getElementById('videoWrap'), $ = id => document.getElementById(id);
+    const file = `${cam.coastId}_0.jpg`;
+    const live = `${COAST_GATE}http://220.95.232.18:8080/img/${file}`, saved = `${COAST_GATE}http://220.95.232.18/camera/${file}`;
+    const every = isTouchLike() ? 8000 : 4000;
+    ['panelEditBtn', 'panelDeleteBtn', 'panelRefreshBtn', 'openYtBtn'].forEach(id => { const b = $(id); if (b) b.style.display = 'none'; });
+    panel.classList.add('is-photo');
+    $('liveBadgeText').textContent = '사진';
+    $('openTabBtn').href = live;
+    if ($('panelYtTitle')) $('panelYtTitle').style.display = 'none';
+    $('panelDesc').innerHTML = `출처: <a href="${COAST_PAGE}" target="_blank" rel="noopener">해양수산부 연안포털</a>`;
+    $('panelSrc').textContent = '휠·두 손가락·두 번 누르기로 확대';
+    wrap.innerHTML = '<div class="coast-view"><div class="coast-back"></div><div class="coast-stage"></div>'
+      + '<div class="video-state"><div class="spin"></div><div>해변 사진 받는 중…</div></div>'
+      + `<div class="coast-chip" style="opacity:0"><i></i><span></span></div><button type="button" class="coast-reset">원래 크기</button></div>`;
+    const view = wrap.querySelector('.coast-view'), stage = view.querySelector('.coast-stage'), chip = view.querySelector('.coast-chip');
+    let timer = 0, dead = false, busy = false, fails = 0;
+    const alive = () => !dead && view.isConnected;
+    const load = src => new Promise((ok, no) => {
+      const im = new Image(), t = setTimeout(() => { im.src = ''; no(new Error('시간 초과')); }, 20000);
+      im.alt = displayCamName(cam.name); im.draggable = false; im.referrerPolicy = 'no-referrer';
+      im.onload = () => { clearTimeout(t); im.naturalWidth > 1 ? ok(im) : no(new Error('빈 사진')); };
+      im.onerror = () => { clearTimeout(t); no(new Error('사진을 받지 못함')); };
+      im.src = src + '?' + Date.now();
+    });
+    function put(im, old) {
+      if (!stage.firstChild) view.querySelector('.coast-back').style.backgroundImage = `url("${im.src}")`;
+      view.querySelector('.video-state')?.remove();
+      stage.appendChild(im);
+      setTimeout(() => { while (stage.childNodes.length > 1) stage.firstChild.remove(); }, 600);
+      chip.style.opacity = ''; chip.classList.toggle('old', old);
+      chip.lastElementChild.textContent = old ? '최근 저장된 사진' : `${every / 1000}초마다 새 사진`;
+      if (old || !chip.dataset.said) { chip.dataset.said = '1'; chip.classList.remove('mini'); setTimeout(() => chip.classList.add('mini'), 4000); }
+      chip.classList.remove('tick'); void chip.offsetWidth; if (!old) chip.classList.add('tick');
+    }
+    async function tick() {
+      clearTimeout(timer);
+      if (!alive() || busy || document.hidden) return;
+      busy = true;
+      try { const im = await load(live); if (alive()) { fails = 0; put(im, false); } }
+      catch (_) {
+        fails++;
+        if (alive() && (!stage.firstChild || fails === 3)) {   // 실시간 사진이 없으면 포털에 저장된 최근 사진
+          try { const im = await load(saved); if (alive()) put(im, true); }
+          catch (e) {
+            if (alive() && !stage.firstChild) view.querySelector('.video-state').innerHTML = '<div>지금은 사진을 받을 수 없어요</div><small>해변 카메라나 연안포털이 쉬고 있을 수 있습니다. 자동으로 다시 시도합니다.</small>';
+          }
+        }
+      }
+      busy = false;
+      if (alive()) timer = setTimeout(tick, fails ? Math.min(every * (fails + 1), 30000) : every);
+    }
+    const onVis = () => { if (!document.hidden) tick(); };
+    document.addEventListener('visibilitychange', onVis);
+    window.__stopCoast = () => { dead = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); panel.classList.remove('is-photo'); window.__stopCoast = null; };
+
+    // 확대·이동
+    let z = 1, x = 0, y = 0, lastTap = 0, moved = false, pinch = 0;
+    const pts = new Map(), MAXZ = 6;
+    const apply = () => {
+      const w = view.clientWidth, h = view.clientHeight;
+      if (z <= 1.01) { z = 1; x = y = 0; }
+      x = Math.min(0, Math.max(w - w * z, x)); y = Math.min(0, Math.max(h - h * z, y));
+      stage.style.transform = z === 1 ? '' : `translate(${x}px,${y}px) scale(${z})`;
+      view.classList.toggle('zoomed', z > 1);
+    };
+    const zoomAt = (cx, cy, nz) => {
+      const b = view.getBoundingClientRect(), px = cx - b.left, py = cy - b.top;
+      nz = Math.min(MAXZ, Math.max(1, nz));
+      x = px - (px - x) * nz / z; y = py - (py - y) * nz / z; z = nz; apply();
+    };
+    view.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.clientX, e.clientY, z * Math.exp(-e.deltaY * .0018)); }, { passive: false });
+    view.addEventListener('pointerdown', e => {
+      if (e.target.closest('.coast-reset') || (e.pointerType === 'mouse' && e.button)) return;
+      pts.set(e.pointerId, [e.clientX, e.clientY]); moved = false; pinch = 0;
+      if (z > 1 || pts.size > 1) pts.forEach((_, id) => { try { view.setPointerCapture(id); } catch (_) {} });
+      if (z > 1) view.classList.add('dragging');
+    });
+    view.addEventListener('pointermove', e => {
+      const p = pts.get(e.pointerId); if (!p) return;
+      const dx = e.clientX - p[0], dy = e.clientY - p[1];
+      if (pts.size === 1 && !moved && Math.hypot(dx, dy) < 4) return;
+      moved = true; pts.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pts.size === 2) {
+        const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        if (pinch) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, z * d / pinch);
+        pinch = d;
+      } else if (z > 1) { x += dx; y += dy; apply(); }
+    });
+    const up = e => {
+      if (!pts.delete(e.pointerId)) return;
+      pinch = 0; if (!pts.size) view.classList.remove('dragging');
+      if (e.type !== 'pointerup' || moved || pts.size) return;
+      const now = Date.now();
+      if (now - lastTap < 320) { lastTap = 0; zoomAt(e.clientX, e.clientY, z > 1 ? 1 : 2.5); } else lastTap = now;
+    };
+    view.addEventListener('pointerup', up); view.addEventListener('pointercancel', up);
+    view.querySelector('.coast-reset').addEventListener('click', () => { z = 1; apply(); });
+    new ResizeObserver((_, ro) => { if (view.isConnected) apply(); else ro.disconnect(); }).observe(view);
+    tick();
+  }
+
   async function openCam(cam, marker) {
     setControllerToggleMode('none');
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
@@ -2847,6 +3007,8 @@
     panel.classList.add('open');
     requestAnimationFrame(() => { refreshMapSize(); setTimeout(refreshMapSize, 320); });
     hint.classList.add('hidden');
+
+    if (isCoastCam(cam)) { showCoast(cam); return; }
 
     // 일반 HLS는 원본 직접 요청, KBS/부산 안전도시는 필요한 경우에만 Worker를 거쳐 재생한다.
     const storedDirectUrl = String(cam.externalUrl || '').trim();
@@ -3229,9 +3391,9 @@
 
   /* 지도 필터: 종류별로 마커를 숨긴다. 고른 값은 이 브라우저에 기억한다. */
   const MAP_FILTER_KEY = 'map-filter-v1';
-  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, traffic: true, flood: true, busanDis: true, smart: true, nourl: true };
+  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, coast: true, traffic: true, flood: true, busanDis: true, smart: true, nourl: true };
   let mapFilter = (() => { try { return { ...MAP_FILTER_DEFAULT, ...JSON.parse(localStorage.getItem(MAP_FILTER_KEY) || '{}') }; } catch (_) { return { ...MAP_FILTER_DEFAULT }; } })();
-  const camFilterKind = cam => isKbsDisasterCam(cam) ? 'kbs' : isSeaFogCam(cam) ? 'seafog' : 'yt';
+  const camFilterKind = cam => isCoastCam(cam) ? 'coast' : isKbsDisasterCam(cam) ? 'kbs' : isSeaFogCam(cam) ? 'seafog' : 'yt';
   const camFilterPass = cam => mapFilter[camFilterKind(cam)] !== false;
   function cctvFilterKind(c) {
     if (c.busanKind === '재난') return 'busanDis';
@@ -3242,7 +3404,7 @@
   }
   const cctvFilterPass = c => mapFilter[cctvFilterKind(c)] !== false;
   function addCamMarker(cam) {
-    const markerClass = isKbsDisasterCam(cam) ? 'cam-marker kbs-disaster' : isSeaFogCam(cam) ? 'cam-marker seafog' : 'cam-marker';
+    const markerClass = isCoastCam(cam) ? 'cam-marker coast' : isKbsDisasterCam(cam) ? 'cam-marker kbs-disaster' : isSeaFogCam(cam) ? 'cam-marker seafog' : 'cam-marker';
     const icon = L.divIcon({ className: markerClass, iconSize: [20, 20] });
     const marker = L.marker([cam.lat, cam.lng], { icon });
     if (camFilterPass(cam)) marker.addTo(map);
@@ -4596,6 +4758,7 @@
 
   // 카메라 URL 및 사용자가 지정한 카테고리로 목록 분류.
   function getCamCategory(cam) {
+    if (isCoastCam(cam)) return 'coast';
     const selected = String(cam?.category || '').toLowerCase();
     if (['general', 'kbs', 'seafog'].includes(selected)) return selected;
     const url = cam?.externalUrl || cam?.url || cam?.streamUrl || cam?.videoUrl || '';
@@ -4617,6 +4780,7 @@
     general: { title: '일반 카메라', className: 'general' },
     kbs: { title: 'KBS 재난포털', className: 'kbs' },
     seafog: { title: '해무관측소', className: 'seafog' },
+    coast: { title: '연안포털 해변', className: 'coast' },
   });
 
   function inferCamCategoryFromUrl(url) {
@@ -6665,7 +6829,7 @@
     });
     if (firebaseDocCount == null) firebaseDocCount = matched;
 
-    let text = `DB ${matched}/${cams.length}`;
+    let text = `DB ${matched}/${cams.filter(c => !isCoastCam(c)).length}`;
     if (stale > 0) text += ` · 만료 ${stale}`;
 
     let offCount = 0, lastOffTs = 0;
@@ -7029,7 +7193,7 @@
     });
 
     // 카테고리별로 구역을 나누고, 각 구역 안에서는 기존 시청자 수/오프라인 정렬을 유지한다.
-    const categoryOrder = ['general', 'kbs', 'seafog'];
+    const categoryOrder = ['general', 'kbs', 'seafog', 'coast'];
     const displaySorted = categoryOrder.flatMap(category => sorted.filter(c => getCamCategory(c) === category));
     let lastCategory = null;
 
@@ -7047,6 +7211,7 @@
       const li = document.createElement('li');
       if (category === 'kbs') li.classList.add('kbs-disaster');
       if (category === 'seafog') li.classList.add('seafog');
+      if (category === 'coast') li.classList.add('coast');
       const vid = getStoredVideoId(c);
       const resolveStatus = vid ? null : getResolveStatus(c);
       const liveState = vid ? getLiveState(vid) : null;
@@ -7059,6 +7224,7 @@
         initial = `(${formatAgo(resolveStatus.ts)}) 라이브 아님`;
         statusText = true;
       }
+      else if (isCoastCam(c)) { initial = '사진'; statusText = true; }
       else if (c.externalUrl && !isResolverUrl(c.externalUrl)) {
         // 직접 URL은 YouTube 라이브 확인 대상이 아니므로 확인 실패 상태를 표시하지 않는다.
         initial = '직접 링크';
@@ -7327,7 +7493,7 @@
     let target = editingCam || null;
     if (!target) {
       const nameKey = displayCamName(name).trim().toLowerCase();
-      const existing = cams.find(c => displayCamName(c.name).trim().toLowerCase() === nameKey);
+      const existing = cams.find(c => !isCoastCam(c) && displayCamName(c.name).trim().toLowerCase() === nameKey);
       if (existing) {
         const okUpdate = confirm(
           '같은 이름으로 저장된 라이브캠이 있습니다.\n\n"' + displayCamName(existing.name) + '"\n\n기존 항목을 새 정보로 업데이트할까요?'
@@ -7337,7 +7503,7 @@
       }
     } else {
       const nameKey = displayCamName(name).trim().toLowerCase();
-      const conflict = cams.find(c => c !== editingCam && displayCamName(c.name).trim().toLowerCase() === nameKey);
+      const conflict = cams.find(c => c !== editingCam && !isCoastCam(c) && displayCamName(c.name).trim().toLowerCase() === nameKey);
       if (conflict) {
         alert('같은 이름의 다른 라이브캠이 이미 있습니다. 다른 이름을 사용해 주세요.');
         return;
@@ -7401,7 +7567,7 @@
         cams.push(camData);
         const ok = await saveCamsToFirebase();
         codeText.textContent = ok
-          ? ('Firebase에 저장됨 (' + cams.length + '개)\n이름: ' + name + '\n좌표: ' + camData.lat + ', ' + camData.lng)
+          ? ('Firebase에 저장됨 (' + cams.filter(c => !isCoastCam(c)).length + '개)\n이름: ' + name + '\n좌표: ' + camData.lat + ', ' + camData.lng)
           : 'Firebase 저장 실패 — 콘솔을 확인하세요.';
         codeResult.classList.add('show');
         btnCopy.textContent = '메시지 복사';
@@ -7472,7 +7638,7 @@
 
   // 페이지 시작: 카메라 목록(Firebase) + resolved 캐시 로드
   (async () => {
-    cams = await loadCamsFromFirebase();
+    cams = (await loadCamsFromFirebase()).concat(coastCams());
     cams.forEach(addCamMarker);
     fitAllCams();
     requestAnimationFrame(() => { refreshMapSize(); setTimeout(refreshMapSize, 200); });
@@ -7791,7 +7957,7 @@
 
     /* ---------- 자동 넘김 ---------- */
     function candidates() {
-      const usable = c => camMarkers.has(c) && !isUnwatchable(c);
+      const usable = c => camMarkers.has(c) && !isUnwatchable(c) && (!isCoastCam(c) || activeCategoryFilter === 'coast');   // 해변 사진은 '연안포털'을 골랐을 때만
       // 목록에서 고른 카테고리/지역 필터를 따른다. 결과가 없으면 전체에서 고른다.
       let list = cams.filter(c => usable(c) && matchCategoryFilter(c) && matchListFilter(c));
       if (!list.length) list = cams.filter(usable);
@@ -7811,7 +7977,7 @@
       if (cam && isUnwatchable(cam)) return true;
       const wrap = $('videoWrap');
       if (!wrap) return false;
-      if (wrap.querySelector('iframe:not(.yt-parked), video')) return false;
+      if (wrap.querySelector('iframe:not(.yt-parked), video, .coast-stage img')) return false;
       return !!wrap.querySelector('.video-state') && !wrap.querySelector('.spin');
     }
     function pickNext(dir) {
@@ -7853,7 +8019,7 @@
         if (activeCamForPanel !== cam) return;
         const dead = showsDeadState(cam);
         const wrap = $('videoWrap');
-        const playing = wrap && wrap.querySelector('iframe:not(.yt-parked), video');
+        const playing = wrap && wrap.querySelector('iframe:not(.yt-parked), video, .coast-stage img');
         // 오프라인 안내가 뜨면(자동 넘김이 아니어도) 바로, 25초 동안 재생 화면이 안 생기면 자동 넘김일 때만 건너뛴다.
         if (dead || (tourOn && !playing && Date.now() - startedAt > 25000)) {
           if (consecutiveSkips >= Math.max(3, candidates().length)) return; // 전부 실패하면 멈춘다
