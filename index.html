@@ -5482,7 +5482,7 @@
   }
   const smartCamCache = new Map();
   // '만덕 119안전센터_동' → '동', '조만교 김해방면' → '김해방면'
-  const smartLabel = (n, ixr) => { const s = String(n || '').trim(); const t = s.includes('_') ? s.split('_').pop() : s.replace(ixr || '', '').trim(); return (t || s).slice(0, 10); };
+  const smartLabel = (n, ixr) => { const s = String(n || '').trim(); const m = s.match(/[_-]\s*([^_-]+)$/); const t = m ? m[1].trim() : s.replace(ixr || '', '').trim(); return (t || s).slice(0, 10); };
   async function loadSmartCams(id) {
     if (smartCamCache.has(id)) return smartCamCache.get(id);
     const r = await fetch(`${KBS_AUTO_WORKER_ORIGIN}/busan/smart/${id}.json`);
