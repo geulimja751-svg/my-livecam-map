@@ -23,7 +23,7 @@
     $('auRun').style.display = 'none';
     const W = 'https://utic-cctv-proxy.soop-proxy.workers.dev';
     const list = await (await fetch(W + '/busan/smart.json')).json();
-    const out = { 안쪽: 0, 바깥쪽: 0, 옆: 0, 좌표없음: 0, 실패: 0 }, odd = [];
+    const out = { 바깥쪽: 0, 안쪽: 0, 옆: 0, 좌표없음: 0, 실패: 0 }, odd = [];
     for (let i = 0; i < list.length; i++) {
       const [id, nm, lat, lng] = list[i];
       st(`교차로 ${i + 1}/${list.length} 확인 중…`);
@@ -33,10 +33,10 @@
           const ky = c.lat - lat, kx = (c.lng - lng) * Math.cos(lat * Math.PI / 180);
           if (!Number.isFinite(ky) || !Number.isFinite(kx) || Math.hypot(kx, ky) * 111000 < 4) { out.좌표없음++; odd.push(`${nm} · ${c.n} · 좌표 없음/중심과 같음 · 각도 ${c.d}`); continue; }
           const pos = (Math.atan2(kx, ky) * 180 / Math.PI + 360) % 360, d = Number(c.d);
-          const diff = Math.abs(((d - pos) % 360 + 540) % 360 - 180); // 0=교차로 쪽을 봄, 180=바깥을 봄
-          const k = diff < 60 ? '안쪽' : diff > 120 ? '바깥쪽' : '옆';
+          const diff = Math.abs(((d - pos) % 360 + 540) % 360 - 180); // 0=설치한 쪽(바깥)을 가리킴, 180=교차로 중심을 가리킴
+          const k = diff < 60 ? '바깥쪽' : diff > 120 ? '안쪽' : '옆';
           out[k]++;
-          if (k !== '안쪽') odd.push(`${nm} · ${c.n} · ${k} · 설치 ${Math.round(pos)}° / 보는 ${d}°`);
+          if (k !== '바깥쪽') odd.push(`${nm} · ${c.n} · ${k} · 설치 ${Math.round(pos)}° / 보는 ${d}°`);
         }
       } catch (e) { out.실패++; odd.push(`${nm} · 목록 실패`); }
     }
