@@ -3119,6 +3119,11 @@ export default {
       const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
+      if (url.pathname === '/coast/page') {   // 임시: 연안포털 해변 목록 확인용
+        const r = await fetch('https://coast.mof.go.kr/coastScene/coastMediaService.do', { signal: AbortSignal.timeout(15000) });
+        const t = await r.text();
+        return new Response(r.status + '\n' + t.slice(0, 200000), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      }
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
