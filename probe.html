@@ -1,14 +1,10 @@
 <!doctype html><meta charset="utf-8"><title>probe</title>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
-<style>body{margin:0;background:#000;color:#fff;font:12px sans-serif;display:grid;grid-template-columns:repeat(4,1fr);gap:2px}div{position:relative}video{width:100%;aspect-ratio:16/9;background:#222;display:block}p{margin:0;white-space:pre-wrap}</style>
+<style>body{margin:0;background:#000;color:#fff;font:11px sans-serif;display:grid;grid-template-columns:repeat(4,1fr);gap:2px}video{width:100%;aspect-ratio:16/9;background:#222;display:block}p{margin:0;white-space:pre-wrap}</style>
 <script>
-/* 임시: 원주 영상 재생 설정 비교 */
-const F={enableWorker:true,lowLatencyMode:true,liveSyncDurationCount:1,liveMaxLatencyDurationCount:4,initialLiveManifestSize:1,startFragPrefetch:true,maxBufferLength:8,maxMaxBufferLength:20,backBufferLength:15,maxBufferHole:.3};
-const V={def:{},fast:F,noLL:{...F,lowLatencyMode:false},sync3:{...F,liveSyncDurationCount:3,liveMaxLatencyDurationCount:10},noPre:{...F,startFragPrefetch:false},buf30:{...F,maxBufferLength:30,maxMaxBufferLength:60},sync2:{...F,liveSyncDurationCount:2,liveMaxLatencyDurationCount:6},hole1:{...F,maxBufferHole:.1}};
-const n=new URLSearchParams(location.search).get('id')||'T107';
-addEventListener('DOMContentLoaded',async()=>{const u='https://utic-cctv-proxy.soop-proxy.workers.dev/tcp-hls?u='+encodeURIComponent('http://211.34.248.240:1935/live/'+n+'.stream/playlist.m3u8');
-const pre=document.createElement('p');pre.style.gridColumn='1/-1';document.body.appendChild(pre);
-const t=await(await fetch(u)).text();const c=(t.match(/^[^#\s].*$/m)||[])[0];const t2=c?await(await fetch(new URL(c,u))).text():'';pre.textContent=(t+'\n'+t2).split('\n').map(x=>x.slice(0,110)).join('\n');
-Object.entries(V).forEach(([k,cfg])=>{const d=document.createElement('div'),v=document.createElement('video'),p=document.createElement('p');v.muted=true;v.autoplay=true;d.append(v,p);document.body.appendChild(d);const e=[];const h=new Hls(cfg);h.loadSource(u);h.attachMedia(v);h.on(Hls.Events.ERROR,(_,x)=>e.push((x.fatal?'!':'')+x.details));let fr='';h.on(Hls.Events.FRAG_BUFFERED,(_,x)=>{fr+=x.frag.sn+':'+x.frag.start.toFixed(1)+' '});
-setInterval(()=>{const b=[...Array(v.buffered.length)].map((_,i)=>v.buffered.start(i).toFixed(1)+'~'+v.buffered.end(i).toFixed(1)).join(',');p.textContent=k+' t='+v.currentTime.toFixed(1)+' rs='+v.readyState+' buf='+b+' dur='+v.duration+'\n'+[...new Set(e)].join(',')+'\n'+fr.slice(0,120)},500)})});
+/* 임시: 원주 영상 확인 ?ids=T011.stream_160p,T107.stream */
+const F={enableWorker:true,lowLatencyMode:true,liveSyncDurationCount:2,liveMaxLatencyDurationCount:6,initialLiveManifestSize:1,startFragPrefetch:true,maxBufferLength:8,maxMaxBufferLength:20,backBufferLength:15,maxBufferHole:.3};
+addEventListener('DOMContentLoaded',()=>new URLSearchParams(location.search).get('ids').split(',').forEach(k=>{const u='https://utic-cctv-proxy.soop-proxy.workers.dev/tcp-hls?u='+encodeURIComponent('http://211.34.248.240:1935/live/'+k+'/playlist.m3u8');
+const d=document.createElement('div'),v=document.createElement('video'),p=document.createElement('p');v.muted=true;v.autoplay=true;d.append(v,p);document.body.appendChild(d);const e=[];const h=new Hls(F);h.loadSource(u);h.attachMedia(v);h.on(Hls.Events.ERROR,(_,x)=>e.push((x.fatal?'!':'')+x.details));let fr='',i0='';h.on(Hls.Events.FRAG_PARSING_DATA||'x',()=>{});h.on(Hls.Events.INIT_PTS_FOUND,(_,x)=>{i0+=x.id+':'+(x.initPTS/x.timescale).toFixed(1)+' '});h.on(Hls.Events.FRAG_BUFFERED,(_,x)=>{const s=x.frag.elementaryStreams;fr+=x.frag.sn%1000+'['+['audio','video','audiovideo'].map(q=>s[q]?q[0]+(q=='audiovideo'?'v':'')+s[q].startPTS.toFixed(1)+'~'+s[q].endPTS.toFixed(1):'').join(' ')+'] '});
+setInterval(()=>{const b=[...Array(v.buffered.length)].map((_,i)=>v.buffered.start(i).toFixed(1)+'~'+v.buffered.end(i).toFixed(1)).join(',');p.textContent=k+' t='+v.currentTime.toFixed(1)+' rs='+v.readyState+' '+v.videoWidth+'x'+v.videoHeight+' buf='+b+' init='+i0+'\n'+[...new Set(e)].join(',')+'\n'+fr.slice(0,300)},500)}));
 </script>
