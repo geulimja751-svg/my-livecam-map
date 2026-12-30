@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>익산 영상 확인(임시)</title><meta name="robots" content="noindex">
+<style>body{margin:0;background:#111;color:#fff;font:14px sans-serif;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}video{width:100%;display:block}</style>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script>
+const q=new URLSearchParams(location.search),a=+q.get('a')||1001,b=+q.get('b')||1006;
+for(let n=a;n<=b;n++){const d=document.createElement('div');d.textContent=n;const v=document.createElement('video');v.muted=true;v.autoplay=true;v.setAttribute('aria-label',n);d.append(v);document.body?document.body.append(d):document.documentElement.append(d);
+const h=new Hls();h.loadSource('https://utic-cctv-proxy.soop-proxy.workers.dev/tcp-hls?u='+encodeURIComponent(`http://61.85.173.230:1935/hls-server/ITS-${n}.stream/playlist.m3u8`));h.attachMedia(v);h.on(Hls.Events.MANIFEST_PARSED,()=>v.play());}
+</script>
