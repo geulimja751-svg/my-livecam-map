@@ -33,7 +33,7 @@
   const grid = new Map(), cell = 0.05, gk = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
   uticData.forEach(c => { c.__rg = own(c); if (c.__rg && !flood(c)) { const k = gk(+c.lat, +c.lng); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c); } });
   const near = c => { let b = null, m = 0.06; const x = Math.floor(+c.lat / cell), y = Math.floor(+c.lng / cell); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((x + i) + ':' + (y + j)) || []).forEach(o => { const d = Math.hypot(o.lat - c.lat, o.lng - c.lng); if (d < m) { m = d; b = o; } }); return b ? b.__rg : '기타'; };
-  const hostOf = c => { const u = String(c.url || '').trim(); if (!u) return c.uticId ? '(번호로 조회)' : '(주소 없음)'; try { const x = new URL(u, location.href); return x.host.startsWith('utic-cctv-proxy') ? '워커' + x.pathname.replace(/\/\d.*$/, '') : x.host; } catch (_) { return '(이상한 주소)'; } };
+  const hostOf = c => { const u = String(c.url || '').trim(); if (!u) return liveUticId(c) ? '(번호로 조회)' : '(주소 없음)'; try { const x = new URL(u, location.href); return x.host.startsWith('utic-cctv-proxy') ? '워커' + x.pathname.replace(/\/\d.*$/, '') : x.host; } catch (_) { return '(이상한 주소)'; } };
   const reg = new Map();
   uticData.forEach(c => { const r = flood(c) ? riverOf(c) : (c.__rg || near(c)); if (!reg.has(r)) reg.set(r, []); reg.get(r).push(c); });
   const top = l => { const m = {}; l.forEach(c => { const h = hostOf(c); m[h] = (m[h] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0] + ' ' + e[1]).join(', '); };

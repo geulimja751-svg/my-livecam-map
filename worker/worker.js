@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.41';
+const VERSION = '3.42';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -108,9 +108,11 @@ function validateGenericTcpHlsUrl(raw) {
   try {
     const u = new URL(raw);
     return u.protocol === 'http:' &&
-      TCP_HLS_HOSTS.has(u.hostname) &&
       u.port === '1935' &&
-      /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname);
+      // 양산시 교통정보센터(114.53.252.3)는 영상 이름이 mp4:CCTV11.stream 형식이다
+      (u.hostname === '114.53.252.3' ? /^\/live\/mp4:CCTV\d{1,3}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname) :
+      TCP_HLS_HOSTS.has(u.hostname) &&
+      /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname));
   } catch (_) {
     return false;
   }
@@ -2490,7 +2492,7 @@ async function handleGenericTcpHls(request, url, env, cors) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ ok: false, error: 'GET only' }, 405, cors);
   const raw = url.searchParams.get('u') || '';
   if (!validateGenericTcpHlsUrl(raw)) {
-    return json({ ok: false, error: 'invalid_tcp_hls_url', allowedHost: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935', pathPattern: '/live/{id}.stream/playlist.m3u8 | chunklist_{name}.m3u8' }, 400, cors);
+    return json({ ok: false, error: 'invalid_tcp_hls_url', allowedHost: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935, 114.53.252.3:1935', pathPattern: '/live/{id}.stream/playlist.m3u8 | chunklist_{name}.m3u8' }, 400, cors);
   }
   const target = new URL(raw).toString();
   const signedUrl = new URL('/hls', url.origin);
@@ -2946,7 +2948,7 @@ export default {
           service: 'UTIC CCTV Proxy',
           version: VERSION,
           hlsPerformance: { playlistEdgeTtlSeconds: 2, segmentEdgeTtlSeconds: 90 },
-          tcpHlsProxy: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935',
+          tcpHlsProxy: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935, 114.53.252.3:1935',
           strictOrigin: String(env.STRICT_ORIGIN || '') === '1',
           memoryCacheEntries: memCache.size,
           specialEndpoint: '/special-cctv/64.m3u8',
