@@ -903,14 +903,14 @@
       -webkit-overflow-scrolling:touch; padding-top:14px; }
     .panel{ padding-top:0; }
     /* 위아래로 끌어서 높이를 바꾸는 손잡이. 내용을 스크롤해도 맨 위에 붙어 있다. */
-    .panel .sheet-grip{ display:block; position:sticky; top:0; z-index:30; height:22px; flex:none; margin:0;
+    .panel .sheet-grip{ display:block; position:sticky; top:0; z-index:30; height:17px; flex:none; margin:0;
       touch-action:none; cursor:ns-resize; background:linear-gradient(var(--panel-solid) 60%, rgba(14,18,26,0)); }
-    .sheet-grip::before{ content:''; position:absolute; top:8px; left:50%; width:40px; height:5px; margin-left:-20px;
+    .sheet-grip::before{ content:''; position:absolute; top:6px; left:50%; width:40px; height:5px; margin-left:-20px;
       border-radius:999px; background:rgba(255,255,255,.28); transition:background .15s, width .15s; }
     .panel.sheet-drag .sheet-grip::before{ background:rgba(255,255,255,.6); width:52px; margin-left:-26px; }
     .panel.sheet-drag{ transition:none; }
     .panel.sheet-drag iframe, .panel.sheet-drag video{ pointer-events:none; }
-    .panel-head{ padding-top:4px; }
+    .panel-head{ padding-top:2px; padding-bottom:9px; }
     .panel-body{ overflow:visible; flex:none; padding-bottom:calc(18px + env(safe-area-inset-bottom)); font-size:13px; }
     .video-wrap{ flex:none; }
   }
@@ -7499,7 +7499,7 @@
     const panelEl = document.getElementById('panel');
     const grip = document.getElementById('sheetGrip');
     if (!panelEl || !grip) return;
-    const KEY = 'livecam-sheet-height';
+    const KEY = 'livecam-sheet-height-v2';
     const mq = window.matchMedia('(max-width:719px)');
     const MIN_H = 220;
     const maxH = () => Math.round(window.innerHeight * 0.94);
@@ -7510,17 +7510,35 @@
         panelEl.style.setProperty('max-height', 'none', 'important');
       } else {
         panelEl.style.removeProperty('height');
-        panelEl.style.removeProperty('max-height');
+        fitDefault();
       }
     }
+    /* 끌어서 정한 높이가 없으면 날씨 칸까지만 올라온다(제목·메모는 스크롤하면 보인다). 지도가 더 넓게 보인다. */
+    function fitDefault(){
+      const body = panelEl.querySelector('.panel-body');
+      if (!mq.matches || document.body.classList.contains('ambient') || !panelEl.classList.contains('open') || !body) { panelEl.style.removeProperty('max-height'); return; }
+      const w = document.getElementById('panelWeather'), top = panelEl.getBoundingClientRect().top - panelEl.scrollTop;
+      // 날씨가 아직 안 왔으면 들어올 자리(약 62px)를 미리 잡아 튀지 않게 한다
+      const end = w && w.offsetHeight ? w.getBoundingClientRect().bottom - top : body.getBoundingClientRect().top - top + 62;
+      panelEl.style.setProperty('max-height', `min(88dvh, calc(${Math.round(end + 12)}px + env(safe-area-inset-bottom)))`, 'important');
+    }
     const saved = () => { const v = parseInt(localStorage.getItem(KEY) || '', 10); return Number.isFinite(v) ? v : 0; };
-    function restore(){ if (mq.matches && !document.body.classList.contains('ambient')) setH(saved() ? clamp(saved()) : 0); else setH(0); }
+    function restore(){ if (dragging) return; if (mq.matches && !document.body.classList.contains('ambient')) setH(saved() ? clamp(saved()) : 0); else setH(0); }
     new MutationObserver(() => { if (panelEl.classList.contains('open')) restore(); })
       .observe(panelEl, { attributes: true, attributeFilter: ['class'] });
+    // 전체화면(ambient)에 들어가고 나올 때 높이 제한을 풀고 되돌린다
+    let wasAmb = document.body.classList.contains('ambient');
+    new MutationObserver(() => { const n = document.body.classList.contains('ambient'); if (n !== wasAmb) { wasAmb = n; restore(); } })
+      .observe(document.body, { attributes: true, attributeFilter: ['class'] });
     mq.addEventListener?.('change', restore);
     window.addEventListener('resize', () => { if (mq.matches && saved()) setH(clamp(saved())); });
 
     let startY = 0, startH = 0, curH = 0, dragging = false, lastTap = 0;
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => { if (!dragging && !saved()) fitDefault(); });
+      ['videoWrap', 'panelWeather'].forEach(id => { const el = document.getElementById(id); if (el) ro.observe(el); });
+      panelEl.querySelectorAll('.panel-head, .panel-body').forEach(el => ro.observe(el));
+    }
     function onStart(e){
       if (!mq.matches) return;
       const t = e.touches ? e.touches[0] : e;
@@ -7539,7 +7557,7 @@
       if (!dragging) return;
       dragging = false; panelEl.classList.remove('sheet-drag');
       const moved = Math.abs(curH - startH);
-      if (moved < 6) {                       // 그냥 누른 것: 두 번 누르면 크게 ↔ 원래대로
+      if (moved < 12) {                       // 그냥 누른 것: 두 번 누르면 크게 ↔ 원래대로
         const now = Date.now();
         if (now - lastTap < 350) {
           const big = saved() >= maxH() - 4;
