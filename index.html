@@ -7534,7 +7534,7 @@
 
   // 주소 뒤에 ?audit=1 을 붙여 열면 지역별 카메라 점검 화면을 띄운다
   if (new URLSearchParams(location.search).has('audit')) {
-    const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);
+    const el = document.createElement('script'); el.src = (new URLSearchParams(location.search).get('audit') === 'busan' ? 'busan-compare.js?' : 'audit.js?') + Date.now(); document.body.appendChild(el);
   }
 
   /* 휴대폰 카메라 패널: 손잡이를 위아래로 끌어 높이 조절, 아래로 끝까지 내리면 닫기 */
