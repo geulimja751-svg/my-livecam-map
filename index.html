@@ -26,6 +26,16 @@
     --mono: 'SF Mono', 'Consolas', 'Menlo', monospace;
   }
   *{box-sizing:border-box;}
+  /* 스크롤바: 흰 기본 막대 대신 배경에 묻히는 가는 반투명 막대. 마우스를 올린 영역에서만 또렷해진다.
+     (크롬은 scrollbar-color를 쓰면 아래 모양이 무시되므로 파이어폭스에만 표준 속성을 준다) */
+  ::-webkit-scrollbar{ width:10px; height:10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner{ background:transparent; }
+  ::-webkit-scrollbar-button{ display:none; width:0; height:0; }
+  ::-webkit-scrollbar-thumb{ background:rgba(255,255,255,.10); background-clip:padding-box; border:3px solid transparent; border-radius:999px; min-height:36px; }
+  :hover::-webkit-scrollbar-thumb{ background-color:rgba(255,255,255,.22); }
+  ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active{ background-color:rgba(255,255,255,.42); }
+  .panel-body::-webkit-scrollbar-track{ margin:4px 0 16px; }
+  @supports (-moz-appearance:none){ *{ scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.25) transparent; } }
   html,body{
     margin:0; padding:0; height:100%; width:100%;
     height:100dvh; max-height:100dvh;
@@ -696,6 +706,8 @@
   .video-footer label.ctrl-label:has(input:checked){ color:var(--text); }
   .panel-body{ padding:6px 18px 18px; }
   .panel-body .src{ color:#4a5566; }
+  /* 스크롤바 자리(10px)를 여백에 포함시켜, 스크롤바가 있든 없든 오른쪽 끝이 위 스위치와 나란하게 */
+  @media (min-width:720px){ .panel-body{ padding-right:8px; scrollbar-gutter:stable; } }
   .panel-close{ border-radius:999px; width:32px; height:32px; display:flex; align-items:center; justify-content:center; }
   .btn-ambient{
     appearance:none; flex-shrink:0; cursor:pointer; font-family:inherit;
