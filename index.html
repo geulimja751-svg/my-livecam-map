@@ -3943,8 +3943,9 @@
       const yangsan = host === '114.53.252.3' && u.port === '1935' && u.pathname.match(/^\/live\/mp4:(CCTV\d{1,3})\.stream\//i);
       if (yangsan) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://114.53.252.3:1935/live/mp4:${yangsan[1]}.stream/playlist.m3u8`)}`;
 
-      // 원주·아산 교통정보센터도 같은 방식
-      const city = u.port === '1935' && ((host === '211.34.248.240' && u.pathname.match(/^\/live\/T\d{1,4}\.stream/i)) || (host === '59.27.229.206' && u.pathname.match(/^\/live\/CCTV_\d{1,4}\.stream/i)));
+      // 원주·아산·익산 교통정보센터도 같은 방식
+      const city = u.port === '1935' && ((host === '211.34.248.240' && u.pathname.match(/^\/live\/T\d{1,4}\.stream/i)) || (host === '59.27.229.206' && u.pathname.match(/^\/live\/CCTV_\d{1,4}\.stream/i)) ||
+        (host === '61.85.173.230' && u.pathname.match(/^\/hls-server\/ITS-\d{1,5}\.stream/i)));
       if (city) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:1935${city[0]}/playlist.m3u8`)}`;
 
       return '';
@@ -5528,6 +5529,20 @@
     });
     console.log(`[양산시] ${n}개 연결`);
   }
+  /* 익산시(http라 워커 /tcp-hls 경유): 영상 번호는 사용자가 확인해 준 곳만 적는다. 카메라 이름 끝부분 → ITS-번호 */
+  const IKSAN_STREAMS = { '동부시장오거리': 1011 };
+  function fillIksanUrls(items) {
+    let n = 0;
+    items.forEach(c => {
+      const name = String(c.name || '').replace(/\s+/g, '');
+      if (String(c.url || '').trim() || !name.includes('익산')) return;
+      const k = Object.keys(IKSAN_STREAMS).find(t => name.endsWith(t));
+      if (!k) return;
+      c.url = `http://61.85.173.230:1935/hls-server/ITS-${IKSAN_STREAMS[k]}.stream/playlist.m3u8`;
+      n++;
+    });
+    console.log(`[익산시] ${n}개 연결`);
+  }
   /* 아산시 교통정보센터: 2026-12-31에 화면에 찍힌 이름으로 확인. UTIC 번호 → 영상 번호. 없는 번호는 영상이 꺼져 있던 곳. */
   const ASAN_STREAMS = { 1: 19, 2: 49, 3: 13, 4: 31, 6: 17, 8: 12, 9: 38, 10: 39, 11: 34, 12: 10, 14: 20, 15: 30, 16: 14, 17: 32, 18: 37, 20: 36, 21: 27, 22: 15, 23: 24, 25: 28,
     26: 11, 28: 16, 30: 23, 31: 25, 32: 21, 33: 22, 34: 5, 35: 35, 36: 29, 37: 4, 38: 18, 40: 26, 41: 33 };
@@ -6230,6 +6245,7 @@
       const merged = mergeUticOpenList(itemsAll, Array.isArray(openList) ? openList : []);
       uticData = merged.items;
       fillYangsanUrls(uticData);
+      fillIksanUrls(uticData);
       fillAsanWonjuUrls(uticData);
       fillJeonjuUrls(uticData);
       fillGoyangUrls(uticData, await goyangListP);   // 고양시 자체 영상이 먼저(토큰 없이 바로 재생)
