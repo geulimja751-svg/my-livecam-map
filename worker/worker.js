@@ -3149,6 +3149,14 @@ export default {
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
       if (url.pathname === '/probe') {   // 임시: 평택 영상 번호 확인용
         const pop = url.searchParams.get('pop'), pt = url.searchParams.get('pt');
+        if (url.searchParams.has('from')) {
+          const f = Number(url.searchParams.get('from')) || 1001;
+          const rows = await Promise.all(Array.from({ length: 40 }, async (_, i) => {
+            const r = await fetch(`https://its.pyeongtaek.go.kr/traffic/popupCctv.do?cctv_mngm_nmbr=${f + i}`, { headers: { 'User-Agent': UA, Referer: 'https://its.pyeongtaek.go.kr/traffic/cctv.do' } });
+            const t = await r.text(); return (f + i) + ' ' + ((t.match(/<title>[^<]*- (.*?) CCTV/) || [])[1] || '-') + ' ' + ((t.match(/8896\/(\w+)\//) || [])[1] || '-');
+          }));
+          return new Response(rows.join('\n'), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+        }
         if (/^\d{4}$/.test(pop || '')) {
           const r = await fetch(`https://its.pyeongtaek.go.kr/traffic/popupCctv.do?cctv_mngm_nmbr=${pop}`, { headers: { 'User-Agent': UA, Referer: 'https://its.pyeongtaek.go.kr/traffic/cctv.do' } });
           return new Response((await r.text()).split('\n').filter(l => /8896|m3u8|mp4|title|openVideo|CCTV1|<source|<video/i.test(l)).join('\n').slice(0, 4000), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
