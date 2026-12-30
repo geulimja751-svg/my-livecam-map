@@ -4301,6 +4301,13 @@
             if (isCurrentSafe() && activeHls === hls) hls.startLoad();
           }, delay);
         } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          // 원주 일부 카메라는 원본 영상이 깨져 있어, 한 번 더 실패하면 시에서 같이 내보내는 작은 영상(_160p)으로 바꾼다
+          if (wonju && mediaRecoveries >= 1 && /\.stream(%2F|\/)/.test(sourceUrl)) {
+            mediaRecoveries = 0;
+            destroyHls(hls);
+            start(sourceUrl.replace(/\.stream(%2F|\/)/, '.stream_160p$1'));
+            return;
+          }
           if (mediaRecoveries >= (directKbsWeather ? 2 : 3)) {
             onFailure(directKbsWeather
               ? 'KBS 기상 CCTV 영상 디코딩이 반복 실패했습니다. 다시 열어 주세요.'
