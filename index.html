@@ -5507,7 +5507,8 @@
       const a = deg * Math.PI / 180, dx = Math.round(Math.sin(a) * R), dy = Math.round(-Math.cos(a) * R);
       const html = `<div class="smart-dir" style="transform:translate(${dx}px,${dy}px)"><i style="--r:${deg}deg"><b>↑</b></i><span>${escapeHtml(x.n)}</span></div>`;
       const icon = L.divIcon({ className: 'smart-arrow' + (i === cur ? ' on' : ''), iconSize: [0, 0], html });
-      const m = L.marker([Number(it.lat), Number(it.lng)], { icon, zIndexOffset: 900, keyboard: false, title: x.n });
+      if (!map.getPane('smartPane')) map.createPane('smartPane').style.zIndex = 660; // 마커 이름표보다 위
+      const m = L.marker([Number(it.lat), Number(it.lng)], { icon, pane: 'smartPane', keyboard: false, title: x.n });
       m.on('click', () => { if (i !== cur && activeMarker) openCctv({ ...c, cctvurl: x.u }, activeMarker); });
       smartLayer.addLayer(m);
     });
