@@ -3119,17 +3119,6 @@ export default {
       const ggMatch = url.pathname.match(/^\/gg\/(\d{1,6})\.(mp4|json)$/);
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
-      if (url.pathname === '/coast/page') {   // 임시: 연안포털 해변 위치 확인용
-        const out = [];
-        for (const n of [0,2,4,9,17,51,52,54,55,57,58,59,60,61,62,63,65,66,67,69,71,72,73,74,75,76,78,79,80,81,82,84,85,86,87,88]) {
-          try {
-            const r = await fetch('https://coast.mof.go.kr/coastScene/json_camera_info.do?beach_code=' + n, { signal: AbortSignal.timeout(10000) });
-            const j = await r.json();
-            out.push(n + ' ' + (j.cameraInfoList || []).map(c => [c.camera_idx, c.lat, c.lon, c.beach_name || c.beach_nm || c.camera_name || ''].join(',')).join(' | '));
-          } catch (e) { out.push(n + ' ERR ' + e.message); }
-        }
-        return new Response(out.join('\n'), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
-      }
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
