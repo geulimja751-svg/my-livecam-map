@@ -5445,7 +5445,9 @@
     const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
     const st = { added: 0, filled: 0, skip: 0, same: [], left: [] };
     list.forEach(([names, lat, lng, keys, gb]) => {
-      if (gb === '810' && used.has(+(/^(\d{3})_/.exec(names[0] || '') || [])[1])) return;   // 이미 그 번호의 카메라가 지도에 있다
+      const no = gb === '810' ? +(/^(\d{3})_/.exec(names[0] || '') || [])[1] : NaN;
+      if (used.has(no)) return;   // 이미 그 번호의 카메라가 지도에 있다
+      if (BUSAN_ON_BAD(no)) { st.left.push(names[0] + '(안전ON 영상 없음)'); return; }
       const { title, labels } = busanNames(names);
       const alt = keys.map((k, i) => ({ u: busanPlayUrl(k), n: labels[i] }));
       const a = Math.floor(lat / cell), b = Math.floor(lng / cell);
