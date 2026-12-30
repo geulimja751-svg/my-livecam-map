@@ -5504,7 +5504,10 @@
     const R = 34;
     alt.forEach((x, i) => {
       const deg = Number.isFinite(x.deg) ? x.deg : i * (360 / alt.length);
-      const a = deg * Math.PI / 180, dx = Math.round(Math.sin(a) * R), dy = Math.round(-Math.cos(a) * R);
+      // 화살표 자리 = 카메라가 실제로 달린 쪽(교차로 중심 → 카메라 좌표), 화살표 방향 = 카메라가 보는 쪽. 부산 ITS 지도와 같게 둔다.
+      const clat = Number(it.lat), clng = Number(it.lng), ky = Number(x.lat) - clat, kx = (Number(x.lng) - clng) * Math.cos(clat * Math.PI / 180);
+      const pos = Number.isFinite(ky) && Number.isFinite(kx) && Math.hypot(kx, ky) * 111000 > 4 ? Math.atan2(kx, ky) * 180 / Math.PI : deg + 180;
+      const a = pos * Math.PI / 180, dx = Math.round(Math.sin(a) * R), dy = Math.round(-Math.cos(a) * R);
       const html = `<div class="smart-dir" style="transform:translate(${dx}px,${dy}px)"><i style="--r:${deg}deg"><b>↑</b></i><span>${escapeHtml(x.n)}</span></div>`;
       const icon = L.divIcon({ className: 'smart-arrow' + (i === cur ? ' on' : ''), iconSize: [0, 0], html });
       if (!map.getPane('smartPane')) map.createPane('smartPane').style.zIndex = 660; // 마커 이름표보다 위
