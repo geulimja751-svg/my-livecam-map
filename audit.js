@@ -44,6 +44,19 @@
     + '\n' + bridge.slice(0, 60).map(c => c.name + ' <' + hostOf(c) + '>').join(' / ');
   const nu = {}; uticData.filter(c => hostOf(c) === '(주소 없음)').forEach(c => { const w = String(c.name || '').trim().split(/\s+/), k = (c.__rg || near(c)) + (PROV[w[0]] || w.length < 2 ? '' : '/' + w[0]); (nu[k] = nu[k] || []).push(c); });
   listText = '[주소 없음] ' + Object.values(nu).reduce((a, l) => a + l.length, 0) + '대\n' + Object.entries(nu).sort((a, b) => b[1].length - a[1].length).slice(0, 40).map(([k, l]) => k + ' ' + l.length + '대: ' + l.slice(0, 3).map(c => c.name + ' (' + (+c.lat).toFixed(2) + ',' + (+c.lng).toFixed(2) + ')').join(', ')).join('\n') + '\n\n' + listText;
+  // 중복 주소: 같은 영상 주소를 쓰는 카메라가 둘 이상 (chunklist·쿼리 차이는 무시)
+  const normU = u => { try { const x = new URL(u); return /\/(busan|gg|hls|tcp-hls)/.test(x.pathname) ? x.href : x.host + x.pathname.replace(/\/(playlist|chunklist[^/]*|index)\.m3u8$/, ''); } catch (_) { return ''; } };
+  const km = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 90);
+  const byU = {}; uticData.forEach(c => { const k = normU(String(c.url || '').trim()); if (k) (byU[k] = byU[k] || []).push(c); });
+  const dups = Object.entries(byU).filter(e => e[1].length > 1);
+  const pos = c => c.name + '(' + (+c.lat).toFixed(4) + ',' + (+c.lng).toFixed(4) + (c.uticId ? ',' + c.uticId : '') + ')';
+  // 부산 ITS 번호(cctv_N)와 안전ON 번호(N_이름) 대조
+  const bl = {}; (await loadBusanList()).forEach(([n, la, lo, , gb]) => { const m = gb === '810' && /^(\d{3})_(.+)$/.exec(n[0]); if (m) bl[+m[1]] = { name: m[2], lat: la, lng: lo }; });
+  const bus = uticData.map(c => ({ c, m: /its-stream\d*\.busan\.go\.kr.*\/cctv_(\d+)\.stream/.exec(c.url || '') })).filter(x => x.m);
+  const cmp = bus.filter(x => bl[+x.m[1]]), far = cmp.filter(x => km(x.c, bl[+x.m[1]]) > 0.4);
+  listText = '[부산 번호 대조] ITS 번호 카메라 ' + bus.length + '대, 안전ON과 비교 가능 ' + cmp.length + '대, 위치가 400m 넘게 다른 것 ' + far.length + '대\n'
+    + far.map(x => 'cctv_' + x.m[1] + ' ← ' + pos(x.c) + ' / 안전ON ' + x.m[1] + '번은 ' + bl[+x.m[1]].name + ' ' + km(x.c, bl[+x.m[1]]).toFixed(1) + 'km <' + new URL(x.c.url).host.split('.')[0] + '>').join('\n')
+    + '\n\n[중복 주소] ' + dups.length + '건\n' + dups.map(([k, l]) => k.slice(0, 80) + ' ← ' + l.map(pos).join(' / ')).join('\n') + '\n\n' + listText;
   show(); st('목록 점검이 끝났어요. 한국에서 접속 중이면 "재생 점검 시작"을 눌러 주세요(약 3~5분).');
   $('auRun').disabled = false;
 
