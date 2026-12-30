@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.46';
+const VERSION = '3.47';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -104,13 +104,19 @@ function validateKbsPlaylistUrl(raw, cctvId = '') {
 
 // /tcp-hls 가 받는 영상 서버: 옹진군 재난 CCTV(…193·…194), 서울 교통 CCTV(UTIC 공식 페이지가 알려 주는 두 곳)
 const TCP_HLS_HOSTS = new Set(['218.148.169.193', '218.148.169.194', '210.179.218.52', '211.236.72.94']);
+const TCP_HLS_CITY = {
+  '114.53.252.3': /^\/live\/mp4:CCTV\d{1,3}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,   // 양산
+  '211.34.248.240': /^\/live\/T\d{1,4}\.stream(?:_\d{3,4}p)?\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i, // 원주
+  '59.27.229.206': /^\/live\/CCTV_\d{1,4}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,       // 아산
+  '61.85.173.230': /^\/hls-server\/ITS-\d{1,5}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,  // 익산
+};
 function validateGenericTcpHlsUrl(raw) {
   try {
     const u = new URL(raw);
     return u.protocol === 'http:' &&
       u.port === '1935' &&
-      // 양산시 교통정보센터(114.53.252.3)는 영상 이름이 mp4:CCTV11.stream 형식이다
-      (u.hostname === '114.53.252.3' ? /^\/live\/mp4:CCTV\d{1,3}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname) :
+      // 시 교통정보센터마다 영상 이름 형식이 다르다(사용자가 각 시 공식 페이지에서 찾은 주소)
+      (TCP_HLS_CITY[u.hostname] ? TCP_HLS_CITY[u.hostname].test(u.pathname) :
       TCP_HLS_HOSTS.has(u.hostname) &&
       /^\/live\/\d+\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i.test(u.pathname));
   } catch (_) {
@@ -2492,7 +2498,7 @@ async function handleGenericTcpHls(request, url, env, cors) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ ok: false, error: 'GET only' }, 405, cors);
   const raw = url.searchParams.get('u') || '';
   if (!validateGenericTcpHlsUrl(raw)) {
-    return json({ ok: false, error: 'invalid_tcp_hls_url', allowedHost: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935, 114.53.252.3:1935', pathPattern: '/live/{id}.stream/playlist.m3u8 | chunklist_{name}.m3u8' }, 400, cors);
+    return json({ ok: false, error: 'invalid_tcp_hls_url', allowedHost: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935, 114.53.252.3·211.34.248.240·59.27.229.206·61.85.173.230:1935', pathPattern: '/live/{id}.stream/playlist.m3u8 | chunklist_{name}.m3u8' }, 400, cors);
   }
   const target = new URL(raw).toString();
   const signedUrl = new URL('/hls', url.origin);
@@ -2992,7 +2998,7 @@ export default {
           service: 'UTIC CCTV Proxy',
           version: VERSION,
           hlsPerformance: { playlistEdgeTtlSeconds: 2, segmentEdgeTtlSeconds: 90 },
-          tcpHlsProxy: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935, 114.53.252.3:1935',
+          tcpHlsProxy: '218.148.169.193-194:1935, 210.179.218.52:1935, 211.236.72.94:1935, 114.53.252.3·211.34.248.240·59.27.229.206·61.85.173.230:1935',
           strictOrigin: String(env.STRICT_ORIGIN || '') === '1',
           memoryCacheEntries: memCache.size,
           specialEndpoint: '/special-cctv/64.m3u8',
