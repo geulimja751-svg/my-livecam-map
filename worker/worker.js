@@ -3147,6 +3147,19 @@ export default {
       if (ggMatch) return await handleGg(request, url, cors, ggMatch[1], ggMatch[2] === 'json');
       if (url.pathname === '/gg/list.json') return await handleGgList(cors);
       if (url.pathname === '/goyang/list.json') return await handleGoyangList(cors);
+      if (url.pathname === '/probe') {   // 임시: 평택 영상 번호 확인용
+        const pop = url.searchParams.get('pop'), pt = url.searchParams.get('pt');
+        if (/^\d{4}$/.test(pop || '')) {
+          const r = await fetch(`https://its.pyeongtaek.go.kr/traffic/popupCctv.do?cctv_mngm_nmbr=${pop}`, { headers: { 'User-Agent': UA, Referer: 'https://its.pyeongtaek.go.kr/traffic/cctv.do' } });
+          return new Response((await r.text()).split('\n').filter(l => /8896|m3u8|mp4|title|openVideo|CCTV1|<source|<video/i.test(l)).join('\n').slice(0, 4000), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+        }
+        if (/^CCTV\d{5}$/.test(pt || '')) {
+          const t = `https://its1.pyeongtaek.go.kr:8896/${pt}/video1_stream.m3u8`;
+          if (url.searchParams.has('h')) { const r = await fetch(t, { headers: { 'User-Agent': UA, Origin: 'https://geulimja751-svg.github.io' } }); return new Response(r.status + '\n' + [...r.headers].map(x => x.join(': ')).join('\n') + '\n\n' + (await r.text()).slice(0, 1500), { headers: { 'content-type': 'text/plain; charset=utf-8' } }); }
+          const su = new URL('/hls', url.origin); su.searchParams.set('u', t); su.searchParams.set('s', await hmacHex(env.HLS_SECRET, t));
+          return handleHls(new Request(su.toString(), { headers: request.headers }), su, env, cors);
+        }
+      }
       if (url.pathname === '/pyeongtaek/list.json') return await handlePyeongtaekList(cors);
       if (url.pathname === '/busan/list.json') return await handleBusanList(cors, url.searchParams.has('why'));
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
