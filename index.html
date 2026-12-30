@@ -178,6 +178,8 @@
   .select-ring{ border-radius:50%; border:3px solid #22c55e; box-sizing:border-box; pointer-events:none !important;
     box-shadow:0 0 0 1.5px rgba(0,0,0,.55), inset 0 0 0 1.5px rgba(0,0,0,.4), 0 0 14px rgba(34,197,94,.75); }
   /* 현재 선택한 CCTV는 초록색으로 표시 (URL 없음 표시보다 우선) */
+  .cctv-marker.failing, .cctv-marker.unavailable{ opacity:.38; }
+  .cctv-marker.failing.active, .cctv-marker.unavailable.active{ opacity:1; }
   .cctv-marker.active{
     background:#22c55e; border-color:#073b1d;
     box-shadow:0 0 0 4px rgba(34,197,94,0.42), 0 0 14px rgba(34,197,94,0.6);
@@ -2378,6 +2380,7 @@
     document.body.appendChild(box);
   }
   setTimeout(() => {
+    loadFails().then(() => { try { document.querySelectorAll('.cctv-marker').length && [...itsMarkerById.values(), ...uticMarkerById.values()].forEach(m => { const c = m.__cam; if (c && isFailing(c)) markIcon(m); }); } catch (_) {} });
     loadGoogleShared();   // 한글을 눌렀을 때 기다리지 않게 미리 읽는다
     if (new URLSearchParams(location.search).has('google')) openGoogleKeyBox();
     try {
@@ -4610,6 +4613,41 @@
     return 'general';
   }
 
+  /* 안 나오는 카메라 흐리게: 열었다가 실패하면 기록해 모든 기기에서 흐리게 보이고, 다시 나오면 바로 지운다.
+     한국에서 볼 때만 기록한다(해외에서는 막히는 서버가 많아 멀쩡한 카메라도 실패로 보인다). */
+  const FAIL_DOC = db.collection('livecam').doc('cctv_fail');
+  const FAIL_DAYS = 3;
+  let failMap = {};
+  const failKey = c => c.uticId || `${c.originalName || c.name || c.cctvname || ''}@${Number(c.lat ?? c.coordy).toFixed(4)},${Number(c.lng ?? c.coordx).toFixed(4)}`;
+  const isFailing = c => Date.now() - (Number(failMap[failKey(c)]) || 0) < FAIL_DAYS * 864e5;
+  const failRecordOk = (() => { try { return /Seoul/.test(Intl.DateTimeFormat().resolvedOptions().timeZone); } catch (_) { return false; } })();
+  let failLoad = null;
+  const loadFails = () => failLoad || (failLoad = Promise.race([FAIL_DOC.get(), new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), 8000))])
+    .then(d => { failMap = { ...((d.exists && d.data()) || {}), ...failMap }; }).catch(e => console.warn('[안 나오는 카메라] 목록을 읽지 못함', e.message)));
+  function markFail(c, bad, marker) {
+    const k = failKey(c), was = isFailing(c);
+    if (!failRecordOk || (!bad && !failMap[k])) return;
+    if (bad) failMap[k] = Date.now(); else delete failMap[k];
+    if (was !== bad) marker?.getElement()?.classList.toggle('failing', bad);
+    if (marker?.options?.icon) marker.options.icon.options.className = marker.options.icon.options.className.replace(/ failing/g, '') + (bad ? ' failing' : '');
+    FAIL_DOC.set({ [k]: bad ? failMap[k] : firebase.firestore.FieldValue.delete() }, { merge: true }).catch(() => {});
+  }
+  const markIcon = m => { m.options.icon.options.className = m.options.icon.options.className.replace(/ failing/g, '') + ' failing'; m.getElement()?.classList.add('failing'); };
+  // 영상을 연 뒤 실제로 나오는지 지켜본다(재생 방식이 여러 가지라 화면 상태로 판단한다)
+  function watchPlayback(c, marker, alive) {
+    let sec = 0;
+    const timer = setInterval(() => {
+      if (!alive()) { clearInterval(timer); return; }
+      if (document.hidden || navigator.onLine === false) return;
+      sec++;
+      const wrap = document.getElementById('videoWrap'), v = wrap?.querySelector('video'), st = wrap?.querySelector('.video-state');
+      if (v && v.readyState >= 1 && v.videoWidth) { clearInterval(timer); markFail(c, false, marker); return; }
+      const msg = st && !st.querySelector('.spin') ? st.textContent : '';
+      if (/할당량/.test(msg)) { clearInterval(timer); return; }   // 카메라 문제가 아님
+      if ((msg && /실패|오류|못했|만료|찾을 수 없|없습니다|열 수 없/.test(msg)) || sec >= 45) { clearInterval(timer); markFail(c, true, marker); }
+    }, 1000);
+  }
+
   function getCctvMarkerClass(url, source, camera) {
     const classes = ['cctv-marker'];
     const urls = [
@@ -4626,6 +4664,7 @@
     // 홍수통제소만 UTIC 내부의 별도 유형으로 표시한다. KBS는 사용자가 추가하는 일반 카메라다.
     if (isFloodControl) classes.push('flood-control');
     if (!String(url || '').trim() && !liveUticId(camera)) classes.push('unavailable');
+    if (camera && isFailing(camera)) classes.push('failing');
     if (camera?.busanKind === '재난') classes.push('busan-disaster');
     if (camera?.busanSmart) classes.push('busan-smart');
     if ((camera?.busanAlt || []).length > 1 && !camera?.busanSmart) classes.push('multi-view');
@@ -4646,7 +4685,8 @@
       icon: L.divIcon({ className: markerClass, iconSize: [12, 12] }),
       keyboard: false,
     });
-    marker.bindTooltip(escapeHtml(name), {
+    marker.__cam = c;
+    marker.bindTooltip(() => escapeHtml(name) + (isFailing(c) ? ' · 최근 안 나옴' : ''), {
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
     });
     marker.on('click', () => openCctv({
@@ -5148,6 +5188,7 @@
     setPanelViewers(null);
     const videoWrap = document.getElementById('videoWrap');
     videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>영상 주소 확인 중…</div></div>';
+    if (String(c.cctvurl || '').trim() || liveUticId(c)) watchPlayback(c, marker, () => playSeq === cctvPlaybackSequence);
     panel.classList.add('open');
     hint.classList.add('hidden');
 
@@ -5898,44 +5939,46 @@
     const dist = (la, lo, la2, lo2) => Math.hypot((la - la2) * 111000, (lo - lo2) * 111000 * Math.cos(la * Math.PI / 180));
     const used = new Set();
     let n = 0;
-    const left = [], pend = [];
+    const left = [], pend = [], byPlace = [];
+    const put = (c, g) => { used.add(g[0]); c.url = makeUrl(g); n++; };
+    const around = c => {
+      const la = Number(c.lat), lo = Number(c.lng), a = Math.floor(la / cell), b = Math.floor(lo / cell), out = [];
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((a + i) + ':' + (b + j)) || []).forEach(g => { const m = dist(la, lo, g[2], g[3]); if (m <= 200) out.push({ g, m }); });
+      return out.sort((x, y) => x.m - y.m);
+    };
+    // 1) 가까이(200m) 있고 이름도 맞는 것
     items.forEach(c => {
       if (String(c.url || '').trim() || liveUticId(c)) return;
       const la = Number(c.lat), lo = Number(c.lng);
       if (!(la > box[0] && la < box[1] && lo > box[2] && lo < box[3])) return;
-      let best = null;
-      const a = Math.floor(la / cell), b = Math.floor(lo / cell);
-      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((a + i) + ':' + (b + j)) || []).forEach(g => {
-        const m = dist(la, lo, g[2], g[3]);
-        if (m > 200 || used.has(g[0])) return;
-        const nameOk = uticCoreSame(c.name, g[1]) || uticNameSim(c.name, g[1]) >= 0.5 || uticNameKey(c.name).includes(uticNameKey(g[1]));
-        if (!nameOk && m > 30) return;
-        const score = (nameOk ? 1000 : 0) - m;
-        if (!best || score > best.score) best = { g, score };
-      });
-      if (!best) { pend.push(c); return; }
-      used.add(best.g[0]);
-      c.url = makeUrl(best.g);
-      n++;
+      const hit = around(c).find(({ g }) => !used.has(g[0]) && (uticCoreSame(c.name, g[1]) || uticNameSim(c.name, g[1]) >= 0.5 || uticNameKey(c.name).includes(uticNameKey(g[1]))));
+      if (hit) put(c, hit.g); else byPlace.push(c);
     });
-    // 남은 것: 지역명·괄호·동측/접근로/주변·번호를 뗀 핵심 이름이 같으면 2km 안에서 한 번 더 찾는다(아직 안 쓴 것 먼저)
+    // 2) 이름은 달라도 30m 안에 있는 것(이름이 맞는 카메라가 먼저 가져간 뒤에 본다)
+    byPlace.forEach(c => { const hit = around(c).find(({ g, m }) => m <= 30 && !used.has(g[0])); if (hit) put(c, hit.g); else pend.push(c); });
+    // 3) 남은 것: 지역명·괄호·동측/접근로/주변·번호를 뗀 핵심 이름이 같으면 2km 안에서 한 번 더 찾는다. 잘 맞는 짝부터 정한다.
+    //    다른 카메라가 이미 쓰는 영상은, 이름이 똑같은 같은 장소(400m)일 때만 함께 쓴다(엉뚱한 곳의 영상이 붙지 않게).
     const cores = list.map(g => listCore(g[1]));
+    const plain = t => { const w = String(t || '').trim().split(/\s+/); while (w.length > 1 && LIST_CITY.test(w[0])) w.shift(); return uticNameKey(w.join('')); };
+    const kind = t => (String(t || '').replace(/\([^)]*\)/g, '').match(/(사|삼|오)거리/) || [])[1] || '';
+    const pairs = [];
     pend.forEach(c => {
       const k = listCore(c.name), la = Number(c.lat), lo = Number(c.lng);
-      let best = null;
       if (k) list.forEach((g, i) => {
         const q = cores[i];
         if (!q || !(q === k || (Math.min(q.length, k.length) >= 3 && (q.startsWith(k) || k.startsWith(q))))) return;
         const m = dist(la, lo, g[2], g[3]);
         if (m > 2000) return;
-        const score = (used.has(g[0]) ? 0 : 10000) - m;
-        if (!best || score > best.score) best = { g, score };
+        const ka = kind(c.name), kb = kind(g[1]);
+        if (ka && kb && ka !== kb && m > 150) return;   // 사거리와 오거리는 다른 곳
+        pairs.push({ c, g, m, same: plain(c.name) === plain(g[1]), score: (q === k ? 5000 : 0) - m });
       });
-      if (!best) { if (leftRe.test(c.name || '')) left.push(c.name); return; }
-      used.add(best.g[0]);
-      c.url = makeUrl(best.g);
-      n++;
     });
+    pairs.sort((x, y) => y.score - x.score);
+    const done = new Set();
+    pairs.forEach(p => { if (!done.has(p.c) && !used.has(p.g[0])) { put(p.c, p.g); done.add(p.c); } });
+    pairs.forEach(p => { if (!done.has(p.c) && p.same && p.m <= 400) { put(p.c, p.g); done.add(p.c); } });
+    pend.forEach(c => { if (!done.has(c) && leftRe.test(c.name || '')) left.push(c.name); });
     console.log(`[${tag}] ${n}개 연결` + (leftRe.source === '$^' ? '' : `, 못 맞춘 카메라 ${left.length}개` + (left.length ? ': ' + left.slice(0, 30).join(' / ') : '')));
   }
   const fillGgUrls = (items, list) => fillFromList(items, list, [36.8, 38.4, 126.3, 127.9], g => `${KBS_AUTO_WORKER_ORIGIN}/gg/${g[0]}.mp4`, '경기도', /^\s*(경기|고양)/);
