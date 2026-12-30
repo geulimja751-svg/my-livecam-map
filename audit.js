@@ -46,6 +46,8 @@
   await loadUticOnce();
   for (let i = 0; i < 120 && !uticLoaded; i++) await new Promise(r => setTimeout(r, 500));
   if (!uticLoaded) { st('목록을 불러오지 못했어요. 새로고침해 주세요.'); return; }
+  st('국가교통정보센터에서 카메라를 찾는 중… (최대 1~2분)');
+  const itsText = await Promise.race([window.__itsLinkDone || '', new Promise(r => setTimeout(() => r('시간 초과'), 150000))]);
 
   // 지역: 이름 앞의 '경남 양산' → 없으면 카메라 번호 → 그래도 없으면 가까운(5km) 카메라의 지역
   const own = c => {
@@ -86,6 +88,7 @@
   listText = missText + '[부산 번호 대조] ITS 번호 카메라 ' + bus.length + '대, 안전ON과 비교 가능 ' + cmp.length + '대, 위치가 400m 넘게 다른 것 ' + far.length + '대\n'
     + far.map(x => 'cctv_' + x.m[1] + ' ← ' + pos(x.c) + ' / 안전ON ' + x.m[1] + '번은 ' + bl[+x.m[1]].name + ' ' + km(x.c, bl[+x.m[1]]).toFixed(1) + 'km <' + new URL(x.c.url).host.split('.')[0] + '>').join('\n')
     + '\n\n[중복 주소] ' + dups.length + '건\n' + dups.map(([k, l]) => k.slice(0, 80) + ' ← ' + l.map(pos).join(' / ')).join('\n') + '\n\n' + listText;
+  listText = '[ITS 연결]\n' + (itsText || '없음') + '\n\n' + listText;
   show(); st('목록 점검이 끝났어요. 한국에서 접속 중이면 "재생 점검 시작"을 눌러 주세요(약 3~5분).');
   $('auRun').disabled = false;
 
