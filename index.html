@@ -4151,7 +4151,7 @@
 
     const start = (sourceUrl) => {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
-      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl);   // 교량은 서버가 까다로워 제외
+      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl) && !/211\.34\.248\.240/.test(sourceUrl);   // 교량은 서버가 까다로워, 원주는 받으면서 재생하면 0초에 멈춰서 제외
       const hls = new Hls(progressive ? { ...buildConfig(), progressive: true } : buildConfig());
       activeHls = hls;
       const dropProgressive = why => {
