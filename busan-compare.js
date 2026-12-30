@@ -21,10 +21,11 @@
   const out = [];
   const play = (src, v) => new Promise(done => {
     if (!src) return done('-');
-    const h = new Hls({ maxBufferLength: 6 }); let by = 0, du = 0, end = r => { clearTimeout(t); h.stopLoad(); done(r); };
-    const info = () => v.videoWidth + 'x' + v.videoHeight + ' ' + (du ? Math.round(by * 8 / du / 1000) + 'kbps' : '');
+    const h = new Hls({ maxBufferLength: 6 }); let by = 0, du = 0, t0 = performance.now(), tv = 0, end = r => { clearTimeout(t); h.stopLoad(); done(r); };
+    const info = () => v.videoWidth + 'x' + v.videoHeight + ' ' + (tv / 1000).toFixed(1) + '초 ' + (du ? Math.round(by * 8 / du / 1000) + 'kbps' : '');
     const t = setTimeout(() => end(v.videoWidth ? info() : '응답 없음'), 14000);
-    h.on(Hls.Events.FRAG_LOADED, (_, d) => { by += d.payload ? d.payload.byteLength : (d.frag.stats.total || 0); du += d.frag.duration; });
+    h.on(Hls.Events.FRAG_BUFFERED, (_, d) => { by += d.stats.total || 0; du += d.frag.duration; });
+    v.addEventListener('loadeddata', () => { tv = performance.now() - t0; }, { once: true });
     v.addEventListener('timeupdate', () => { if (v.currentTime > 0.3) { v.pause(); setTimeout(() => end(info()), 1500); } }, { once: false });
     h.on(Hls.Events.ERROR, (_, d) => { if (d.fatal) end('실패 ' + (d.response?.code || d.details)); });
     h.on(Hls.Events.MANIFEST_PARSED, () => v.play().catch(() => {}));
@@ -42,6 +43,7 @@
     const [a, b] = await Promise.all([play(s && (s.fallback || s.url), j.v[0]), play(r.b && r.b.url, j.v[1])]);
     const line = j.d.lastChild.textContent + ' | UTIC ' + id + ' ' + a + ' | 안전ON ' + (r.b ? r.b.no + ' ' + r.b.name + (r.d != null ? ' ' + Math.round(r.d) + 'm' : '') : '없음') + ' ' + b;
     j.d.lastChild.textContent = line; out.push(line); } };
-  await Promise.all([run(), run(), run(), run()]);
+  await Promise.all(Array.from({ length: 6 }, run));
   document.getElementById('bcS').textContent += ' — 끝';
+  document.getElementById('bcT').textContent = '[결과]\n' + out.join('\n');
 })();
