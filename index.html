@@ -4036,6 +4036,31 @@
     hls.on(Hls.Events.FRAG_LOADED, () => { if (!shown && !guard) guard = setTimeout(() => { if (video.readyState < 2) drop('화면 없음'); }, 4000); });
   }
 
+  /* 원주시 영상은 소리의 시각 값이 조각마다 튀어(−35,781초 등) 화면이 0초에서 멈춘다.
+     조각을 받은 뒤 목차(PMT)에서 소리 항목만 가려 화면만 재생한다. */
+  function hideTsAudio(buf) {
+    const d = new Uint8Array(buf); let pmt = -1;
+    for (let i = 0; i + 188 <= d.length && d[i] === 0x47; i += 188) {
+      if (!(d[i + 1] & 0x40)) continue;
+      const pid = ((d[i + 1] & 0x1f) << 8) | d[i + 2];
+      if (pid !== 0 && pid !== pmt) continue;
+      let o = i + 4; if (d[i + 3] & 0x20) o += 1 + d[o];
+      o += 1 + d[o];
+      const end = Math.min(o + 3 + (((d[o + 1] & 0x0f) << 8) | d[o + 2]) - 4, i + 188);
+      if (pid === 0) { for (let k = o + 8; k + 4 <= end; k += 4) if ((d[k] << 8) | d[k + 1]) { pmt = ((d[k + 2] & 0x1f) << 8) | d[k + 3]; break; } continue; }
+      for (let k = o + 12 + (((d[o + 10] & 0x0f) << 8) | d[o + 11]); k + 5 <= end; k += 5 + (((d[k + 3] & 0x0f) << 8) | d[k + 4])) if ([0x03, 0x04, 0x0f, 0x11].includes(d[k])) d[k] = 0x7f;
+    }
+    return buf;
+  }
+  function muteTsAudio(hls) {
+    const Base = hls.config.loader;
+    hls.config.fLoader = class extends Base {
+      load(context, config, callbacks) {
+        const ok = callbacks.onSuccess;
+        super.load(context, config, { ...callbacks, onSuccess: (r, ...rest) => { try { if (r.data instanceof ArrayBuffer) hideTsAudio(r.data); } catch (_) {} ok(r, ...rest); } });
+      }
+    };
+  }
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
     trackOpenTiming(video, primaryUrl, () => activeHls);
@@ -4151,7 +4176,8 @@
 
     const start = (sourceUrl) => {
       if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; window.__liveCamHlsRetryTimer = null; }
-      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl) && !/211\.34\.248\.240/.test(sourceUrl);   // 교량은 서버가 까다로워, 원주는 받으면서 재생하면 0초에 멈춰서 제외
+      const wonju = /211\.34\.248\.240/.test(sourceUrl);
+      const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl) && !wonju;   // 교량은 서버가 까다로워, 원주는 조각을 통째로 받아 고쳐야 해서 제외
       const hls = new Hls(progressive ? { ...buildConfig(), progressive: true } : buildConfig());
       activeHls = hls;
       const dropProgressive = why => {
@@ -4163,6 +4189,7 @@
         return true;
       };
       if (progressive) tuneProgressive(hls, video, dropProgressive);
+      if (wonju) muteTsAudio(hls);
       video.__openSrc = sourceUrl;
       if (video.__openAttach) video.__openAttach();
       loadBar.watch(hls);
