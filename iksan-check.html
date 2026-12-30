@@ -1,8 +1,16 @@
-<!doctype html><meta charset="utf-8"><title>익산 영상 확인(임시)</title><meta name="robots" content="noindex">
-<style>body{margin:0;background:#111;color:#fff;font:14px sans-serif;display:grid;grid-template-columns:repeat(3,1fr);gap:4px}video{width:100%;display:block}</style>
-<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>익산 영상 확인(임시)</title><meta name="robots" content="noindex">
+<style>body{margin:0;background:#111;color:#fff;font:13px sans-serif}#g{display:grid;grid-template-columns:repeat(2,1fr);gap:4px}canvas{width:100%;display:block}video{position:fixed;width:2px;height:2px;opacity:.01}</style>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script></head><body><pre id="l">목록 불러오는 중</pre><div id="g"></div>
 <script>
-const q=new URLSearchParams(location.search),a=+q.get('a')||1001,b=+q.get('b')||1006;
-for(let n=a;n<=b;n++){const d=document.createElement('div');d.textContent=n;const v=document.createElement('video');v.muted=true;v.autoplay=true;v.setAttribute('aria-label',n);d.append(v);document.body?document.body.append(d):document.documentElement.append(d);
-const h=new Hls();h.loadSource('https://utic-cctv-proxy.soop-proxy.workers.dev/tcp-hls?u='+encodeURIComponent(`http://61.85.173.230:1935/hls-server/ITS-${n}.stream/playlist.m3u8`));h.attachMedia(v);h.on(Hls.Events.MANIFEST_PARSED,()=>v.play());}
-</script>
+const q=new URLSearchParams(location.search),n=+q.get('n');
+if(!n)(async()=>{const P='https://firestore.googleapis.com/v1/projects/livecamdb/databases/(default)/documents/utic_cctv/';
+const val=v=>v==null?v:'stringValue'in v?v.stringValue:'doubleValue'in v?v.doubleValue:'integerValue'in v?+v.integerValue:'mapValue'in v?Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,val(x)])):'arrayValue'in v?(v.arrayValue.values||[]).map(val):null;
+const get=async d=>val({mapValue:{fields:(await(await fetch(P+d)).json()).fields}});
+const m=await get('meta'),out=[];for(let i=1;i<=m.chunkCount;i++){const c=await get('chunk_'+String(i).padStart(3,'0'));(c.items||[]).forEach(x=>{if(JSON.stringify(x).includes('익산'))out.push(JSON.stringify(x))})}
+l.textContent=out.join('\n')||'없음'})().catch(e=>l.textContent='실패 '+e);
+else{l.textContent=n;const v=document.createElement('video');v.muted=true;document.body.append(v);const h=new Hls();
+h.loadSource('https://utic-cctv-proxy.soop-proxy.workers.dev/tcp-hls?u='+encodeURIComponent(`http://61.85.173.230:1935/hls-server/ITS-${n}.stream/playlist.m3u8`));h.attachMedia(v);h.on(Hls.Events.MANIFEST_PARSED,()=>v.play());
+let last=null;const t=document.createElement('canvas');t.width=32;t.height=24;const tx=t.getContext('2d',{willReadFrequently:true});
+setInterval(()=>{if(v.readyState<2)return;tx.drawImage(v,0,0,32,24);const d=tx.getImageData(0,0,32,24).data;let s=0;if(last)for(let i=0;i<d.length;i+=4)s+=Math.abs(d[i]-last[i]);if(last&&s/768<14)return;last=d;
+const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);g.append(c)},4000);}
+</script></body></html>
