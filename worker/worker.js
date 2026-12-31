@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.55';
+const VERSION = '3.56';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -670,8 +670,9 @@ async function safeFetch(target, init, env, timeoutMs = 15000, hops = 0) {
   const upstreamHost = new URL(target).hostname.toLowerCase();
   const busanLive = upstreamHost === 'safecity.busan.go.kr' && new URL(target).port === '30443';
   if (busanLive) {
-    // 안전ON 새 영상 서버(:30443): 다른 사이트인 척하지 않는다. Referer/Origin 없이 주소를 바로 연 것과 같은 요청만 보낸다.
-    headers.delete('Referer'); headers.delete('Origin');
+    headers.set('Referer', 'https://safecity.busan.go.kr/');
+    headers.set('Origin', 'https://safecity.busan.go.kr');
+    // Cookie는 handleBusanLive에서 넣어서 전달됨
   } else if (upstreamHost === 'safecity.busan.go.kr') {
     headers.set('Referer', 'https://safecity.busan.go.kr/');
     headers.set('Origin', 'https://safecity.busan.go.kr');
@@ -1730,6 +1731,10 @@ async function handleHls(request, url, env, cors) {
   }
 
   const headers = { 'Accept-Encoding': 'identity' };
+  const incomingCookie = request.headers.get('Cookie');
+  if (incomingCookie) {
+    headers.Cookie = incomingCookie;
+  }
   // playlist(m3u8)는 부분 응답(Range)을 쓰지 않는다. 일부 원본이 gzip+206을 잘못 섞어 보낸다.
   const isPlaylistTarget = /\.m3u8$/i.test(new URL(target).pathname);
   const range = isPlaylistTarget ? null : request.headers.get('Range');
@@ -2713,18 +2718,96 @@ async function handleBusanSmartCams(url, env, cors, id) {
   return new Response(JSON.stringify(cams), { headers: h });
 }
 // 안전ON 새 주소 :30443/play/hls/{cctv_cd}/index.m3u8 중계. 번호 형식만 받는다(아무 주소나 중계하지 않음).
+const BUSAN_SESSION_KEY = 'BUSAN_HLS_SESSION';
+const BUSAN_SESSION_TTL = 480;
+
+async function getBusanHlsCookie(env, force = false) {
+  if (!force) {
+    const hit = memGet(BUSAN_SESSION_KEY);
+    if (hit) return hit;
+    if (env.STREAMS) {
+      try {
+        const kv = await env.STREAMS.get(BUSAN_SESSION_KEY);
+        if (kv) {
+          memSet(BUSAN_SESSION_KEY, kv, BUSAN_SESSION_TTL);
+          return kv;
+        }
+      } catch (_) {}
+    }
+  }
+
+  const res = await fetchWithTimeout('https://safecity.busan.go.kr/api/hls/session.do', {
+    method: 'POST',
+    headers: {
+      'Origin': 'https://safecity.busan.go.kr',
+      'Referer': 'https://safecity.busan.go.kr/',
+      'Accept': 'application/json',
+      'User-Agent': UA
+    }
+  }, 8000);
+
+  if (!res.ok) throw new Error('busan_session_' + res.status);
+
+  let setCookies = [];
+  try {
+    if (typeof res.headers.getSetCookie === 'function') {
+      setCookies = res.headers.getSetCookie();
+    }
+  } catch (_) {}
+  if (!setCookies.length) {
+    const raw = res.headers.get('set-cookie') || '';
+    setCookies = raw ? [raw] : [];
+  }
+
+  const cookie = setCookies.map(c => c.split(';')[0].trim()).filter(Boolean).join('; ');
+  if (!cookie) throw new Error('busan_session_no_cookie');
+
+  memSet(BUSAN_SESSION_KEY, cookie, BUSAN_SESSION_TTL);
+  if (env.STREAMS) {
+    try {
+      await env.STREAMS.put(BUSAN_SESSION_KEY, cookie, { expirationTtl: BUSAN_SESSION_TTL });
+    } catch (_) {}
+  }
+  return cookie;
+}
+
 async function handleBusanLive(request, url, env, cors) {
   if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
   const cd = url.searchParams.get('cd') || '';
   if (!/^\d{2}-\d{3}-\d{4}$/.test(cd)) return json({ ok: false, error: 'invalid_busan_cd' }, 400, cors);
+
+  let cookie;
+  try {
+    cookie = await getBusanHlsCookie(env, false);
+  } catch (e) {
+    return json({ ok: false, error: 'busan_session_failed', detail: String(e?.message || e) }, 502, cors);
+  }
+
   const target = `${BUSAN_BASE}:30443/play/hls/${cd}/index.m3u8`;
   const signedUrl = new URL('/hls', url.origin);
   signedUrl.searchParams.set('u', target);
   signedUrl.searchParams.set('s', await hmacHex(env.HLS_SECRET, target));
-  const response = await handleHls(new Request(signedUrl.toString(), { method: 'GET', headers: request.headers }), signedUrl, env, cors);
-  const headers = new Headers(response.headers);
-  headers.set('Cache-Control', 'no-store');
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+
+  const headers = new Headers(request.headers);
+  headers.set('Cookie', cookie);
+
+  let response = await handleHls(new Request(signedUrl.toString(), { method: 'GET', headers }), signedUrl, env, cors);
+
+  if (response.status === 403 || response.status === 502) {
+    try {
+      cookie = await getBusanHlsCookie(env, true);
+      headers.set('Cookie', cookie);
+      response = await handleHls(new Request(signedUrl.toString(), { method: 'GET', headers }), signedUrl, env, cors);
+    } catch (_) {}
+  }
+
+  const out = new Headers(response.headers);
+  out.set('Cache-Control', 'no-store');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: out
+  });
 }
 async function handleBusanPlay(request, url, env, cors) {
   if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
