@@ -6082,7 +6082,7 @@
   }
   const loadGgList = () => loadCachedList('gg-cctv-list-v1', '/gg/list.json', 100, '경기도');
   const loadGoyangList = () => loadCachedList('goyang-cctv-list-v1', '/goyang/list.json', 50, '고양시');
-  const loadBusanList = () => loadCachedList('busan-cctv-list-v4', '/busan/list.json', 50, '부산');
+  const loadBusanList = () => loadCachedList('busan-cctv-list-v5', '/busan/list.json?v=5', 50, '부산');
   /* 부산 안전ON 카메라: 이미 지도에 있는 곳(40m 안에 주소나 UTIC 번호가 있는 카메라)은 건너뛰고,
      주소가 빈 카메라는 채우고, 나머지는 새로 넣는다. 한 자리에 두 대면 마커 하나에 [1|2] 선택기를 단다. */
   const busanPlayUrl = k => `${KBS_AUTO_WORKER_ORIGIN}/busan/play.m3u8?k=${encodeURIComponent(k)}`;
@@ -6099,6 +6099,7 @@
   let busanCodesP = null;
   function ensureBusanCodes() {
     if (BUSAN_CODE.size) return Promise.resolve();
+    try { const o = JSON.parse(localStorage.getItem('busan-cctv-list-v5') || 'null'); if (o && Array.isArray(o.list) && !o.list.some(x => x[5]?.length)) localStorage.removeItem('busan-cctv-list-v5'); } catch (_) {}
     return busanCodesP || (busanCodesP = loadBusanList().then(l => (l || []).forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) BUSAN_CODE.set(k, cd); }))).finally(() => { busanCodesP = null; }));
   }
   async function busanFreshUrl(u) {
