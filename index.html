@@ -3022,7 +3022,12 @@
     if (isCoastCam(cam)) { showCoast(cam); return; }
 
     // 일반 HLS는 원본 직접 요청, KBS/부산 안전도시는 필요한 경우에만 Worker를 거쳐 재생한다.
-    const storedDirectUrl = String(cam.externalUrl || '').trim();
+    let storedDirectUrl = String(cam.externalUrl || '').trim();
+    if (busanOldKey(storedDirectUrl)) {
+      const fresh = await busanFreshUrl(storedDirectUrl).catch(() => '');
+      if (activeCamForPanel !== cam) return;
+      if (fresh) storedDirectUrl = fresh;
+    }
     const workerPlaybackUrl = getAutoWorkerPlaybackUrl(storedDirectUrl);
     const directHlsUrl = workerPlaybackUrl || storedDirectUrl;
     const corsFallbackUrl = getHlsCorsFallbackUrl(storedDirectUrl);
@@ -5414,6 +5419,7 @@
       }
       // 부산 안전ON: 멈춰 있으면 기다리지 않고 부산교통 영상(없으면 번호로 조회)으로 연다
       const bk0 = c.__uticRetried ? '' : busanKeyOf(originalStreamUrl);
+      if (bk0 && !BUSAN_CODE.size) { await ensureBusanCodes().catch(() => {}); if (playSeq !== cctvPlaybackSequence) return; }
       const busanSwitch = () => {
         const its = c.uticDataItem?.busanIts;
         if (its) { openCctv({ ...c, cctvurl: its }, marker); return true; }
@@ -5470,7 +5476,8 @@
           const giveUp = setTimeout(back, 6000);
           v.addEventListener('loadeddata', () => { clearTimeout(giveUp); if (playSeq !== cctvPlaybackSequence) return; loadBar.finish(stt); v.play().catch(() => {}); console.log(`[부산] 직접 재생 ${Math.round(performance.now() - t0)}ms`); }, { once: true });
           v.addEventListener('error', () => { clearTimeout(giveUp); back(); }, { once: true });
-          v.src = BUSAN_CODE.has(bk) ? busan30443(BUSAN_CODE.get(bk)) : `https://safecity.busan.go.kr/playlist/${bk}/index.m3u8`;
+          if (!BUSAN_CODE.has(bk)) { clearTimeout(giveUp); back(); return; }
+          v.src = busan30443(BUSAN_CODE.get(bk));
           return;
         }
       }
@@ -5540,7 +5547,7 @@
         return;
       }
 
-      if (bk0 && BUSAN_CODE.has(bk0) && streamUrl === originalStreamUrl) { video.__openName = (c.cctvname || '') + ' (안전ON)'; streamUrl = busan30443(BUSAN_CODE.get(bk0)); }
+      if (bk0 && BUSAN_CODE.has(bk0) && busanKeyOf(streamUrl) === bk0) { video.__openName = (c.cctvname || '') + ' (안전ON)'; streamUrl = busan30443(BUSAN_CODE.get(bk0)); }
       if (bk0) {
         const slow = setTimeout(() => { if (playSeq === cctvPlaybackSequence) { probeBusan(bk0); busanSwitch(); } }, 6000);
         video.addEventListener('loadeddata', () => clearTimeout(slow), { once: true });
@@ -6087,6 +6094,19 @@
      예전 키 → 새 번호 표. 새 주소를 쓸 수 있으면 예전 주소로 하던 '먹통' 확인은 하지 않는다(그 주소는 이제 늘 응답이 없다). */
   const BUSAN_CODE = new Map();
   const busan30443 = cd => `https://safecity.busan.go.kr:30443/play/hls/${cd}/index.m3u8`;
+  // 예전 주소(/playlist/{키}/)는 응답은 오지만 멈춘 지난 영상(밤 화면 등)이 나온다 → 어디서 오든 새 주소로 바꿔 연다
+  function busanOldKey(u) { const m = String(u || '').match(/safecity\.busan\.go\.kr\/playlist\/([^/?#]+)\/index\.m3u8/) || String(u || '').match(/\/busan\/play\.m3u8\?k=([^&]+)/); try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return ''; } }
+  let busanCodesP = null;
+  function ensureBusanCodes() {
+    if (BUSAN_CODE.size) return Promise.resolve();
+    return busanCodesP || (busanCodesP = loadBusanList().then(l => (l || []).forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) BUSAN_CODE.set(k, cd); }))).finally(() => { busanCodesP = null; }));
+  }
+  async function busanFreshUrl(u) {
+    const k = busanOldKey(u);
+    if (!k) return '';
+    await ensureBusanCodes();
+    return BUSAN_CODE.has(k) ? busan30443(BUSAN_CODE.get(k)) : '';
+  }
   const busanIsDown = () => !BUSAN_CODE.size && busanDownAt > 0 && Date.now() - busanDownAt < 10 * 60 * 1000;
   async function probeBusan(skipKey) {
     if (BUSAN_CODE.size || Date.now() - busanProbeAt < 20000) return;
