@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.53';
+const VERSION = '3.54';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2633,7 +2633,7 @@ async function handleGoyangList(cors) {
 // 부산 안전ON(safecity.busan.go.kr) 재난감시(800)·교통정보(810) CCTV.
 // 목록: [[이름들[], 위도, 경도, 영상키[], 구분], …]  (원본은 lat/lon 칸이 서로 바뀌어 있다)
 // 영상: 2026-12-31쯤부터 안전ON 사이트는 :30443/play/hls/{cctv_cd}/index.m3u8 로 튼다(지도는 브라우저에서 직접 연다).
-// 예전 /playlist/{키}/index.m3u8 은 응답이 없다. /busan/play.m3u8 은 그 예전 주소를 중계한다.
+// PC(hls.js)에서는 :30443이 우리 사이트를 막아(403·CORS) 예전 /playlist/{키}/index.m3u8 을 /busan/play.m3u8 로 중계한다.
 const BUSAN_BASE = 'https://safecity.busan.go.kr';
 const BUSAN_KEY_RE = /^[A-Za-z0-9+/]{16,512}={0,2}$/;
 let BUSAN_DROPPED = [];   // 목록에서 빠진 카메라와 이유(점검용)
@@ -3133,14 +3133,14 @@ export default {
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
       const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);
       if (smartMatch) return await handleBusanSmartCams(url, env, cors, smartMatch[1]);
-      if (url.pathname === '/busan/play.m3u8') return json({ ok: false, error: 'busan_old_address', message: '안전ON 예전 주소는 지난 영상만 나와요. :30443/play/hls/{cctv_cd} 를 쓰세요' }, 410, cors);   // 멈춘 지난 영상이 나와 막음
+      if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
       }
 
       if (url.pathname === '/busan-safecity.m3u8') {
-        return json({ ok: false, error: 'busan_old_address', message: '안전ON 예전 주소는 지난 영상만 나와요. :30443/play/hls/{cctv_cd} 를 쓰세요' }, 410, cors);
+        return await handleFixedOriginHlsProxy(request, url, env, cors, 'busan');
       }
 
       if (url.pathname === '/khoa-seafog.m3u8') {
