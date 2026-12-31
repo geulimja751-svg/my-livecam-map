@@ -832,17 +832,83 @@ function tryPlay(t){
   });
 }
 
-/* ITS 카메라는 워커가 최신 주소를 들고 있는 고정 주소로 튼다 → ITS 응답을 기다리지 않음.
-   실패하면 한 번 fresh=1 로 워커가 새로 받게 해서 다시. */
+/* ITS 영상 주소: 40분 안에 받은 것은 이 브라우저에 기억해 바로 쓴다.
+   없으면 브라우저가 ITS에 직접 묻는 것과 워커 저장본(40분 안의 것만)을 동시에 받아 먼저 온 쪽으로 튼다.
+   (워커는 ITS 접속이 막히는 때가 있어, 워커만 기다리면 카메라마다 최대 9초씩 멈췄다) */
 const WORKER_BASE_DEFAULT = "https://utic-cctv-proxy.soop-proxy.workers.dev";
 function workerBase(){ return (nav.proxy || WORKER_BASE_DEFAULT).replace(/\/+$/, ""); }
-function playUrlOf(c, fresh){
-  const id = ktictId(c.url);
-  if (!id) return c.url;
-  const q = new URLSearchParams();
-  if (Number.isFinite(c.lat) && Number.isFinite(c.lng)) { q.set("lat", (+c.lat).toFixed(5)); q.set("lng", (+c.lng).toFixed(5)); }
-  if (fresh) q.set("fresh", "1");
-  return workerBase() + "/its/" + id + ".m3u8" + (q.toString() ? "?" + q : "");
+const ITS_URLS_KEY = "cctvMultiview.itsUrls.v1", ITS_TYPES = ["all", "its", "ex"];
+const itsUrls = (() => { try { return JSON.parse(localStorage.getItem(ITS_URLS_KEY) || "{}") || {}; } catch(e){ return {}; } })();
+const itsWaiters = new Set();
+let itsBoxBusy = null, itsBoxAt = 0;
+const itsFreshRec = (id, ms) => { const r = itsUrls[id]; return r && Date.now() - r.at < ms ? r : null; };
+function itsSaveUrls(){
+  Object.keys(itsUrls).forEach(k => { if (Date.now() - itsUrls[k].at > 864e5) delete itsUrls[k]; });
+  try { localStorage.setItem(ITS_URLS_KEY, JSON.stringify(itsUrls)); } catch(e){}
+}
+async function itsAsk(type, minX, maxX, minY, maxY, wanted){
+  const u = "https://openapi.its.go.kr:9443/cctvInfo?apiKey=" + encodeURIComponent(nav.keys.its || DEFAULT_ITS_KEY)
+    + "&type=" + type + "&cctvType=1&minX=" + minX + "&maxX=" + maxX + "&minY=" + minY + "&maxY=" + maxY + "&getType=json";
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 8000);
+  let hit = false;
+  try {
+    const j = await (await fetch(u, {signal: ac.signal})).json();
+    let data = j && j.response && j.response.data;
+    if (data && !Array.isArray(data)) data = [data];
+    (data || []).forEach(x => {
+      const id = x && ktictId(x.cctvurl);
+      if (id && wanted.has(id)) { hit = true; itsUrls[id] = {u: x.cctvurl.replace(/^http:/, "https:"), at: Date.now()}; }
+    });
+  } catch(e){ console.warn("[ITS] 주소 조회 실패(" + type + ")", e.message); }
+  finally { clearTimeout(to); }
+  if (hit) itsWaiters.forEach(f => f());
+  return hit;
+}
+function itsRefreshDirect(){
+  if (itsBoxBusy) return itsBoxBusy;
+  if (Date.now() - itsBoxAt < 20 * 1000) return Promise.resolve();   // 방금 물어봤으면 다시 묻지 않는다
+  itsBoxBusy = (async () => {
+    const cams = new Map();
+    Object.values(state.sets).forEach(set => set.cams.forEach(c => { const id = ktictId(c.url); if (id && !cams.has(id)) cams.set(id, c); }));
+    const wanted = new Set(cams.keys()), box = (nav.bbox || DEFAULT_BBOX).split(",").map(x => x.trim());
+    const left = () => [...wanted].filter(id => !itsFreshRec(id, 60 * 1000));
+    let types = [];
+    try { types = JSON.parse(localStorage.getItem("cctvMultiview.itsTypes.v1") || "[]").filter(t => ITS_TYPES.includes(t)); } catch(e){}
+    if (!types.length) types = ITS_TYPES;
+    const run = async list => { const r = await Promise.all(list.map(t => itsAsk(t, ...box, wanted))); return list.filter((_, i) => r[i]); };
+    let ok = await run(types);
+    if (left().length) ok = ok.concat(await run(ITS_TYPES.filter(t => !types.includes(t))));
+    if (ok.length) { try { localStorage.setItem("cctvMultiview.itsTypes.v1", JSON.stringify(ok)); } catch(e){} }
+    // 조회 범위 밖의 카메라는 그 주변만 따로 묻는다
+    if (ok.length) {
+      const far = left().map(id => cams.get(id)).filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lng) && !(c.lng >= +box[0] && c.lng <= +box[1] && c.lat >= +box[2] && c.lat <= +box[3])).slice(0, 6);
+      await Promise.all(far.flatMap(c => ITS_TYPES.map(t => itsAsk(t, c.lng - 0.03, c.lng + 0.03, c.lat - 0.03, c.lat + 0.03, wanted))));
+    }
+    itsSaveUrls();
+  })().catch(() => {}).finally(() => { itsBoxAt = Date.now(); itsBoxBusy = null; });
+  return itsBoxBusy;
+}
+// bad: 방금 실패한 주소(같은 주소는 다시 쓰지 않는다)
+function itsAddr(c, bad){
+  const id = ktictId(c.url), good = () => { const r = itsFreshRec(id, ITS_FRESH_MS); return r && r.u !== bad ? r.u : ""; };
+  if (good()) return Promise.resolve({u: good(), from: "기억"});
+  return new Promise(ok => {
+    let old = "", ended = false;
+    const end = (u, from) => { if (ended) return; ended = true; itsWaiters.delete(check); clearTimeout(cap); ok({u, from}); };
+    const check = () => { if (good()) end(good(), "ITS"); };
+    const last = () => end(old || (itsUrls[id] && itsUrls[id].u) || c.url, "예전 주소");
+    const cap = setTimeout(last, 10000);
+    itsWaiters.add(check);
+    const direct = itsRefreshDirect().then(check);
+    const q = Number.isFinite(c.lat) && Number.isFinite(c.lng) ? "?lat=" + (+c.lat).toFixed(5) + "&lng=" + (+c.lng).toFixed(5) : "";
+    const viaWorker = fetch(workerBase() + "/its/" + id + ".json" + q).then(r => r.json()).then(j => {
+      if (!j || !j.url || j.url === bad) return;
+      if (j.age * 1000 > ITS_FRESH_MS) { old = j.url; return; }
+      if (!good()) { itsUrls[id] = {u: j.url, at: Date.now() - j.age * 1000}; itsSaveUrls(); }
+      end(j.url, "워커");
+    }).catch(() => {});
+    Promise.all([direct, viaWorker]).then(last);
+  });
 }
 
 function attach(id){
@@ -864,7 +930,7 @@ function attach(id){
       // 처음 실패하면 한 번만 자동 재시도 (ktict는 최신 주소를 받아서, 그 외는 잠깐 뒤에)
       if (!t.retried) {
         t.retried = true; fin();
-        if (ktictId(c.url)) { t.freshNext = true; setTimeout(() => attach(id), 300); }   // 워커가 새 주소를 받아서 다시
+        if (ktictId(c.url)) { t.badUrl = t.itsUrl; setTimeout(() => attach(id), 100); }   // 새 주소를 받아서 다시
         else setTimeout(() => attach(id), 1500);
         return;
       }
@@ -874,7 +940,7 @@ function attach(id){
         let why = "영상을 불러오지 못했어요";
         const kid = ktictId(c.url);
         if (kid) {
-          why = "ITS 영상을 불러오지 못했어요 (워커에서 최신 주소로 다시 시도해도 실패)";
+          why = "ITS 영상을 불러오지 못했어요 (새 주소로 다시 시도해도 실패)";
         }
         msgEl.firstChild.nodeValue = why;
       }
@@ -884,10 +950,19 @@ function attach(id){
     v.addEventListener("playing", fin, {once:true});
     setTimeout(fin, LOAD_TIMEOUT);
 
-    const src = playUrlOf(c, t.freshNext); t.freshNext = false;
+    // ITS 카메라는 주소를 받는 대로 연다
+    const isIts = !!ktictId(c.url), t0 = performance.now(), bad = t.badUrl; t.badUrl = "";
+    const openWith = open => {
+      if (!isIts) { open(c.url); return; }
+      itsAddr(c, bad).then(a => {
+        if (gen !== t.gen) return;
+        const t1 = performance.now(); t.itsUrl = a.u;
+        v.addEventListener("loadeddata", () => { if (gen === t.gen) console.log(`[영상 속도] ${c.name} · 주소 준비 ${((t1 - t0) / 1000).toFixed(1)}초(${a.from}) · 화면 ${((performance.now() - t0) / 1000).toFixed(1)}초`); }, {once:true});
+        open(a.u); tryPlay(t);
+      });
+    };
     if (v.canPlayType("application/vnd.apple.mpegurl")) {
-      v.src = src;
-      v.addEventListener("error", fail, {once:true});
+      openWith(u => { v.src = u; v.addEventListener("error", fail, {once:true}); });
     } else if (window.Hls && Hls.isSupported()) {
       const progressive = hlsProgressiveOk();
       t.hls = new Hls({capLevelToPlayerSize:true, startLevel:0, maxBufferLength:6, progressive});
@@ -900,16 +975,10 @@ function attach(id){
         fail();
       });
       hlsRef.attachMedia(v);
-      if (/\/its\/\d+\.m3u8/.test(src)) {
-        // hls.js: 워커에서 최신 주소만 받아 직접 연다(넘겨받기 방식은 CORS 출처 문제가 생길 수 있음)
-        fetch(src.replace(".m3u8", ".json")).then(r => r.json()).then(j => {
-          if (t.hls !== hlsRef) return;
-          if (j && j.url) hlsRef.loadSource(j.url); else fail();
-        }).catch(() => { if (t.hls === hlsRef) fail(); });
-      } else hlsRef.loadSource(src);
+      openWith(u => { if (t.hls === hlsRef) hlsRef.loadSource(u); });
     } else { fail(); return; }
 
-    tryPlay(t);
+    if (!isIts) tryPlay(t);
     if (!t.bound) {
       t.bound = true;
       ["loadeddata", "canplay"].forEach(n => v.addEventListener(n, () => tryPlay(t)));
@@ -951,6 +1020,8 @@ const NEAR_PX = 120;
 function nearView(el){ const r = el.getBoundingClientRect(); return r.bottom > -NEAR_PX && r.top < window.innerHeight + NEAR_PX; }
 async function loadQueue(ids){
   const my = ++loadToken;
+  // 페이지가 다 열리기를 기다리는 동안 ITS 주소를 먼저 받아 둔다
+  if (cur().cams.some(c => { const k = ktictId(c.url); return k && !itsFreshRec(k, ITS_FRESH_MS); })) itsRefreshDirect();
   ids.forEach(id => { if (tiles[id]) tiles[id].started = false; });
   // 속도 배지용 위치를 모르는 ITS 카메라가 있을 때만, 6시간에 한 번 뒤에서 목록 조회
   const noPos = cur().cams.some(c => ktictId(c.url) && !Number.isFinite(c.lat));
@@ -1374,7 +1445,7 @@ $("bkApply").onclick = () => {
 
 /* ---------- 소요시간 비교 (T맵 / 네이버 / 카카오) ---------- */
 const NAV_KEY = "cctvMultiview.nav.v1";
-const APP_VERSION = "2026-12-25-e";
+const APP_VERSION = "2026-12-31-a";
 const DEFAULT_ITS_KEY = "f9565bfc1f2b4a68a26c48120f5c27b3";   // ITS 오픈API 키 (기본값)
 function loadNav(){
   const base = {keys:{}, proxy:"", routes:{}, geo:{}};
@@ -1947,7 +2018,7 @@ async function fillUtisCoords(){
 
 async function manualReload(id){
   const c = cur().cams.find(x => x.id === id);
-  if (c && ktictId(c.url) && tiles[id]) tiles[id].freshNext = true;   // 워커가 새 주소를 받아서
+  if (c && ktictId(c.url) && tiles[id]) tiles[id].badUrl = tiles[id].itsUrl;   // 새 주소를 받아서
   attach(id);
 }
 
@@ -1974,6 +2045,7 @@ $("itsNow").onclick = async () => {
   itsStatus = "갱신 중…"; updateItsStatus();
   freshAt = 0;
   const ok = await refreshKtict(true);
+  if (ok) { Object.keys(freshMap).forEach(k => { itsUrls[k] = {u: freshMap[k], at: freshAt}; }); itsSaveUrls(); }
   if (ok) loadQueue(cur().cams.filter(c => ktictId(c.url)).map(c => c.id));   // 바뀐 주소로 다시 불러오기
 };
 
