@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.50';
+const VERSION = '3.51';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2919,6 +2919,7 @@ async function itsLoadMap(env) {
 
 async function itsRefreshMap(env, extraBoxes = []) {
   if (itsRefreshing) return itsRefreshing;
+  if (memGet('ITS_FAIL')) throw new Error('ITS 접속이 방금 실패했어요');   // 실패 뒤 2분은 기다리지 않는다
   itsRefreshing = (async () => {
     const prev = (await itsLoadMap(env)) || { at: 0, map: {} };
     const boxes = [ITS_DEFAULT_BBOX, ...extraBoxes];
@@ -2926,6 +2927,7 @@ async function itsRefreshMap(env, extraBoxes = []) {
     if (!results.some(r => r.ok)) {
       const e = new Error(results.some(r => r.quota) ? 'ITS API 할당량 초과' : 'ITS 목록을 받지 못했어요');
       e.quota = results.some(r => r.quota);
+      memSet('ITS_FAIL', 1, 120);
       throw e;
     }
     const map = {};
