@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.52';
+const VERSION = '3.53';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -3133,14 +3133,14 @@ export default {
       if (url.pathname === '/busan/smart.json') return await handleBusanSmartList(cors);
       const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);
       if (smartMatch) return await handleBusanSmartCams(url, env, cors, smartMatch[1]);
-      if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
+      if (url.pathname === '/busan/play.m3u8') return json({ ok: false, error: 'busan_old_address', message: '안전ON 예전 주소는 지난 영상만 나와요. :30443/play/hls/{cctv_cd} 를 쓰세요' }, 410, cors);   // 멈춘 지난 영상이 나와 막음
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
       }
 
       if (url.pathname === '/busan-safecity.m3u8') {
-        return await handleFixedOriginHlsProxy(request, url, env, cors, 'busan');
+        return json({ ok: false, error: 'busan_old_address', message: '안전ON 예전 주소는 지난 영상만 나와요. :30443/play/hls/{cctv_cd} 를 쓰세요' }, 410, cors);
       }
 
       if (url.pathname === '/khoa-seafog.m3u8') {
