@@ -3023,7 +3023,7 @@
 
     // 일반 HLS는 원본 직접 요청, KBS/부산 안전도시는 필요한 경우에만 Worker를 거쳐 재생한다.
     let storedDirectUrl = String(cam.externalUrl || '').trim();
-    if (busanOldKey(storedDirectUrl)) {
+    if (busanOldKey(storedDirectUrl) && busanNativeOk()) {   // PC(hls.js)는 :30443이 막혀(403·CORS) 워커 중계로 연다
       const fresh = await busanFreshUrl(storedDirectUrl).catch(() => '');
       if (activeCamForPanel !== cam) return;
       if (fresh) storedDirectUrl = fresh;
@@ -5547,7 +5547,7 @@
         return;
       }
 
-      if (bk0 && BUSAN_CODE.has(bk0) && busanKeyOf(streamUrl) === bk0) { video.__openName = (c.cctvname || '') + ' (안전ON)'; streamUrl = busan30443(BUSAN_CODE.get(bk0)); }
+      // PC(hls.js): 안전ON :30443은 우리 사이트 요청을 막아(403·CORS) 예전처럼 워커 중계로 연다
       if (bk0) {
         const slow = setTimeout(() => { if (playSeq === cctvPlaybackSequence) { probeBusan(bk0); busanSwitch(); } }, 6000);
         video.addEventListener('loadeddata', () => clearTimeout(slow), { once: true });
