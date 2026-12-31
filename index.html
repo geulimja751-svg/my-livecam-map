@@ -6093,7 +6093,7 @@
   /* 안전ON 새 영상 주소(2026-12-31~): 사이트와 같은 :30443/play/hls/{cctv_cd} 를 브라우저에서 직접 연다(워커·위장 요청 없음).
      예전 키 → 새 번호 표. 새 주소를 쓸 수 있으면 예전 주소로 하던 '먹통' 확인은 하지 않는다(그 주소는 이제 늘 응답이 없다). */
   const BUSAN_CODE = new Map();
-  const busan30443 = cd => `https://safecity.busan.go.kr:30443/play/hls/${cd}/index.m3u8`;
+  const busan30443 = cd => `https://utic-cctv-proxy.soop-proxy.workers.dev/busan/live.m3u8?cd=${cd}`;
   // 예전 주소(/playlist/{키}/)는 응답은 오지만 멈춘 지난 영상(밤 화면 등)이 나온다 → 어디서 오든 새 주소로 바꿔 연다
   function busanOldKey(u) { const m = String(u || '').match(/safecity\.busan\.go\.kr\/playlist\/([^/?#]+)\/index\.m3u8/) || String(u || '').match(/\/busan\/play\.m3u8\?k=([^&]+)/); try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return ''; } }
   let busanCodesP = null;
