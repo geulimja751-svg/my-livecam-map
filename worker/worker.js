@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.51';
+const VERSION = '3.52';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2632,12 +2632,13 @@ async function handleGoyangList(cors) {
 
 // 부산 안전ON(safecity.busan.go.kr) 재난감시(800)·교통정보(810) CCTV.
 // 목록: [[이름들[], 위도, 경도, 영상키[], 구분], …]  (원본은 lat/lon 칸이 서로 바뀌어 있다)
-// 영상: /playlist/{키}/index.m3u8 은 누구에게나 200으로 열리지만 CORS 헤더가 없어, 서명된 /hls 중계로 넘긴다.
+// 영상: 2026-12-31쯤부터 안전ON 사이트는 :30443/play/hls/{cctv_cd}/index.m3u8 로 튼다(지도는 브라우저에서 직접 연다).
+// 예전 /playlist/{키}/index.m3u8 은 응답이 없다. /busan/play.m3u8 은 그 예전 주소를 중계한다.
 const BUSAN_BASE = 'https://safecity.busan.go.kr';
 const BUSAN_KEY_RE = /^[A-Za-z0-9+/]{16,512}={0,2}$/;
 let BUSAN_DROPPED = [];   // 목록에서 빠진 카메라와 이유(점검용)
 async function handleBusanList(cors, why) {
-  let list = memGet('BUSAN_LIST');
+  let list = memGet('BUSAN_LIST2');
   if (!list) {
     const res = await fetchWithTimeout(`${BUSAN_BASE}/iots/vmap/sensor_cctv2.do`, {
       headers: { 'User-Agent': UA, 'Accept': 'application/json' },
@@ -2648,13 +2649,16 @@ async function handleBusanList(cors, why) {
       let a = Number(c.lat), b = Number(c.lon);
       const lat = Math.min(a, b), lng = Math.max(a, b);
       if (!(lat > 34.8 && lat < 35.5 && lng > 128.7 && lng < 129.5)) { BUSAN_DROPPED.push([c.sensor_name, c.gbcd, '좌표', c.lat, c.lon]); continue; }
-      const keys = String(c.cctv || '').replace(/\s+/g, '').split(',').filter(k => BUSAN_KEY_RE.test(k));
+      // cctv(옛 키)와 cctv_cd(새 번호, 예: 00-810-0083)는 같은 순서로 들어 있다
+      const raw = String(c.cctv || '').replace(/\s+/g, '').split(','), cds = String(c.cctv_cd || '').replace(/\s+/g, '').split(',');
+      const pairs = raw.map((k, i) => [k, /^\d{2}-\d{3}-\d{4}$/.test(cds[i] || '') ? cds[i] : '']).filter(p => BUSAN_KEY_RE.test(p[0]));
+      const keys = pairs.map(p => p[0]), codes = pairs.map(p => p[1]);
       if (!keys.length) { BUSAN_DROPPED.push([c.sensor_name, c.gbcd, c.cctv ? '영상 주소 형식' : '영상 주소 없음', lat, lng, String(c.cctv || '').length]); continue; }
       const names = String(c.sensor_name || '').split(',').map(x => x.trim());
-      list.push([names.slice(0, keys.length), lat, lng, keys, String(c.gbcd || '')]);
+      list.push([names.slice(0, keys.length), lat, lng, keys, String(c.gbcd || ''), codes]);
     }
     if (list.length < 50) return json({ ok: false, error: 'busan_list_empty', n: list.length }, 502, cors);
-    memSet('BUSAN_LIST', list, 6 * 3600);
+    memSet('BUSAN_LIST2', list, 6 * 3600);
   }
   if (why) return json({ ok: true, count: list.reduce((o, x) => { o[x[4]] = (o[x[4]] || 0) + 1; return o; }, {}), dropped: BUSAN_DROPPED }, 200, cors);
   const h = new Headers(cors);
