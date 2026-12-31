@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.56';
+const VERSION = '3.57';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -672,7 +672,12 @@ async function safeFetch(target, init, env, timeoutMs = 15000, hops = 0) {
   if (busanLive) {
     headers.set('Referer', 'https://safecity.busan.go.kr/');
     headers.set('Origin', 'https://safecity.busan.go.kr');
-    // Cookie는 handleBusanLive에서 넣어서 전달됨
+    if (!headers.get('Cookie')) {
+      try {
+        const cookie = await getBusanHlsCookie(env, false);
+        if (cookie) headers.set('Cookie', cookie);
+      } catch (_) {}
+    }
   } else if (upstreamHost === 'safecity.busan.go.kr') {
     headers.set('Referer', 'https://safecity.busan.go.kr/');
     headers.set('Origin', 'https://safecity.busan.go.kr');
