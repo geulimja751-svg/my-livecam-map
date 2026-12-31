@@ -846,6 +846,16 @@
   .weather-chip[hidden]{ display:none; }
   .weather-chip .w-main{ color:var(--text); font-size:15px; font-weight:700; }
   .weather-chip .w-sub{ color:var(--text-dim); font-size:12px; }
+  /* 일출 ─●─ 일몰: 넓으면 오른쪽 끝, 좁으면 아랫줄 전체 폭 */
+  .weather-chip .w-sun{ flex:1 1 230px; max-width:320px; margin-left:auto; align-self:center; display:flex; align-items:center; gap:10px;
+    color:var(--text); font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .w-sun .s{ display:inline-flex; align-items:center; gap:5px; font-weight:600; }
+  .w-sun .s svg{ width:16px; height:16px; flex:none; }
+  .w-sun .s.up svg{ color:#ffd27a; } .w-sun .s.down svg{ color:#ff9d76; }
+  .w-sun .trk{ position:relative; flex:1; min-width:36px; height:2px; border-radius:2px; background:linear-gradient(90deg,#ffd27a,#ff9d76); opacity:.9; }
+  .w-sun .trk i{ position:absolute; top:50%; left:var(--p); width:9px; height:9px; margin:-4.5px 0 0 -4.5px; border-radius:50%; background:#ffe2a3; box-shadow:0 0 8px rgba(255,205,120,.8); }
+  .w-sun.night .trk{ opacity:.35; } .w-sun.night .trk i{ display:none; }
+  @media (max-width:640px){ .weather-chip{ row-gap:8px; } .weather-chip .w-sun{ flex-basis:100%; max-width:none; padding-top:8px; border-top:1px solid var(--line); } }
   .amb-weather{ margin-top:4px; font-size:14px; color:rgba(255,255,255,.8); }
   .amb-weather:empty{ display:none; }
   /* ITS 안내 */
@@ -4836,7 +4846,7 @@
       const wrap = document.getElementById('videoWrap'), v = wrap?.querySelector('video'), st = wrap?.querySelector('.video-state');
       if (v && v.readyState >= 1 && v.videoWidth) { clearInterval(timer); markFail(c, false, marker); return; }
       const msg = st && !st.querySelector('.spin') ? st.textContent : '';
-      if (/할당량|안전ON 서버/.test(msg) || (busanIsDown() && c.uticDataItem?.busanKind)) { clearInterval(timer); return; }   // 카메라 문제가 아님
+      if (/할당량|안전ON 영상 주소/.test(msg) || (busanIsDown() && c.uticDataItem?.busanKind)) { clearInterval(timer); return; }   // 카메라 문제가 아님
       if ((msg && /실패|오류|못했|만료|찾을 수 없|없습니다|열 수 없/.test(msg)) || sec >= 45) { clearInterval(timer); markFail(c, true, marker); }
     }, 1000);
   }
@@ -5413,7 +5423,7 @@
       if (bk0 && busanIsDown()) {
         probeBusan();
         if (busanSwitch()) return;
-        videoWrap.innerHTML = '<div class="video-state"><div>부산 안전ON 서버가 응답하지 않아요</div><small>이 카메라는 안전ON에만 있어서 서버가 살아나야 볼 수 있어요.<br>잠시 뒤 다시 눌러 주세요.</small></div>';
+        videoWrap.innerHTML = '<div class="video-state"><div>지도에서 쓰는 안전ON 영상 주소가 응답하지 않아요</div><small>이 카메라는 대신 보여 줄 영상이 없어요.<br><a href="https://safecity.busan.go.kr/" target="_blank" rel="noopener noreferrer" style="color:inherit">부산 안전ON 사이트에서 보기 ↗</a></small></div>';
         return;
       }
       // 저장된 주소가 없거나(홍수통제소 등) 방금 실패한 UTIC 카메라는 번호로 최신 주소를 받는다
@@ -5543,7 +5553,7 @@
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
-          if (bk0) { probeBusan(bk0); if (busanSwitch()) return; message = '부산 안전ON 서버가 응답하지 않아요. 잠시 뒤 다시 눌러 주세요'; }
+          if (bk0) { probeBusan(bk0); if (busanSwitch()) return; message = '지도에서 쓰는 안전ON 영상 주소가 응답하지 않아요'; }
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
           if (liveUticId(c) && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
           // 번호 없는 부산 카메라: 안전ON이 안 나오면 부산교통 영상으로 연다
@@ -7811,7 +7821,7 @@
     const WEATHER_TTL = 30 * 60 * 1000;          // 이 안이면 다시 묻지 않음
     const WEATHER_STALE = 3 * 60 * 60 * 1000;    // 이 안이면 새로 받는 동안 예전 값을 먼저 보여 줌
     const WEATHER_NEAR_M = 6000;                 // 이미 받은 관측 지점과 이 거리 안이면 같은 날씨로 봄
-    const WEATHER_KEY = 'livecam-weather-v1';
+    const WEATHER_KEY = 'livecam-weather-v2';
     const weatherCache = (() => {
       try {
         const raw = JSON.parse(localStorage.getItem(WEATHER_KEY) || '{}');
@@ -7854,8 +7864,11 @@
       return best && now - best.at < WEATHER_STALE ? best : null;
     }
     function toWeather(j) {
-      const c = j.current || {};
+      const c = j.current || {}, d = j.daily || {};
+      const hm = v => (/^20\d\d-\d\d-\d\dT(\d\d:\d\d)/.exec(v || '') || [])[1] || '';
+      const rise = hm(d.sunrise?.[0]), set = hm(d.sunset?.[0]);
       return {
+        sun: rise && set && rise < set ? [rise, set] : null,   // 그 지역 현지 시각(백야·극야면 없음)
         temp: Math.round(c.temperature_2m),
         feels: Math.round(c.apparent_temperature),
         wind: Number.isFinite(c.wind_speed_10m) ? Math.round(c.wind_speed_10m) : null,
@@ -7873,6 +7886,8 @@
         u.searchParams.set('latitude', part.map(p => p.lat.toFixed(3)).join(','));
         u.searchParams.set('longitude', part.map(p => p.lng.toFixed(3)).join(','));
         u.searchParams.set('current', 'temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m');
+        u.searchParams.set('daily', 'sunrise,sunset');
+        u.searchParams.set('forecast_days', '1');
         u.searchParams.set('timezone', 'auto');
         u.searchParams.set('wind_speed_unit', 'ms');
         const res = await fetch(u.toString());
@@ -7928,6 +7943,15 @@
       if (c && Number.isFinite(c.lat) && Number.isFinite(c.lng)) return { lat: c.lat, lng: c.lng };
       return null;
     }
+    const SUN_ICON = down => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18h18M7 18a5 5 0 0 1 10 0M4.5 11.5l1.4 1.4M19.5 11.5l-1.4 1.4"/><path d="${down ? 'M12 3v6M9.5 6.5L12 9l2.5-2.5' : 'M12 9V3M9.5 5.5L12 3l2.5 2.5'}"/></svg>`;
+    function sunHtml(w) {
+      if (!w?.sun) return '';
+      const m = t => +t.slice(0, 2) * 60 + +t.slice(3), [a, b] = w.sun.map(m);
+      const now = Math.floor((Date.now() / 1000 + (w.offsetSec ?? -new Date().getTimezoneOffset() * 60)) / 60) % 1440;
+      const day = now >= a && now <= b, p = Math.max(0, Math.min(1, (now - a) / (b - a)));
+      return `<span class="w-sun${day ? '' : ' night'}"><span class="s up">${SUN_ICON(false)}일출 ${w.sun[0]}</span><span class="trk" style="--p:${(p * 100).toFixed(1)}%"><i></i></span><span class="s down">${SUN_ICON(true)}일몰 ${w.sun[1]}</span></span>`;
+    }
+    setInterval(() => { const e = document.querySelector('#panelWeather .w-sun'); if (e && weatherNow && document.visibilityState === 'visible') e.outerHTML = sunHtml(weatherNow); }, 60000);   // 해 위치
     function renderWeather() {
       const chip = $('panelWeather');
       const w = weatherNow;
@@ -7935,7 +7959,7 @@
       const detail = w ? [`체감 ${w.feels}°`, w.wind != null ? `바람 ${w.wind}m/s` : '', w.obsTime ? `${w.obsTime} 기준` : ''].filter(Boolean).join(' · ') : '';
       if (chip) {
         chip.hidden = !w;
-        chip.innerHTML = w ? `<span class="w-main">${escapeHtml(text)}</span><span class="w-sub">${escapeHtml(detail)}</span>` : '';
+        chip.innerHTML = w ? `<span class="w-main">${escapeHtml(text)}</span><span class="w-sub">${escapeHtml(detail)}</span>${sunHtml(w)}` : '';
       }
       const amb = $('ambWeather');
       if (amb) amb.innerHTML = w
