@@ -2663,7 +2663,7 @@ async function handleBusanList(cors, why) {
   if (why) return json({ ok: true, count: list.reduce((o, x) => { o[x[4]] = (o[x[4]] || 0) + 1; return o; }, {}), dropped: BUSAN_DROPPED }, 200, cors);
   const h = new Headers(cors);
   h.set('Content-Type', 'application/json; charset=utf-8');
-  h.set('Cache-Control', 'public, max-age=21600');
+  h.set('Cache-Control', 'public, max-age=600');
   return new Response(JSON.stringify(list), { headers: h });
 }
 /* 부산교통정보서비스센터 스마트교차로: 교차로 목록(6시간)과, 누를 때만 그 교차로의 방면별 카메라(1시간)를 받아 준다. */
