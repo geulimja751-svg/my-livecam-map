@@ -2960,6 +2960,7 @@
   }
 
   async function openCam(cam, marker) {
+    cctvPlaybackSequence++;   // 불러오던 도로 CCTV가 뒤늦게 팝업을 다시 열지 못하게
     setControllerToggleMode('none');
     if (activeMarker) activeMarker.getElement()?.classList.remove('active');
     activeMarker = marker;
@@ -3130,6 +3131,7 @@
           all[key] = { videoId, ts: Date.now() };
           saveResolvedMap(all);
         }
+        if (activeCamForPanel !== cam) return;   // 찾는 동안 다른 카메라로 넘어감
       } catch (e) {
         console.warn('resolve', cam.name, e.message);
         handleResolveError(cam, e);
@@ -3334,6 +3336,7 @@
   });
 
   function closeCam() {
+    cctvPlaybackSequence++;   // 닫은 뒤 늦은 응답이 팝업을 다시 열지 못하게
     clearSmartArrows();
     panel.classList.remove('open');
     stopVideo();
