@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.54';
+const VERSION = '3.55';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -668,7 +668,11 @@ async function safeFetch(target, init, env, timeoutMs = 15000, hops = 0) {
   // endpoints. Server-side fetch bypasses browser CORS; fixed Referer/Origin
   // also preserves the source site's expected request context.
   const upstreamHost = new URL(target).hostname.toLowerCase();
-  if (upstreamHost === 'safecity.busan.go.kr') {
+  const busanLive = upstreamHost === 'safecity.busan.go.kr' && new URL(target).port === '30443';
+  if (busanLive) {
+    // 안전ON 새 영상 서버(:30443): 다른 사이트인 척하지 않는다. Referer/Origin 없이 주소를 바로 연 것과 같은 요청만 보낸다.
+    headers.delete('Referer'); headers.delete('Origin');
+  } else if (upstreamHost === 'safecity.busan.go.kr') {
     headers.set('Referer', 'https://safecity.busan.go.kr/');
     headers.set('Origin', 'https://safecity.busan.go.kr');
   } else if (upstreamHost === 'www.khoa.go.kr') {
@@ -2708,6 +2712,20 @@ async function handleBusanSmartCams(url, env, cors, id) {
   h.set('Cache-Control', 'public, max-age=900');
   return new Response(JSON.stringify(cams), { headers: h });
 }
+// 안전ON 새 주소 :30443/play/hls/{cctv_cd}/index.m3u8 중계. 번호 형식만 받는다(아무 주소나 중계하지 않음).
+async function handleBusanLive(request, url, env, cors) {
+  if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
+  const cd = url.searchParams.get('cd') || '';
+  if (!/^\d{2}-\d{3}-\d{4}$/.test(cd)) return json({ ok: false, error: 'invalid_busan_cd' }, 400, cors);
+  const target = `${BUSAN_BASE}:30443/play/hls/${cd}/index.m3u8`;
+  const signedUrl = new URL('/hls', url.origin);
+  signedUrl.searchParams.set('u', target);
+  signedUrl.searchParams.set('s', await hmacHex(env.HLS_SECRET, target));
+  const response = await handleHls(new Request(signedUrl.toString(), { method: 'GET', headers: request.headers }), signedUrl, env, cors);
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'no-store');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 async function handleBusanPlay(request, url, env, cors) {
   if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
   const k = (url.searchParams.get('k') || '').replace(/ /g, '+');
@@ -3134,6 +3152,7 @@ export default {
       const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);
       if (smartMatch) return await handleBusanSmartCams(url, env, cors, smartMatch[1]);
       if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
+      if (url.pathname === '/busan/live.m3u8') return await handleBusanLive(request, url, env, cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
