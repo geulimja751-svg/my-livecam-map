@@ -6070,18 +6070,22 @@
   const busanPlayUrl = k => `${KBS_AUTO_WORKER_ORIGIN}/busan/play.m3u8?k=${encodeURIComponent(k)}`;
   const busanKeyOf = u => { const m = String(u || '').match(/\/busan\/play\.m3u8\?k=([^&]+)/); try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return ''; } };
   /* 안전ON 영상 서버가 통째로 멈추는 때가 있다(목록은 나오는데 영상만 응답 없음). 멈춘 걸 알면 기다리지 않고 바로 부산교통 영상으로 연다.
-     카메라 한 대만 고장 난 것과 구분하려고 다른 카메라까지 응답이 없을 때만 '멈춤'으로 보고, 그 뒤로는 열 때마다 뒤에서 다시 확인해 살아나면 고화질로 돌아간다. */
-  let busanDownAt = 0, busanProbeAt = 0, busanProbeKeys = [];
+     카메라 한 대만 고장 난 것과 구분하려고 서로 다른 영상 서버의 카메라 3대를 동시에 확인해 모두 응답이 없을 때만 '멈춤'으로 보고, 그 뒤로는 열 때마다 뒤에서 다시 확인해 살아나면 고화질로 돌아간다. */
+  let busanDownAt = 0, busanProbeAt = 0, busanProbeGroups = [];
   const busanIsDown = () => busanDownAt > 0 && Date.now() - busanDownAt < 10 * 60 * 1000;
   async function probeBusan(skipKey) {
     if (Date.now() - busanProbeAt < 20000) return;
-    const k = busanProbeKeys.find(x => x !== skipKey);
-    if (!k) return;
+    // 묶음(교통 서버 둘, 재난감시)마다 아무 카메라나 하나씩
+    const keys = busanProbeGroups.map(g => g.filter(k => k !== skipKey)).filter(g => g.length).map(g => g[Math.floor(Math.random() * g.length)]);
+    if (!keys.length) return;
     busanProbeAt = Date.now();
     const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 8000);
-    let ok = false;
-    try { const r = await fetch(busanPlayUrl(k), { signal: ac.signal, cache: 'no-store' }); ok = r.ok && /^#EXTM3U/.test((await r.text()).trim()); } catch (_) {}
-    clearTimeout(tm);
+    const ok = await Promise.any(keys.map(async k => {
+      const r = await fetch(busanPlayUrl(k), { signal: ac.signal, cache: 'no-store' });
+      if (!r.ok || !/^#EXTM3U/.test((await r.text()).trim())) throw new Error('no video');
+      return true;
+    })).catch(() => false);
+    clearTimeout(tm); ac.abort();   // 하나라도 나오면 나머지는 기다리지 않는다
     if (ok === busanDownAt > 0) console.log(ok ? '[부산] 안전ON이 다시 응답해요 → 고화질로 연다' : '[부산] 안전ON이 응답하지 않아요 → 부산교통 영상으로 연다');
     busanDownAt = ok ? 0 : Date.now();
   }
@@ -6189,7 +6193,13 @@
   }
   function fillBusan(items, list) {
     const used = fixBusan(items, list);
-    busanProbeKeys = list.filter(x => x[4] === '810' && /^0\d\d_/.test(x[0][0] || '')).slice(10, 60).filter((_, i) => i % 25 === 0).map(x => x[3][0]);
+    { const g = { a: [], b: [], c: [] };
+      list.forEach(([names, , , keys, gb]) => {
+        let host = ''; try { host = (atob(keys[0]).match(/(\d+\.\d+\.\d+\.\d+):/) || [])[1] || ''; } catch (_) {}
+        if (gb === '810') { if (!BUSAN_ON_BAD(parseInt(names[0], 10))) g[host.endsWith('.43') ? 'a' : 'b'].push(keys[0]); }
+        else if (host.startsWith('10.1.210.')) g.c.push(keys[0]);
+      });
+      busanProbeGroups = [g.a, g.b, g.c]; }
     probeBusan();   // 첫 카메라를 누르기 전에 서버 상태를 알아 둔다
     if (!list.length) return;
     const cell = 0.002, grid = new Map(), key = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
