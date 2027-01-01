@@ -4227,8 +4227,9 @@
         (host === '61.85.173.230' && u.pathname.match(/^\/hls-server\/ITS-\d{1,5}\.stream/i)));
       if (city) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:1935${city[0]}/playlist.m3u8`)}`;
 
-      // 청주시: /번호/360p.m3u8
-      if (host === '211.236.64.77' && u.port === '1935' && /^\/\d{1,4}\/\d{3,4}p\.m3u8$/i.test(u.pathname)) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(u.toString())}`;
+      // 청주시: /번호/playlist.m3u8 (360p·1080p는 카메라마다 달라 항상 playlist로 연다)
+      const cheongju = host === '211.236.64.77' && u.port === '1935' && u.pathname.match(/^\/(\d{1,4})\/(?:playlist|\d{3,4}p)\.m3u8$/i);
+      if (cheongju) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:1935/${cheongju[1]}/playlist.m3u8`)}`;
 
       // 수원시(2935 포트)
       const suwon = host === '211.34.147.236' && u.port === '2935' && u.pathname.match(/^\/live\/\d{1,4}s?\.stream/i);
@@ -6018,7 +6019,7 @@
       if (String(c.url || '').trim() || !(c.lat > 36.45 && c.lat < 36.8 && c.lng > 127.25 && c.lng < 127.75)) return;
       const name = String(c.name || '').trim().replace(/^(?:충북\s*)?청주시?\s+/, '').replace(/\s+/g, '');
       if (!Object.hasOwn(CHEONGJU_STREAMS, name)) return;
-      c.url = `http://211.236.64.77:1935/${CHEONGJU_STREAMS[name]}/360p.m3u8`;
+      c.url = `http://211.236.64.77:1935/${CHEONGJU_STREAMS[name]}/playlist.m3u8`;
       n++;
     });
     console.log(`[청주시] ${n}개 연결`);
