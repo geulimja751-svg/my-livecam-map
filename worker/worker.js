@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.64';
+const VERSION = '3.65';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1180,6 +1180,18 @@ async function stepOfficialPage(env, info, cctvId, attempts) {
     cands.unshift({
       url: `http://210.179.218.${Number(channel)}:1935/live/${serverId}.stream/playlist.m3u8`,
       resolver: 'SEOUL_MODE',
+    });
+  }
+
+  // 청주시(E31…, KIND X): 상세정보의 ID가 청주시 영상 서버의 폴더 번호다. 예) 흥덕사거리 137, 상당사거리1 88
+  if (kind === 'X' && /^E31/.test(cctvId) && /^\d{1,4}$/.test(serverId)) {
+    att.streamNo = Number(serverId);
+    // 공식 페이지가 이 서버 주소를 어떻게 만드는지(켜는 요청이 있는지) 확인용
+    const at = html.indexOf('211.236.64.77');
+    att.pageHint = at < 0 ? null : sanitizeText(html.slice(Math.max(0, at - 700), at + 900), [env.UTIC_OPEN_DATA_KEY, password]);
+    cands.unshift({
+      url: `http://211.236.64.77:1935/${serverId}/360p.m3u8`,
+      resolver: 'CHEONGJU_ITS',
     });
   }
 
