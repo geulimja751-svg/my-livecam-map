@@ -1358,7 +1358,7 @@
   <label><input type="checkbox" data-f="busanDis" checked><i style="--c:#a78bfa"></i>부산 재난감시</label>
   <label><input type="checkbox" data-f="busanSafety" checked><i style="--c:#fff;border-radius:2px;box-shadow:inset 0 0 0 2px #7c3aed"></i>부산 방범</label>
   <label><input type="checkbox" data-f="smart" checked><i style="--c:#a3e635"></i>부산 스마트교차로</label>
-  <label><input type="checkbox" data-f="gangneung" checked><i style="--c:#ffb020"></i>강릉시 (새 창)</label>
+  <label><input type="checkbox" data-f="gangneung" checked><i style="--c:#ffb020"></i>강릉시</label>
   <label><input type="checkbox" data-f="nourl" checked><i style="--c:#ff4d5e"></i>영상 주소 없는 카메라</label>
   <div class="fp-actions"><button type="button" data-fa="all">모두 보기</button></div>
 </div>
@@ -3421,7 +3421,7 @@
     if (c.busanKind === '재난') return 'busanDis';
     if (c.busanKind === '방범') return 'busanSafety';
     if (c.busanSmart) return 'smart';
-    if (c.openPage) return 'gangneung';
+    if (c.openPage || c.kakaoKey) return 'gangneung';
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return 'flood';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'nourl';
     return 'traffic';
@@ -3620,7 +3620,7 @@
   }
   function cctvKindLabel(c) {
     if (c.busanSmart) return '부산 스마트교차로';
-    if (c.openPage) return '강릉시 CCTV · 새 창';
+    if (c.openPage || c.kakaoKey) return '강릉시 CCTV';
     if (c.busanKind) return `부산 ${c.busanKind} CCTV`;
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return '홍수통제소 CCTV';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'CCTV · 영상 주소 없음';
@@ -4927,7 +4927,7 @@
       keyboard: false,
     });
     marker.__cam = c;
-    marker.bindTooltip(() => escapeHtml(name) + (isFailing(c) ? ' · 최근 안 나옴' : '') + (c.openPage ? ' · 새 창으로 열림' : ''), {
+    marker.bindTooltip(() => escapeHtml(name) + (isFailing(c) ? ' · 최근 안 나옴' : ''), {
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
     });
     if (source === 'UTIC') {
@@ -5387,7 +5387,6 @@
   let activeCctvForPanel = null;
 
   async function openCctv(c, marker) {
-    if (c.uticDataItem?.openPage) { openOfficialPage(c.uticDataItem.openPage); return; }
     const playSeq = ++cctvPlaybackSequence, openT0 = performance.now();
     const smartId = c.uticDataItem?.busanSmart;
     if (!smartId) clearSmartArrows();
@@ -5436,7 +5435,7 @@
     setPanelViewers(null);
     const videoWrap = document.getElementById('videoWrap');
     videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>영상 주소 확인 중…</div></div>';
-    if (String(c.cctvurl || '').trim() || liveUticId(c)) watchPlayback(c, marker, () => playSeq === cctvPlaybackSequence);
+    if ((String(c.cctvurl || '').trim() || liveUticId(c)) && !c.uticDataItem?.openPage) watchPlayback(c, marker, () => playSeq === cctvPlaybackSequence);
     panel.classList.add('open');
     hint.classList.add('hidden');
 
@@ -5484,6 +5483,19 @@
         originalStreamUrl = r.url; uticFallback = r.fallback;
         c = { ...c, __uticRetried: true };
         const ob = document.getElementById('openTabBtn'); if (ob) ob.href = r.url;
+      }
+      // 강릉시(카카오맵 번호): 워커에서 최신 주소를 받아 바로 튼다. 못 받으면 강릉시 공식 창으로 안내
+      const kakaoKey = c.uticDataItem?.kakaoKey;
+      if (c.uticDataItem?.openPage) {   // 카카오 번호가 없는 강릉 카메라: 강릉시 공식 창으로만 볼 수 있다
+        const ob = document.getElementById('openTabBtn'); if (ob) ob.href = c.uticDataItem.openPage;
+        showGnFallback(videoWrap, '강릉시 공식 사이트에서만 볼 수 있는 카메라예요', c.uticDataItem.openPage); return;
+      }
+      if (kakaoKey) {
+        const ob = document.getElementById('openTabBtn'); if (ob) ob.href = c.uticDataItem.gnPage;
+        const u = await resolveKakaoStream(kakaoKey, c.__kakaoRetried);
+        if (playSeq !== cctvPlaybackSequence) return;
+        if (!u) { showGnFallback(videoWrap, '카카오에서 영상 주소를 받지 못했어요', c.uticDataItem.gnPage); return; }
+        originalStreamUrl = u;
       }
       const workerPlaybackUrl = getAutoWorkerPlaybackUrl(originalStreamUrl);
       let streamUrl = workerPlaybackUrl || originalStreamUrl;
@@ -5610,6 +5622,10 @@
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
+          if (kakaoKey) {   // 주소가 만료됐을 수 있어 새 주소로 한 번만 다시 연다
+            if (!c.__kakaoRetried) { openCctv({ ...c, __kakaoRetried: true }, marker); return; }
+            showGnFallback(videoWrap, '영상이 나오지 않아요' + (message ? ` (${message})` : ''), c.uticDataItem.gnPage); return;
+          }
           if (bk0) { probeBusan(bk0); if (!busanSwitch()) showBusanDown(videoWrap, bk0, () => playSeq === cctvPlaybackSequence); return; }
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
           if (liveUticId(c) && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
@@ -6254,34 +6270,46 @@
     return used;
   }
   /* 부산 스마트교차로: 교차로마다 마커 하나. 누르면 방면별 카메라를 받아 위쪽 버튼과 지도 화살표로 고른다. */
-  /* 강릉시 교통 CCTV(its.gn.go.kr): 다른 사이트 안에는 넣을 수 없어, 누르면 강릉시 공식 영상 창을 새 창으로 연다. 창은 30초 뒤 스스로 닫힌다(강릉시 설정). */
+  /* 강릉시 교통 CCTV(its.gn.go.kr). 다섯째 값은 카카오맵 CCTV 번호(사용 허락 받음): 있으면 워커가 카카오에서 최신 영상 주소를 받아 지도 안에서 바로 튼다.
+     번호가 없는 카메라는 팝업에 강릉시 공식 영상 창 링크를 보여 준다(다른 사이트 안에는 넣을 수 없음). */
   const GANGNEUNG_CAMS = [
-    ["CCTV000002","월드컵교사거리",37.756964,128.908961],["CCTV000003","포남교사거리",37.764203,128.913797],["CCTV000004","입암현대아파트삼거리",37.752233,128.913167],["CCTV000005","청량교차로",37.740908,128.920217],
-    ["CCTV000006","유산교",37.734114,128.91345],["CCTV000007","관동대사거리",37.739272,128.880694],["CCTV000008","장안교차로",37.746094,128.862642],["CCTV000011","내곡육교교차로",37.740708,128.891292],
-    ["CCTV000012","강릉경찰서사거리",37.768767,128.907992],["CCTV000013","송정주공아파트삼거리",37.769503,128.917939],["CCTV000015","죽헌교차로",37.783939,128.87485],["CCTV000016","솔올교차로",37.765358,128.873433],
-    ["CCTV000017","터미널오거리",37.754558,128.881781],["CCTV000018","강일여고삼거리",37.762503,128.885408],["CCTV000019","이명사거리",37.765089,128.891386],["CCTV000020","율곡교차로",37.7705,128.891447],
-    ["CCTV000021","부영5차사거리",37.764094,128.881647],["CCTV000022","안목사거리",37.773569,128.943444],["CCTV000023","청량회전교차로",37.747183,128.9104],["CCTV000024","객사문사거리",37.752681,128.892775],
-    ["CCTV000025","교동광장로회전교차로",37.763536,128.8649],["CCTV000026","교동2공원삼거리",37.770939,128.900708],["CCTV000027","포남오거리",37.771289,128.910167],["CCTV000028","1호회전교차로",37.787064,128.923508],
-    ["CCTV000029","올림픽파크회전교차로",37.781322,128.894858],["CCTV000030","녹색도시체험센터입구삼거리",37.786925,128.907144],["CCTV000031","경포해변입구삼거리",37.804703,128.905928],["CCTV000032","즈므고가교",37.798403,128.861194],
-    ["CCTV000033","샌드파인GC서편",37.8024,128.872858],["CCTV000034","주문진터미널오거리",37.883758,128.824969],["CCTV000035","정동진역",37.692294,129.031089],["CCTV000037","강릉육교",37.752367,128.878622],
-    ["CCTV000038","강릉통일공원",37.724378,128.996822],["CCTV000039","원예농협하나로마트사거리",37.742397,128.896033],["CCTV000040","사천진항입구사거리",37.835094,128.872011],["CCTV000041","백학노인회관",37.760414,128.933383],
-    ["CCTV000042","운정삼거리",37.786817,128.893494],["CCTV000043","죽헌교북단",37.779197,128.850975],["CCTV000044","홍제회전교차로",37.747103,128.877364],["CCTV000045","남문사거리",37.748258,128.887569],
-    ["CCTV000046","용지기념각사거리",37.760328,128.903997],["CCTV000047","강릉교사거리",37.753286,128.903861],["CCTV000048","커피박물관",37.794591,128.915563],["CCTV000049","사임당공원사거리",37.757936,128.86591],
-    ["CCTV000050","비행장교차로",37.739842,128.930428],["CCTV000051","강릉문화원교차로",37.75836,128.873361],["CCTV000052","구룡교(7번국도)",37.730747,128.928383],["GAID000039","옥천오거리",37.756658,128.898689],
-    ["GAID000040","임당사거리",37.759086,128.896111],["GAID000044","경포사거리",37.778033,128.885561],["GAID000065","강릉역육거리회전교차로",37.763325,128.900914],["SC00000245","적십자사거리",37.757013,128.886744],
+    ["CCTV000002","월드컵교사거리",37.756964,128.908961,62052],["CCTV000003","포남교사거리",37.764203,128.913797,62053],["CCTV000004","입암현대아파트삼거리",37.752233,128.913167,62054],["CCTV000005","청량교차로",37.740908,128.920217,62055],
+    ["CCTV000006","유산교",37.734114,128.91345,62056],["CCTV000007","관동대사거리",37.739272,128.880694,62057],["CCTV000008","장안교차로",37.746094,128.862642,62058],["CCTV000011","내곡육교교차로",37.740708,128.891292,62061],
+    ["CCTV000012","강릉경찰서사거리",37.768767,128.907992,62062],["CCTV000013","송정주공아파트삼거리",37.769503,128.917939,62063],["CCTV000015","죽헌교차로",37.783939,128.87485,62065],["CCTV000016","솔올교차로",37.765358,128.873433,62066],
+    ["CCTV000017","터미널오거리",37.754558,128.881781,62067],["CCTV000018","강일여고삼거리",37.762503,128.885408,62068],["CCTV000019","이명사거리",37.765089,128.891386,62069],["CCTV000020","율곡교차로",37.7705,128.891447,62070],
+    ["CCTV000021","부영5차사거리",37.764094,128.881647,62071],["CCTV000022","안목사거리",37.773569,128.943444,62072],["CCTV000023","청량회전교차로",37.747183,128.9104,62073],["CCTV000024","객사문사거리",37.752681,128.892775,62074],
+    ["CCTV000025","교동광장로회전교차로",37.763536,128.8649,62075],["CCTV000026","교동2공원삼거리",37.770939,128.900708,62076],["CCTV000027","포남오거리",37.771289,128.910167,62077],["CCTV000028","1호회전교차로",37.787064,128.923508,62078],
+    ["CCTV000029","올림픽파크회전교차로",37.781322,128.894858,62079],["CCTV000030","녹색도시체험센터입구삼거리",37.786925,128.907144,62080],["CCTV000031","경포해변입구삼거리",37.804703,128.905928,62081],["CCTV000032","즈므고가교",37.798403,128.861194,62082],
+    ["CCTV000033","샌드파인GC서편",37.8024,128.872858,62083],["CCTV000034","주문진터미널오거리",37.883758,128.824969,62084],["CCTV000035","정동진역",37.692294,129.031089,62085],["CCTV000037","강릉육교",37.752367,128.878622,62087],
+    ["CCTV000038","강릉통일공원",37.724378,128.996822,62088],["CCTV000039","원예농협하나로마트사거리",37.742397,128.896033,62089],["CCTV000040","사천진항입구사거리",37.835094,128.872011,62090],["CCTV000041","백학노인회관",37.760414,128.933383,62091],
+    ["CCTV000042","운정삼거리",37.786817,128.893494,62092],["CCTV000043","죽헌교북단",37.779197,128.850975,62093],["CCTV000044","홍제회전교차로",37.747103,128.877364,62094],["CCTV000045","남문사거리",37.748258,128.887569,62095],
+    ["CCTV000046","용지기념각사거리",37.760328,128.903997,62096],["CCTV000047","강릉교사거리",37.753286,128.903861,62097],["CCTV000048","커피박물관",37.794591,128.915563],["CCTV000049","사임당공원사거리",37.757936,128.86591],
+    ["CCTV000050","비행장교차로",37.739842,128.930428],["CCTV000051","강릉문화원교차로",37.75836,128.873361],["CCTV000052","구룡교(7번국도)",37.730747,128.928383],["GAID000039","옥천오거리",37.756658,128.898689,62059],
+    ["GAID000040","임당사거리",37.759086,128.896111,62060],["GAID000044","경포사거리",37.778033,128.885561,62064],["GAID000065","강릉역육거리회전교차로",37.763325,128.900914,62086],["SC00000245","적십자사거리",37.757013,128.886744],
     ["SC00000267","6주공오거리",37.759941,128.918947],["SC00000299","포남1동주민센터사거리",37.766392,128.910861],["SC00000386","교동사거리",37.757791,128.891725]
   ];
   function fillGangneung(items) {
-    GANGNEUNG_CAMS.forEach(([code, name, lat, lng]) => {
+    let kk = 0;
+    GANGNEUNG_CAMS.forEach(([code, name, lat, lng, kakao]) => {
       const id = 'gn:' + code, title = /^강릉/.test(name) ? name : '강릉 ' + name, page = 'https://its.gn.go.kr/popup/openFullView?cctvId=' + code;
-      items.push({ id, name: title, lat, lng, url: page, openPage: page, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true });
+      const item = { id, name: title, lat, lng, url: page, gnPage: page, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true };
+      if (kakao) { item.url = `${KBS_AUTO_WORKER_ORIGIN}/kakao/${kakao}.m3u8`; item.kakaoKey = kakao; kk++; } else item.openPage = page;
+      items.push(item);
     });
-    console.log(`[강릉] 공식 창으로 여는 카메라 ${GANGNEUNG_CAMS.length}대`);
+    console.log(`[강릉] 카카오 영상 ${kk}대, 공식 창으로 여는 카메라 ${GANGNEUNG_CAMS.length - kk}대`);
   }
-  function openOfficialPage(page) {
-    const w = window.open(page, 'gn-cctv', 'width=1000,height=620');
-    if (w) { try { w.opener = null; w.focus(); } catch (_) {} }
-    else alert('브라우저가 새 창을 막았습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.');
+  // 카카오맵 CCTV 번호 → 최신 영상 주소(cctvsec.ktict.co.kr). 인증값이 짧게 유효해서 1분만 다시 쓴다.
+  const kakaoStreamCache = new Map();
+  async function resolveKakaoStream(key, fresh) {
+    const hit = kakaoStreamCache.get(key);
+    if (!fresh && hit && Date.now() - hit.at < 60000) return hit.url;
+    const j = await fetch(`${KBS_AUTO_WORKER_ORIGIN}/kakao/${key}.json${fresh ? '?fresh=1' : ''}`).then(r => r.json()).catch(() => null);
+    if (!j || !j.ok || !j.url) return '';
+    kakaoStreamCache.set(key, { url: j.url, at: Date.now() });
+    return j.url;
+  }
+  function showGnFallback(videoWrap, msg, page) {
+    videoWrap.innerHTML = `<div class="video-state"><div>${escapeHtml(msg)}</div><a href="${page}" target="_blank" rel="noopener" style="color:var(--accent)">강릉시 공식 영상 창에서 보기 ↗</a></div>`;
   }
   function fillBusanSmart(items, list) {
     let n = 0;
