@@ -107,6 +107,16 @@
     padding:9px 12px 6px; color:var(--accent); font-size:10px;
     font-weight:700; letter-spacing:.04em;
   }
+  .search-suggest .saved-title{ display:flex; align-items:center; justify-content:space-between; }
+  .saved-title button, .saved-del{ border:0; background:none; color:var(--text-dim); font:inherit; font-size:11px; cursor:pointer; border-radius:8px; }
+  .saved-title button{ padding:5px 8px; margin:-5px -4px -5px 0; }
+  .saved-del{ flex:none; width:36px; height:36px; margin:0 -6px 0 auto; font-size:13px; }
+  .saved-title button:hover, .saved-del:hover{ color:var(--text); background:rgba(255,255,255,.08); }
+  .search-suggest .item:has(.saved-del){ display:flex; flex-direction:row; align-items:center; gap:8px; min-height:44px; padding-top:4px; padding-bottom:4px; }
+  .search-suggest .item:has(.saved-del) .name{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+  .list-panel.saved-mode .list-filters, .list-panel.saved-mode .list-meta{ display:none; }
+  .list-category-filters button[data-category="saved"].active{ background:rgba(255,210,122,.14); border-color:rgba(255,210,122,.5); color:#ffd27a; }
+  .list-items li.saved .tag{ width:auto; height:auto; background:none !important; box-shadow:none; color:#ffd27a; font-size:13px; line-height:1; }
   .search-suggest .search-divider{
     display:flex; align-items:center; gap:9px; padding:10px 12px 6px;
     color:var(--text-dim); font-size:10px; font-weight:700;
@@ -292,6 +302,8 @@
   .panel-head .btn-delete:hover{ color:var(--live-red); background:rgba(255,77,94,0.12); }
   .panel-head .btn-star{ flex:none; background:none; border:0; padding:4px 6px; font-size:19px; line-height:1; color:var(--text-dim); cursor:pointer; }
   .panel-head .btn-star[aria-pressed="true"]{ color:#ffd27a; }
+  .panel-more{ display:contents; }
+  .panel-head .btn-more{ display:none; }
   .panel-head .btn-edit:hover{ color:var(--accent); background:rgba(79,179,255,0.12); }
   .video-footer label.ctrl-label{
     display:flex; align-items:center; gap:4px; font-size:12px;
@@ -932,6 +944,7 @@
     .count-pill{ padding:0 10px; display:inline-flex; align-items:center; font-size:11px; }
     .topbar .search-box{ flex:1 1 auto; min-width:0; max-width:none; }
     .search-box input{ height:38px; font-size:13px; }
+    .topbar .search-box .search-suggest{ position:fixed; left:10px; right:10px; width:auto; min-width:0; max-width:none; top:calc(max(10px, env(safe-area-inset-top)) + 44px); }
     .leaflet-control-zoom{ margin-top:66px !important; }
     .pick-hint{ top:62px; }
     .its-notice{ top:62px; }
@@ -948,7 +961,21 @@
     .panel.sheet-drag .sheet-grip::before{ background:rgba(255,255,255,.6); width:52px; margin-left:-26px; }
     .panel.sheet-drag{ transition:none; }
     .panel.sheet-drag iframe, .panel.sheet-drag video{ pointer-events:none; }
-    .panel-head{ padding-top:2px; padding-bottom:9px; }
+    /* 제목이 잘리지 않게: LIVE 표시는 제목 위에, 제목은 두 줄까지, 수정·삭제는 ⋯ 안에 */
+    .panel-head{ position:relative; z-index:20; display:grid; grid-template-columns:minmax(0,1fr); grid-auto-columns:auto; grid-auto-flow:column;
+      column-gap:4px; row-gap:5px; align-items:center; padding:2px 10px 10px 16px; }
+    .panel-head .live-badge{ grid-area:1/1; justify-self:start; padding:2px 8px; }
+    .panel-head .panel-title{ grid-area:2/1; min-width:0; font-size:16px; line-height:1.3; white-space:normal; word-break:keep-all; overflow-wrap:anywhere;
+      display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+    .panel-head > button{ grid-row:1/3; width:36px; height:36px; padding:0; display:flex; align-items:center; justify-content:center; flex:none; border-radius:999px; }
+    .panel-head .btn-star{ font-size:21px; }
+    .panel-head .btn-more{ display:flex; background:none; border:0; color:var(--text-dim); font-size:20px; line-height:1; cursor:pointer; }
+    .panel-head .btn-more[aria-expanded="true"]{ background:rgba(255,255,255,.1); color:var(--text); }
+    .panel-head:not(:has(.panel-more button:not([style*="none"]))) .btn-more{ display:none; }
+    .panel-more{ display:none; position:absolute; top:calc(100% - 6px); right:52px; min-width:132px; padding:6px; border-radius:14px;
+      background:var(--panel-solid); border:1px solid var(--line); box-shadow:0 14px 34px rgba(0,0,0,.5); }
+    .panel-more.open{ display:block; }
+    .panel-head .panel-more button{ display:block; width:100%; min-height:42px; padding:0 14px; border-radius:10px; font-size:14px; text-align:left; }
     .panel-body{ overflow:visible; flex:none; padding-bottom:calc(18px + env(safe-area-inset-bottom)); font-size:13px; }
     .video-wrap{ flex:none; }
   }
@@ -1131,6 +1158,7 @@
     <div class="list-category-title">카테고리</div>
     <div class="list-category-filters" id="categoryFilters">
       <button type="button" data-category="all" class="active">전체</button>
+      <button type="button" data-category="saved">★ 즐겨찾기</button>
       <button type="button" data-category="general">일반 카메라</button>
       <button type="button" data-category="kbs">KBS 재난포털</button>
       <button type="button" data-category="seafog">해무관측소</button>
@@ -1161,10 +1189,13 @@
     <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">LIVE</span></span>
     <div class="panel-title" id="panelTitle">-</div>
     <button type="button" class="btn-star" id="panelStarBtn" title="즐겨찾기" aria-label="즐겨찾기" aria-pressed="false">☆</button>
-    <button type="button" class="btn-edit" id="panelEditBtn" title="이름·링크·메모 수정" style="display:none">수정</button>
-    <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 이름·영상 주소·위치 수정" style="display:none">수정</button>
-    <button type="button" class="btn-delete" id="panelCctvDeleteBtn" title="UTIC 원본 데이터를 Firestore에서 영구 삭제" style="display:none">삭제</button>
-    <button type="button" class="btn-delete" id="panelDeleteBtn" title="이 카메라를 목록과 Firebase에서 삭제" style="display:none">삭제</button>
+    <button type="button" class="btn-more" id="panelMoreBtn" aria-label="수정·삭제" aria-expanded="false">⋯</button>
+    <div class="panel-more" id="panelMore">
+      <button type="button" class="btn-edit" id="panelEditBtn" title="이름·링크·메모 수정" style="display:none">수정</button>
+      <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 이름·영상 주소·위치 수정" style="display:none">수정</button>
+      <button type="button" class="btn-delete" id="panelCctvDeleteBtn" title="UTIC 원본 데이터를 Firestore에서 영구 삭제" style="display:none">삭제</button>
+      <button type="button" class="btn-delete" id="panelDeleteBtn" title="이 카메라를 목록과 Firebase에서 삭제" style="display:none">삭제</button>
+    </div>
     <button type="button" class="btn-ambient" id="ambientBtn" title="감상 모드로 크게 보기 (F)">⛶</button>
     <button class="panel-close" id="panelClose">✕</button>
   </div>
@@ -3846,27 +3877,34 @@
     starBtn.title = on ? '즐겨찾기에서 빼기' : '즐겨찾기에 넣기';
   }
   function noteOpened() {
+    setMore(false);
     const ref = savedRefOfPanel();
     if (ref) writeSaved(RECENT_KEY, [ref, ...readSaved(RECENT_KEY).filter(x => !sameSaved(x, ref))].slice(0, RECENT_MAX));
     syncStar();
   }
+  const moreBtn = document.getElementById('panelMoreBtn'), moreMenu = document.getElementById('panelMore');
+  const setMore = on => { moreMenu.classList.toggle('open', on); moreBtn.setAttribute('aria-expanded', String(on)); };
+  moreBtn.addEventListener('click', () => setMore(!moreMenu.classList.contains('open')));
+  document.addEventListener('click', e => { if (!e.target.closest('#panelMoreBtn')) setMore(false); });
   starBtn.addEventListener('click', () => {
     const ref = savedRefOfPanel(); if (!ref) return;
     const list = readSaved(FAV_KEY), rest = list.filter(x => !sameSaved(x, ref));
     writeSaved(FAV_KEY, rest.length < list.length ? rest : [ref, ...list]);
     syncStar();
+    if (activeCategoryFilter === 'saved' && listPanel.classList.contains('open')) renderList(listSearch.value);
   });
   function showSavedList() {
     const fav = readSaved(FAV_KEY), recent = readSaved(RECENT_KEY).filter(x => !fav.some(f => sameSaved(f, x)));
     searchSequence++; suggestItems = []; activeSuggestIdx = -1;
-    const rows = (title, list, star) => list.length ? `<div class="search-section-title">${title}</div>` + list.map(x => {
+    const rows = (title, list, key, star) => list.length ? `<div class="search-section-title saved-title"><span>${title}</span>${key === RECENT_KEY ? '<button type="button" data-clear-recent>모두 지우기</button>' : ''}</div>` + list.map(x => {
       const idx = suggestItems.push({ type: 'saved', ref: x }) - 1;
-      return `<div class="item" data-idx="${idx}"><span class="name">${star}${escapeSearchHtml(x.n || 'CCTV')}</span></div>`;
+      return `<div class="item" data-idx="${idx}"><span class="name">${star}${escapeSearchHtml(x.n || 'CCTV')}</span><button type="button" class="saved-del" data-del="${key}" aria-label="목록에서 지우기">✕</button></div>`;
     }).join('') : '';
-    const html = rows('즐겨찾기', fav, '★ ') + rows('최근 본 카메라', recent, '');
+    const html = rows('즐겨찾기', fav, FAV_KEY, '★ ') + rows('최근 본 카메라', recent, RECENT_KEY, '');
     searchSuggest.innerHTML = html || '<div class="empty">카메라를 열고 ☆을 누르면 여기에 모여요.</div>';
     searchSuggest.classList.add('show');
   }
+  const removeSaved = (key, ref) => { writeSaved(key, readSaved(key).filter(x => !sameSaved(x, ref))); syncStar(); };
   async function openSaved(ref) {
     hideSuggest(); searchInput.value = ''; searchInput.blur();
     if (ref.t === 'cam') {
@@ -3922,6 +3960,13 @@
   }
 
   searchSuggest.addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]'), clear = e.target.closest('[data-clear-recent]');
+    if (del || clear) {
+      e.stopPropagation();   // 목록을 다시 그리면 눌린 단추가 사라져 '바깥 누름'으로 잡히지 않게
+      if (clear) writeSaved(RECENT_KEY, []);
+      else removeSaved(del.dataset.del, suggestItems[+del.closest('.item').dataset.idx].ref);
+      showSavedList(); return;
+    }
     const item = e.target.closest('.item');
     if (!item) return;
     const idx = parseInt(item.dataset.idx, 10);
@@ -7654,10 +7699,29 @@
     });
   }
 
+  let listRenderSeq = 0;
+  // 즐겨찾기 분류: 도로 CCTV까지 이 기기에 저장한 카메라를 모두 보여 준다
+  function renderSavedInList(q) {
+    const list = readSaved(FAV_KEY).filter(x => !q || String(x.n || '').toLowerCase().includes(q));
+    if (!list.length) { listItems.innerHTML = `<li class="list-empty" style="cursor:default">${q ? '검색 결과 없음' : '카메라를 열고 ☆을 누르면 여기에 모여요.'}</li>`; return; }
+    list.forEach(x => {
+      const li = document.createElement('li');
+      li.className = 'saved';
+      li.innerHTML = `<span class="tag">★</span><span class="nm">${escapeHtml(x.n || 'CCTV')}</span><button type="button" class="saved-del" aria-label="즐겨찾기에서 빼기" title="즐겨찾기에서 빼기">✕</button>`;
+      li.addEventListener('click', e => {
+        if (e.target.closest('.saved-del')) { removeSaved(FAV_KEY, x); renderList(listSearch.value); return; }
+        listPanel.classList.remove('open'); openSaved(x);
+      });
+      listItems.appendChild(li);
+    });
+  }
   async function renderList(filterText) {
     const q = (filterText || '').trim().toLowerCase();
     closeListHoverPreview();
     listItems.innerHTML = '';
+    const seq = ++listRenderSeq, savedMode = activeCategoryFilter === 'saved';
+    listPanel.classList.toggle('saved-mode', savedMode);
+    if (savedMode) { renderSavedInList(q); return; }
     const filtered = cams.filter(c => {
       if (!matchListFilter(c) || !matchCategoryFilter(c)) return false;
       if (!q) return true;
@@ -7672,6 +7736,7 @@
     }
 
     const batch = await fetchConcurrentViewersBatch(idsForBatch);
+    if (seq !== listRenderSeq) return;   // 기다리는 사이 다른 분류를 골랐다
     const nextSS = { ...ss };
 
     function getViewerCount(c) {
