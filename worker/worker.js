@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.60';
+const VERSION = '3.61';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -3127,23 +3127,26 @@ async function handleItsCam(request, url, env, ctx, cors) {
 }
 
 /* 카카오맵 CCTV(사용 허락 받음): 카메라 번호로 최신 영상 주소를 받는다.
- * /kakao/{번호}.json → { ok, url }  /  /kakao/{번호}.m3u8 → 302
+ * /kakao/{번호}.json → { ok, url, vod }  /  /kakao/{번호}.m3u8 → 302
+ * 실시간(liveUrl)이 없는 카메라(대전 등)는 최근 녹화 클립(vodUrl, mp4)을 주고 vod: true 로 알린다.
  * 주소 인증값이 짧게 유효해서 60초만 다시 쓴다. ?fresh=1 이면 새로 받는다. */
 async function handleKakaoCam(url, cors) {
   const m = url.pathname.match(/^\/kakao\/(\d{1,7})\.(m3u8|json)$/);
   if (!m) return json({ ok: false, error: 'invalid_kakao_id' }, 400, cors);
   const id = m[1], ck = 'KAKAO:' + id;
-  let live = url.searchParams.get('fresh') === '1' ? null : memGet(ck);
+  let live = url.searchParams.get('fresh') === '1' ? null : memGet(ck), vod = false;
+  if (live && live.startsWith('vod:')) { vod = true; live = live.slice(4); }
   if (!live) {
     const r = await fetch(`https://map.kakao.com/api/cctvs/url/${id}`, { headers: { Accept: 'application/json' } });
     const j = await r.json().catch(() => null);
-    const u = j && j.liveUrl;
+    const u = j && (j.liveUrl || j.vodUrl);
+    vod = !!(j && !j.liveUrl && j.vodUrl);
     let okHost = false; try { okHost = new URL(u).hostname === 'cctvsec.ktict.co.kr'; } catch (_) {}
     if (!r.ok || !okHost) return json({ ok: false, error: 'kakao_no_url', status: r.status, message: j && j.status && j.status.message }, 502, cors);
     live = String(u).replace(/^http:/i, 'https:');
-    memSet(ck, live, 60);
+    memSet(ck, (vod ? 'vod:' : '') + live, 60);
   }
-  if (m[2] === 'json') return json({ ok: true, id, url: live }, 200, cors);
+  if (m[2] === 'json') return json({ ok: true, id, url: live, vod }, 200, cors);
   const h = new Headers(cors);
   h.set('Location', live);
   h.set('Cache-Control', 'no-store');
