@@ -319,6 +319,8 @@
   .panel-body .memo{ color:var(--text-dim); font-size:12.5px; margin-bottom:6px; line-height:1.5; }
   .panel-body .live-start{ font-family:var(--mono); font-size:11px; color:var(--text-dim); margin-bottom:4px; }
   .panel-body .src{ font-family:var(--mono); font-size:10.5px; color:#4d5a6a; margin-top:8px; word-break:break-all; }
+  .panel-body .src a{ color:var(--accent); text-decoration:none; }
+  .panel-body .src a:hover{ text-decoration:underline; }
   .hint{
     position:absolute; left:50%; bottom:20px; transform:translateX(-50%); z-index:900;
     pointer-events:none; background:var(--panel); border:1px solid var(--line);
@@ -3422,7 +3424,7 @@
     if (c.busanKind === '재난') return 'busanDis';
     if (c.busanKind === '방범') return 'busanSafety';
     if (c.busanSmart) return 'smart';
-    if (c.gnPage) return 'gangneung';
+    if (c.gnPage && c.kakaoKey) return 'gangneung';
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return 'flood';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'nourl';
     return 'traffic';
@@ -3619,10 +3621,29 @@
     }
     return out.sort((a, b) => a.score - b.score).slice(0, 8).map(r => r.c);
   }
+  /* 패널 맨 아래 source 줄: 영상을 실제로 주는 곳과 그 사이트 첫 화면 */
+  const FLOOD_SOURCES = {
+    E60: ['한강홍수통제소', 'https://www.hrfco.go.kr'], E61: ['낙동강홍수통제소', 'https://www.nakdongriver.go.kr'],
+    E62: ['금강홍수통제소', 'https://www.geumriver.go.kr'], E63: ['영산강홍수통제소', 'https://www.yeongsanriver.go.kr'],
+  };
+  function cctvSourceOf(c) {
+    const it = c.uticDataItem || {}, u = String(c.cctvurl || it.url || '');
+    const fid = String(c.uticId || it.uticId || '').slice(0, 3);
+    if (FLOOD_SOURCES[fid]) return FLOOD_SOURCES[fid];
+    if (/hrfco\.go\.kr/i.test(u)) return FLOOD_SOURCES.E60;
+    if (/nakdongriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E61;
+    if (/geumriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E62;
+    if (/yeongsanriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E63;
+    if (it.kakaoKey) return ['카카오맵', 'https://map.kakao.com'];
+    if (it.gnPage) return ['강릉시 교통정보센터', 'https://its.gn.go.kr/main'];
+    if (it.busanKind || busanKeyOf(u)) return ['부산 안전ON', 'https://safecity.busan.go.kr/#/map'];
+    if (c.source === 'UTIC') return ['UTIC', 'https://www.utic.go.kr'];
+    return ['ITS', 'https://www.its.go.kr'];
+  }
   function cctvKindLabel(c) {
     if (c.busanSmart) return '부산 스마트교차로';
-    if (c.gnPage) return '강릉시 CCTV';
-    if (c.kakaoVod) return '대전 CCTV · 최근 녹화';
+    if (c.gnPage && c.kakaoKey) return '강릉시 CCTV';
+    if (c.kakaoVod) return '대전 CCTV · 녹화';
     if (c.busanKind) return `부산 ${c.busanKind} CCTV`;
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return '홍수통제소 CCTV';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'CCTV · 영상 주소 없음';
@@ -4238,7 +4259,7 @@
         + (hlsProgressiveOk() ? '' : ' · 받으면서 재생 꺼짐');
       console.log('[영상 속도]', (video.__openName ? video.__openName + ' — ' : '') + text);
       const src = document.getElementById('panelSrc');   // 휴대폰에는 콘솔이 없으므로 패널 맨 아래 source 줄에도 적는다
-      if (src && video.isConnected && !/ 열기 [\d.]+초/.test(src.textContent)) src.textContent += ' · ' + text;
+      if (src && video.isConnected && !/ 열기 [\d.]+초/.test(src.textContent)) src.append(' · ' + text);   // 출처 링크가 지워지지 않게 글자만 덧붙인다
     }, { once: true });
     setTimeout(() => clearInterval(timer), 60000);
   }
@@ -5430,8 +5451,10 @@
     const uticEditable = c.source === 'UTIC' && !c.uticDataItem?.__openOnly;
     if (uticEditBtn) uticEditBtn.style.display = uticEditable ? '' : 'none';
     if (uticDeleteBtn) uticDeleteBtn.style.display = uticEditable ? '' : 'none';
-    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : c.uticDataItem?.kakaoVod ? '대전 CCTV · 카카오맵 최근 녹화 영상' : c.uticDataItem?.gnPage ? '강릉시 CCTV' : c.uticDataItem?.busanKind ? `부산 ${c.uticDataItem.busanKind} CCTV` : `${c.source || 'ITS'} CCTV`;
-    document.getElementById('panelSrc').textContent = `source: ${c.source || 'ITS'}`;
+    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : c.uticDataItem?.kakaoVod ? '대전 CCTV · 녹화' : c.uticDataItem?.gnPage ? '강릉시 CCTV' : c.uticDataItem?.busanKind ? `부산 ${c.uticDataItem.busanKind} CCTV` : `${c.source || 'ITS'} CCTV`;
+    { const [name, home] = cctvSourceOf(c), el = document.getElementById('panelSrc');
+      el.textContent = 'source: ';
+      const a = document.createElement('a'); a.href = home; a.target = '_blank'; a.rel = 'noopener'; a.textContent = name + ' ↗'; el.append(a); }
     // UTIC/ITS CCTV는 YouTube 영상 제목 대신 실제 카메라 이름을 표시한다.
     setPanelYtMeta(null, { title: c.cctvname || 'CCTV' });
     setPanelViewers(null);
@@ -6303,7 +6326,7 @@
     GANGNEUNG_CAMS.forEach(([code, name, lat, lng, kakao]) => {
       const id = 'gn:' + code, title = /^강릉/.test(name) ? name : '강릉 ' + name, page = 'https://its.gn.go.kr/popup/openFullView?cctvId=' + code;
       const item = { id, name: title, lat, lng, url: page, gnPage: page, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true };
-      if (kakao) { item.url = `${KBS_AUTO_WORKER_ORIGIN}/kakao/${kakao}.m3u8`; item.kakaoKey = kakao; kk++; } else item.openPage = page;
+      if (kakao) { item.url = `${KBS_AUTO_WORKER_ORIGIN}/kakao/${kakao}.m3u8`; item.kakaoKey = kakao; kk++; } else { item.url = ''; item.openPage = page; }   // 카카오에 없는 카메라: 영상 주소 없는 카메라(빨간 점)로 보인다
       items.push(item);
     });
     console.log(`[강릉] 카카오 영상 ${kk}대, 공식 창으로 여는 카메라 ${GANGNEUNG_CAMS.length - kk}대`);
@@ -6340,7 +6363,7 @@
   }
   // 카카오 녹화 클립(mp4): <video>로 반복 재생한다
   function playKakaoVod(videoWrap, url, isCurrent, onFail) {
-    videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>녹화 영상 받는 중…</div></div><video id="cctvVideo" muted playsinline loop></video><div class="vod-badge">최근 녹화 영상 · 실시간 아님</div>';
+    videoWrap.innerHTML = '<div class="video-state" id="cctvState"><div class="spin"></div><div>녹화 영상 받는 중…</div></div><video id="cctvVideo" muted playsinline loop></video><div class="vod-badge">녹화 영상</div>';
     const v = document.getElementById('cctvVideo'), stt = document.getElementById('cctvState');
     v.controls = document.getElementById('cctvCtrlToggle') ? document.getElementById('cctvCtrlToggle').checked : true;
     v.muted = !getSoundOn();
