@@ -5432,7 +5432,9 @@
         if (liveUticId(c)) { openCctv({ ...c, __uticRetried: true }, marker); return true; }
         return false;
       };
-      if (bk0 && busanIsDown()) {
+      // 새 주소 번호가 있으면 '먹통' 표시와 상관없이 일단 새 주소로 열어 본다(probe 한 번의 오판으로 첫 클릭이 막히지 않게).
+      // 번호가 없어 예전 주소밖에 못 쓰는 카메라만, 멈춰 있으면 기다리지 않고 바로 넘어간다.
+      if (bk0 && busanIsDown() && !BUSAN_CODE.has(bk0)) {
         probeBusan();
         if (busanSwitch()) return;
         videoWrap.innerHTML = BUSAN_DOWN_HTML;
