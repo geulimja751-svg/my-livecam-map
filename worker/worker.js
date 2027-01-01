@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.67';
+const VERSION = '3.68';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1854,6 +1854,11 @@ async function handleHls(request, url, env, cors) {
         ok: false,
         error: playlist.error || 'invalid_m3u8',
       }, 502, cors);
+    }
+
+    // 청주시: 카메라가 꺼지면 끝난 옛 녹화 목록이 그대로 남는다 → 실시간처럼 틀지 않는다
+    if (new URL(finalUrl).hostname === '211.236.64.77' && playlist.text.includes('#EXT-X-ENDLIST')) {
+      return json({ ok: false, error: 'stale_recording' }, 404, cors);
     }
 
     return new Response(
