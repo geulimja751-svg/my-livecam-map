@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.57';
+const VERSION = '3.58';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -2776,7 +2776,25 @@ async function getBusanHlsCookie(env, force = false) {
   return cookie;
 }
 
-async function handleBusanLive(request, url, env, cors) {
+const busanPrefetched = new Map();   // 이미 미리 받은 조각(memCache와 따로 둬 카메라 목록 캐시를 밀어내지 않게)
+// 영상 조각은 처음 받을 때 하나에 1~3초씩 걸린다. 목록을 줄 때 끝쪽 3개를 쿠키와 함께 미리 받아 엣지 캐시(90초)에 둔다.
+function prefetchBusanSegments(text, env, ctx, cookie) {
+  for (const line of text.split('\n').filter(l => /^https?:/.test(l)).slice(-3)) {
+    let seg = '';
+    try { seg = new URL(line).searchParams.get('u') || ''; } catch {}
+    if (!/\.ts$/i.test(seg) || Date.now() - (busanPrefetched.get(seg) || 0) < 80000) continue;
+    if (busanPrefetched.size >= 500) busanPrefetched.delete(busanPrefetched.keys().next().value);
+    busanPrefetched.set(seg, Date.now());
+    ctx.waitUntil(safeFetch(seg, {
+      headers: cookie ? { 'Accept-Encoding': 'identity', Cookie: cookie } : { 'Accept-Encoding': 'identity' },
+      cf: { cacheEverything: true, cacheTtl: 90, cacheTtlByStatus: { '200-299': 90, '300-599': 0 } },
+    }, env).then(({ res }) => {
+      if (!res.ok) { busanPrefetched.delete(seg); return res.body?.cancel(); }
+      return res.body?.pipeTo(new WritableStream());   // 끝까지 읽어야 캐시에 남는다
+    }).catch(() => busanPrefetched.delete(seg)));
+  }
+}
+async function handleBusanLive(request, url, env, ctx, cors) {
   if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
   const cd = url.searchParams.get('cd') || '';
   if (!/^\d{2}-\d{3}-\d{4}$/.test(cd)) return json({ ok: false, error: 'invalid_busan_cd' }, 400, cors);
@@ -2808,6 +2826,11 @@ async function handleBusanLive(request, url, env, cors) {
 
   const out = new Headers(response.headers);
   out.set('Cache-Control', 'no-store');
+  if (response.ok && request.method === 'GET' && /mpegurl/i.test(response.headers.get('content-type') || '')) {
+    const body = await response.text();
+    prefetchBusanSegments(body, env, ctx, cookie);
+    return new Response(body, { status: response.status, statusText: response.statusText, headers: out });
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -3240,7 +3263,7 @@ export default {
       const smartMatch = url.pathname.match(/^\/busan\/smart\/(I\d{6})\.json$/);
       if (smartMatch) return await handleBusanSmartCams(url, env, cors, smartMatch[1]);
       if (url.pathname === '/busan/play.m3u8') return await handleBusanPlay(request, url, env, cors);
-      if (url.pathname === '/busan/live.m3u8') return await handleBusanLive(request, url, env, cors);
+      if (url.pathname === '/busan/live.m3u8') return await handleBusanLive(request, url, env, ctx, cors);
 
       if (url.pathname === '/tcp-hls') {
         return await handleGenericTcpHls(request, url, env, cors);
