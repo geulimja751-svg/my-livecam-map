@@ -6,6 +6,7 @@ const STATUS_GROUPS = (() => {
   return [
     ['부산 안전ON', c => !!c.busanKind || !!busanKeyOf(c.url)],
     ['울산', url(/webcctv\.its\.ulsan\.kr/)],
+    ['청주', url(/211\.236\.64\.77/)],
     ['강릉', c => !!c.kakaoKey && !c.kakaoVod],
     ['대전 (녹화)', c => !!c.kakaoVod],
     ['고양', url(/its\.goyang\.go\.kr/)],
