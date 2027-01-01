@@ -95,6 +95,7 @@
   // 한 대 점검: 첫 영상 조각까지 받으면 성공
   const TO = 14000;
   async function check(c) {
+    if (c.openPage) return '건너뜀';   // 공식 사이트 새 창으로 여는 카메라(강릉)는 여기서 재생할 수 없다
     let u = freshKtictFor(c.url) || normalizeKtictUrl(String(c.url || '').trim()), viaId = false;
     const byId = async () => { viaId = true; const r = await resolveUticStream(c.uticId); return r.url; };
     if (!u && !c.uticId) return '주소 없음';
