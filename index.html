@@ -4227,6 +4227,9 @@
         (host === '61.85.173.230' && u.pathname.match(/^\/hls-server\/ITS-\d{1,5}\.stream/i)));
       if (city) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:1935${city[0]}/playlist.m3u8`)}`;
 
+      // 청주시: /번호/360p.m3u8
+      if (host === '211.236.64.77' && u.port === '1935' && /^\/\d{1,4}\/\d{3,4}p\.m3u8$/i.test(u.pathname)) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(u.toString())}`;
+
       // 수원시(2935 포트)
       const suwon = host === '211.34.147.236' && u.port === '2935' && u.pathname.match(/^\/live\/\d{1,4}s?\.stream/i);
       if (suwon) return `${KBS_AUTO_WORKER_ORIGIN}/tcp-hls?u=${encodeURIComponent(`http://${host}:2935${suwon[0]}/playlist.m3u8`)}`;
@@ -5996,6 +5999,19 @@
     });
     console.log(`[익산시] ${n}개 연결`);
   }
+  /* 청주시(http라 워커 /tcp-hls 경유): 카메라 이름 → 영상 번호. 확인된 곳만 넣는다. */
+  const CHEONGJU_STREAMS = { '흥덕사거리': 137 };
+  function fillCheongjuUrls(items) {
+    let n = 0;
+    items.forEach(c => {
+      const m = /^(?:충북\s*)?청주시?\s+(.+)$/.exec(String(c.name || '').trim());
+      const no = m && !String(c.url || '').trim() && CHEONGJU_STREAMS[m[1].replace(/\s+/g, '')];
+      if (!no) return;
+      c.url = `http://211.236.64.77:1935/${no}/360p.m3u8`;
+      n++;
+    });
+    console.log(`[청주시] ${n}개 연결`);
+  }
   /* 평택시 교통정보센터(its.pyeongtaek.go.kr) 공식 목록·팝업에서 2026-12-31에 74곳 모두 확인: [번호, 이름, 위도, 경도].
      영상은 CCTV{번호}0, 1066번부터는 번호가 2씩 밀린다. UTIC 목록은 좌표가 이름과 어긋나 있어 시 좌표로 바로잡는다.
      해외·워커에서는 접속이 막혀 브라우저에서 직접 재생한다. */
@@ -6886,6 +6902,7 @@
       uticData = merged.items;
       fillYangsanUrls(uticData);
       fillIksanUrls(uticData);
+      fillCheongjuUrls(uticData);
       fillAsanWonjuUrls(uticData);
       fillJeonjuUrls(uticData);
       fillPyeongtaekUrls(uticData);
