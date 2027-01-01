@@ -849,6 +849,7 @@
     border:1px solid var(--line);
   }
   .weather-chip[hidden]{ display:none; }
+  .weather-chip.loading > *{ opacity:.35; }   /* 날씨를 받는 동안 같은 크기의 빈 칸을 먼저 보여 줘 화면이 밀리지 않게 한다 */
   .weather-chip .w-main{ color:var(--text); font-size:15px; font-weight:700; }
   .weather-chip .w-sub{ color:var(--text-dim); font-size:12px; }
   /* 일출 ─●─ 일몰: 넓으면 오른쪽 끝, 좁으면 아랫줄 전체 폭 */
@@ -8192,9 +8193,15 @@
       return `<span class="w-sun${day ? '' : ' night'}"><span class="s up">${SUN_ICON(false)}일출 ${w.sun[0]}</span><span class="left">${day ? '일몰' : '일출'}까지 ${hm}</span><span class="s down">${SUN_ICON(true)}일몰 ${w.sun[1]}</span></span>`;
     }
     setInterval(() => { const e = document.querySelector('#panelWeather .w-sun'); if (e && weatherNow && document.visibilityState === 'visible') e.outerHTML = sunHtml(weatherNow); }, 60000);   // 남은 시간
-    function renderWeather() {
+    function renderWeather(loading = false) {
       const chip = $('panelWeather');
       const w = weatherNow;
+      if (chip && !w && loading) {
+        chip.hidden = false; chip.classList.add('loading');
+        chip.innerHTML = `<span class="w-main">--°</span><span class="w-sub">날씨 불러오는 중</span><span class="w-sun"><span class="s up">${SUN_ICON(false)}일출 --:--</span><span class="left"></span><span class="s down">${SUN_ICON(true)}일몰 --:--</span></span>`;
+        return;
+      }
+      if (chip) chip.classList.remove('loading');
       const text = w ? `${w.icon} ${w.temp}° ${w.text}` : '';
       const detail = w ? [`체감 ${w.feels}°`, w.wind != null ? `바람 ${w.wind}m/s` : '', w.obsTime ? `${w.obsTime} 기준` : ''].filter(Boolean).join(' · ') : '';
       if (chip) {
@@ -8210,6 +8217,7 @@
     let weatherDebounce = null;
     function scheduleWeather() {
       clearTimeout(weatherDebounce);
+      if (panel.classList.contains('open') && !weatherNow) renderWeather(true);   // 칸부터 바로 잡아 둔다
       weatherDebounce = setTimeout(async () => {
         const seq = ++weatherSeq;
         const ll = panel.classList.contains('open') ? currentLatLng() : null;
@@ -8217,13 +8225,14 @@
         // 저장된 근처 날씨가 있으면 네트워크를 기다리지 않고 바로 보여 준다.
         const hit = cachedWeatherFor(ll.lat, ll.lng);
         weatherNow = hit ? hit.data : null;
-        renderWeather();
+        renderWeather(!hit);
         if (hit && Date.now() - hit.at < WEATHER_TTL) return;     // 30분 안의 값이면 조회하지 않음
         try {
           const fresh = await fetchWeather(ll.lat, ll.lng);
-          if (seq === weatherSeq && fresh) { weatherNow = fresh.data; renderWeather(); }
+          if (seq === weatherSeq) { if (fresh) { weatherNow = fresh.data; renderWeather(); } else if (!weatherNow) renderWeather(); }
         } catch (e) {
           console.warn('[날씨]', e.message || e);
+          if (seq === weatherSeq && !weatherNow) renderWeather();   // 못 받으면 빈 칸을 접는다
         }
       }, 120);
     }
