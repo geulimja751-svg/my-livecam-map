@@ -173,6 +173,8 @@
   }
   /* 부산 재난감시 CCTV: 보라색 / 한 자리에서 두 방향을 보는 카메라: 흰 이중 고리 (선택 시 초록이 우선) */
   .cctv-marker.busan-disaster{ background:#a78bfa; border-color:#2e1065; box-shadow:0 0 0 3px rgba(167,139,250,.4), 0 0 10px rgba(167,139,250,.55); }
+  /* 부산 방범·생활안전(820): 분홍 */
+  .cctv-marker.busan-safety{ background:#f472b6; border-color:#500724; box-shadow:0 0 0 3px rgba(244,114,182,.4), 0 0 10px rgba(244,114,182,.55); }
   .cctv-marker.multi-view{ box-shadow:0 0 0 2px #0a0e14, 0 0 0 4px rgba(255,255,255,.92), 0 0 12px rgba(255,255,255,.45); }
   /* 선택한 카메라 위치 고리: 마커와 따로 그려서 확대·축소·묶음과 상관없이 창을 닫을 때까지 남는다 */
   .select-ring{ border-radius:50%; border:3px solid #22c55e; box-sizing:border-box; pointer-events:none !important;
@@ -1354,6 +1356,7 @@
   <label><input type="checkbox" data-f="traffic" checked><i style="--c:#ffb020"></i>교통 CCTV</label>
   <label><input type="checkbox" data-f="flood" checked><i style="--c:#22d3ee"></i>교량 (홍수통제소)</label>
   <label><input type="checkbox" data-f="busanDis" checked><i style="--c:#a78bfa"></i>부산 재난감시</label>
+  <label><input type="checkbox" data-f="busanSafety" checked><i style="--c:#f472b6"></i>부산 방범</label>
   <label><input type="checkbox" data-f="smart" checked><i style="--c:#a3e635"></i>부산 스마트교차로</label>
   <label><input type="checkbox" data-f="nourl" checked><i style="--c:#ff4d5e"></i>영상 주소 없는 카메라</label>
   <div class="fp-actions"><button type="button" data-fa="all">모두 보기</button></div>
@@ -3409,12 +3412,13 @@
 
   /* 지도 필터: 종류별로 마커를 숨긴다. 고른 값은 이 브라우저에 기억한다. */
   const MAP_FILTER_KEY = 'map-filter-v1';
-  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, coast: true, traffic: true, flood: true, busanDis: true, smart: true, nourl: true };
+  const MAP_FILTER_DEFAULT = { yt: true, kbs: true, seafog: true, coast: true, traffic: true, flood: true, busanDis: true, busanSafety: true, smart: true, nourl: true };
   let mapFilter = (() => { try { return { ...MAP_FILTER_DEFAULT, ...JSON.parse(localStorage.getItem(MAP_FILTER_KEY) || '{}') }; } catch (_) { return { ...MAP_FILTER_DEFAULT }; } })();
   const camFilterKind = cam => isCoastCam(cam) ? 'coast' : isKbsDisasterCam(cam) ? 'kbs' : isSeaFogCam(cam) ? 'seafog' : 'yt';
   const camFilterPass = cam => mapFilter[camFilterKind(cam)] !== false;
   function cctvFilterKind(c) {
     if (c.busanKind === '재난') return 'busanDis';
+    if (c.busanKind === '방범') return 'busanSafety';
     if (c.busanSmart) return 'smart';
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return 'flood';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'nourl';
@@ -4899,6 +4903,7 @@
     if (!String(url || '').trim() && !liveUticId(camera)) classes.push('unavailable');
     if (camera && isFailing(camera)) classes.push('failing');
     if (camera?.busanKind === '재난') classes.push('busan-disaster');
+    if (camera?.busanKind === '방범') classes.push('busan-safety');
     if (camera?.busanSmart) classes.push('busan-smart');
     if ((camera?.busanAlt || []).length > 1 && !camera?.busanSmart) classes.push('multi-view');
     return classes.join(' ');
@@ -5420,7 +5425,7 @@
     const uticEditable = c.source === 'UTIC' && !c.uticDataItem?.__openOnly;
     if (uticEditBtn) uticEditBtn.style.display = uticEditable ? '' : 'none';
     if (uticDeleteBtn) uticDeleteBtn.style.display = uticEditable ? '' : 'none';
-    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : `${c.source || 'ITS'} CCTV`;
+    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : c.uticDataItem?.busanKind ? `부산 ${c.uticDataItem.busanKind} CCTV` : `${c.source || 'ITS'} CCTV`;
     document.getElementById('panelSrc').textContent = `source: ${c.source || 'ITS'}`;
     // UTIC/ITS CCTV는 YouTube 영상 제목 대신 실제 카메라 이름을 표시한다.
     setPanelYtMeta(null, { title: c.cctvname || 'CCTV' });
@@ -6344,7 +6349,7 @@
         near.url = alt[0].u; if (alt.length > 1) near.busanAlt = alt; st.filled++; return;
       }
       const id = 'busan:' + keys[0].slice(-24);
-      const item = { id, name: title, lat, lng, url: alt[0].u, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true, busanKind: gb === '810' ? '교통' : '재난' };
+      const item = { id, name: title, lat, lng, url: alt[0].u, originalName: title, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true, busanKind: gb === '810' ? '교통' : gb === '820' ? '방범' : '재난' };
       if (alt.length > 1) item.busanAlt = alt;
       items.push(item);
       const k = key(lat, lng); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(item);
