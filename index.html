@@ -5437,6 +5437,8 @@
       // 부산 안전ON: 멈춰 있으면 기다리지 않고 부산교통 영상(없으면 번호로 조회)으로 연다
       const bk0 = c.__uticRetried ? '' : busanKeyOf(originalStreamUrl);
       if (bk0 && !BUSAN_CODE.size) { await ensureBusanCodes().catch(() => {}); if (playSeq !== cctvPlaybackSequence) return; }
+      // '새 탭' 단추: 영상 파일 주소 대신 안전ON의 그 카메라 창을 연다
+      if (bk0) { const ob = document.getElementById('openTabBtn'); if (ob) ob.href = busanPageUrl(bk0); }
       const busanSwitch = () => {
         const its = c.uticDataItem?.busanIts;
         if (its) { openCctv({ ...c, cctvurl: its }, marker); return true; }
@@ -5448,7 +5450,7 @@
       if (bk0 && busanIsDown() && !BUSAN_CODE.has(bk0)) {
         probeBusan();
         if (busanSwitch()) return;
-        videoWrap.innerHTML = BUSAN_DOWN_HTML;
+        showBusanDown(videoWrap, bk0, () => playSeq === cctvPlaybackSequence);
         return;
       }
       // 저장된 주소가 없거나(홍수통제소 등) 방금 실패한 UTIC 카메라는 번호로 최신 주소를 받는다
@@ -5585,7 +5587,7 @@
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
-          if (bk0) { probeBusan(bk0); if (!busanSwitch()) videoWrap.innerHTML = BUSAN_DOWN_HTML; return; }
+          if (bk0) { probeBusan(bk0); if (!busanSwitch()) showBusanDown(videoWrap, bk0, () => playSeq === cctvPlaybackSequence); return; }
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
           if (liveUticId(c) && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
           // 번호 없는 부산 카메라: 안전ON이 안 나오면 부산교통 영상으로 연다
@@ -6117,7 +6119,7 @@
   /* 안전ON 새 영상 주소(2026-12-31~): 사이트와 같은 :30443/play/hls/{cctv_cd} 를 워커(/busan/live.m3u8)가 중계한다(Referer·Origin은 꾸미지 않는다).
      예전 키 → 새 번호 표. '먹통' 확인도 새 주소로 한다.
      안전ON은 자기 사이트에서 발급한 재생 권한(세션)이 있어야 영상을 주므로 중계가 403으로 거부될 수 있다. 그때는 부산교통 영상 → 공식 사이트 안내 순서로 넘어간다. */
-  const BUSAN_CODE = new Map();
+  const BUSAN_CODE = new Map(), BUSAN_NAME = new Map();   // 예전 키 → 새 번호, 새 번호 → 안전ON 카메라 이름
   const busan30443 = cd => `${KBS_AUTO_WORKER_ORIGIN}/busan/live.m3u8?cd=${encodeURIComponent(cd)}`;
   // 예전 주소(/playlist/{키}/)는 응답은 오지만 멈춘 지난 영상(밤 화면 등)이 나온다 → 어디서 오든 새 주소로 바꿔 연다
   function busanOldKey(u) { const m = String(u || '').match(/safecity\.busan\.go\.kr\/playlist\/([^/?#]+)\/index\.m3u8/) || String(u || '').match(/\/busan\/play\.m3u8\?k=([^&]+)/); try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return ''; } }
@@ -6125,7 +6127,7 @@
   function ensureBusanCodes() {
     if (BUSAN_CODE.size) return Promise.resolve();
     try { const o = JSON.parse(localStorage.getItem('busan-cctv-list-v5') || 'null'); if (o && Array.isArray(o.list) && !o.list.some(x => x[5]?.length)) localStorage.removeItem('busan-cctv-list-v5'); } catch (_) {}
-    return busanCodesP || (busanCodesP = loadBusanList().then(l => (l || []).forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) BUSAN_CODE.set(k, cd); }))).finally(() => { busanCodesP = null; }));
+    return busanCodesP || (busanCodesP = loadBusanList().then(l => (l || []).forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) { BUSAN_CODE.set(k, cd); BUSAN_NAME.set(cd, String(x[0]?.[i] || x[0]?.[0] || '')); } }))).finally(() => { busanCodesP = null; }));
   }
   // 마커에 마우스를 올리거나 누르는 순간 목록을 한 번 불러, 워커가 영상 조각을 미리 받아 두게 한다
   const busanWarmAt = new Map();
@@ -6141,7 +6143,21 @@
     await ensureBusanCodes();
     return BUSAN_CODE.has(k) ? busan30443(BUSAN_CODE.get(k)) : '';
   }
-  const BUSAN_DOWN_HTML = '<div class="video-state"><div>안전ON 영상이 응답하지 않아요</div><small>이 카메라는 대신 보여 줄 영상이 없어요.<br><a href="https://safecity.busan.go.kr/" target="_blank" rel="noopener noreferrer" style="color:inherit">부산 안전ON 사이트에서 보기 ↗</a></small></div>';
+  // 안전ON 사이트에서 그 카메라만 여는 창 주소(번호를 모르면 첫 화면)
+  const busanPageUrl = k => { const cd = BUSAN_CODE.get(k); return cd ? `https://safecity.busan.go.kr/#/cctv?cnt=1&cctv_cd=${cd}&sensorName=${encodeURIComponent(BUSAN_NAME.get(cd) || '')}` : 'https://safecity.busan.go.kr/'; };
+  // 안 나올 때의 안내. 워커에 한 번 더 물어 이 카메라만의 문제인지 알려 준다
+  function showBusanDown(wrap, k, alive) {
+    wrap.innerHTML = `<div class="video-state"><div>안전ON 영상이 응답하지 않아요</div><small><span class="busan-why">이 카메라는 대신 보여 줄 영상이 없어요.</span><br><a href="${escapeHtml(busanPageUrl(k))}" target="_blank" rel="noopener noreferrer" style="color:inherit">안전ON에서 이 카메라 보기 ↗</a></small></div>`;
+    const why = wrap.querySelector('.busan-why'), cd = BUSAN_CODE.get(k);
+    if (!cd) return;
+    fetch(busan30443(cd), { cache: 'no-store' }).then(async r => {
+      const err = r.ok ? '' : ((await r.json().catch(() => null)) || {}).error || `HTTP ${r.status}`;
+      if (!alive() || !why.isConnected) return;
+      why.textContent = r.ok ? '방금 다시 응답했어요. 카메라를 다시 눌러 주세요.'
+        : err === 'invalid_m3u8' ? '부산시 서버가 이 카메라의 영상을 보내지 않고 있어요. 카메라가 꺼졌거나 점검 중일 수 있어요.'
+        : `영상 서버에 연결하지 못했어요 (${err})`;
+    }).catch(() => {});
+  }
   const busanIsDown = () => busanDownAt > 0 && Date.now() - busanDownAt < 10 * 60 * 1000;
   async function probeBusan(skipKey) {
     if (Date.now() - busanProbeAt < 20000) return;
@@ -6263,7 +6279,7 @@
     smartLayer.addTo(map);
   }
   function fillBusan(items, list) {
-    list.forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) BUSAN_CODE.set(k, cd); }));
+    list.forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) { BUSAN_CODE.set(k, cd); BUSAN_NAME.set(cd, String(x[0]?.[i] || x[0]?.[0] || '')); } }));
     console.log(`[부산] 안전ON 새 영상 번호 ${BUSAN_CODE.size}개`);
     const used = fixBusan(items, list);
     { const g = { a: [], b: [], c: [] };
