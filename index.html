@@ -4535,6 +4535,7 @@
     let userPaused = false;
     video.addEventListener('pause', () => { if (!video.error && !video.ended && video.readyState >= 2) userPaused = true; });
     video.addEventListener('play', () => { userPaused = false; });
+    let busanReloads = 0, busanReloadAt = 0;   // 부산 안전ON 다시 열기 횟수
     let genericRecoveries = 0;     // 일반 스트림 네트워크 재시도 횟수(무한 재시도 방지)
     const GENERIC_MAX_RECOVERIES = 6;
     let retryTimer = null;
@@ -4650,6 +4651,16 @@
           video.src = primaryUrl;
           video.load();
           return;
+        }
+        // 부산 안전ON: 서버가 조각을 7개만 들고 있어 조금 늦으면 그 조각이 사라진다 → 최신 목록부터 다시 연다(저화질로 바꾸지 않는다)
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && /\/busan\/live\.m3u8/.test(sourceUrl) && !/^manifest/i.test(data.details || '')) {
+          if (Date.now() - busanReloadAt > 30000) busanReloads = 0;
+          if (busanReloads < 3) {
+            busanReloads++; busanReloadAt = Date.now();
+            destroyHls(hls);
+            retryTimer = window.__liveCamHlsRetryTimer = setTimeout(() => { window.__liveCamHlsRetryTimer = null; if (isCurrentSafe() && !activeHls) start(sourceUrl); }, 300);
+            return;
+          }
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           // 0) 401·403·404·410은 다시 시도해도 같은 결과(주소 만료·삭제) → 바로 실패로 넘겨 주소 갱신 등을 하게 한다.
@@ -5478,7 +5489,7 @@
           const back = () => {
             if (playSeq !== cctvPlaybackSequence) return;
             probeBusan(bk);
-            if (bk0 && busanSwitch()) return;
+            if (bk0 && busanIsDown() && busanSwitch()) return;   // 먹통이 아니면 저화질로 가기 전에 한 번 더 연다
             openCctv({ ...c, __busanViaWorker: true }, marker);
           };
           const giveUp = setTimeout(back, 6000);
@@ -5558,8 +5569,12 @@
       // PC(hls.js): 새 영상 번호가 있으면 워커의 새 주소 중계(/busan/live.m3u8)로 연다. 예전 주소(/busan/play.m3u8)는 멈춘 지난 영상이 나온다.
       if (bk0 && BUSAN_CODE.has(bk0)) streamUrl = busan30443(BUSAN_CODE.get(bk0));
       if (bk0) {
-        const slow = setTimeout(() => { if (playSeq === cctvPlaybackSequence) { probeBusan(bk0); busanSwitch(); } }, 6000);
-        video.addEventListener('loadeddata', () => clearTimeout(slow), { once: true });
+        // 6초: 서버가 먹통일 때만 저화질로 바꾼다 / 12초: 그래도 화면이 없으면 바꾼다
+        let shown = false;
+        const waiting = () => !shown && playSeq === cctvPlaybackSequence;
+        const slow = setTimeout(async () => { if (!waiting()) return; await probeBusan(bk0); if (waiting() && busanIsDown()) busanSwitch(); }, 6000);
+        const tooSlow = setTimeout(() => { if (waiting()) busanSwitch(); }, 12000);
+        video.addEventListener('loadeddata', () => { shown = true; clearTimeout(slow); clearTimeout(tooSlow); }, { once: true });
       }
       startHlsPlayback(
         video,
@@ -6145,7 +6160,8 @@
     busanDownAt = ok ? 0 : Date.now();
   }
   let __busanNative;
-  const busanNativeOk = () => __busanNative ?? (__busanNative = !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl'));
+  // 자체 재생은 애플 기기에서만 쓴다. 크롬·웨일도 '가능'이라고 답하지만 조각 하나만 실패해도 멈춰 저화질로 넘어간다 → hls.js로 연다
+  const busanNativeOk = () => __busanNative ?? (__busanNative = !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl') && (/Apple/.test(navigator.vendor) || !(window.Hls && Hls.isSupported())));
   function busanNames(names) {
     const clean = names.map(n => String(n || '').trim());
     let pre = clean[0] || '';
