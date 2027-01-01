@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.58';
+const VERSION = '3.59';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -1806,6 +1806,8 @@ async function handleHls(request, url, env, cors) {
   const upstreamPath = new URL(finalUrl).pathname;
   const knownBinaryMedia = /\.(?:ts|m4s|mp4|m4v|m4a|aac|mp3|key|vtt|webvtt)$/i.test(upstreamPath);
   if (knownBinaryMedia) {
+    // 부산 안전ON은 사라진 조각을 오류가 아니라 빈 파일(200)로 준다 → 플레이어가 알 수 있게 404로 바꾼다
+    if (res.headers.get('content-length') === '0' && new URL(finalUrl).port === '30443') return new Response('segment expired', { status: 404, headers: cors });
     const mediaHeaders = new Headers(cors);
     for (const name of [
       'content-type', 'content-length', 'content-range',
@@ -2779,7 +2781,12 @@ async function getBusanHlsCookie(env, force = false) {
 const busanPrefetched = new Map();   // 이미 미리 받은 조각(memCache와 따로 둬 카메라 목록 캐시를 밀어내지 않게)
 // 영상 조각은 처음 받을 때 하나에 1~3초씩 걸린다. 목록을 줄 때 끝쪽 3개를 쿠키와 함께 미리 받아 엣지 캐시(90초)에 둔다.
 function prefetchBusanSegments(text, env, ctx, cookie) {
-  for (const line of text.split('\n').filter(l => /^https?:/.test(l)).slice(-3)) {
+  // 플레이어는 끝에서 TARGETDURATION만큼 앞에서 시작한다. 1초짜리 조각이면 끝 5개, 4초짜리면 끝 3개가 필요하다.
+  const target = Number((/#EXT-X-TARGETDURATION:(\d+)/.exec(text) || [])[1]) || 4;
+  const durs = [...text.matchAll(/#EXTINF:([\d.]+)/g)].map(m => Number(m[1]));
+  let count = 0;
+  for (let sum = 0; count < durs.length && count < 6 && sum <= target; count++) sum += durs[durs.length - 1 - count];
+  for (const line of text.split('\n').filter(l => /^https?:/.test(l)).slice(-Math.max(3, count))) {
     let seg = '';
     try { seg = new URL(line).searchParams.get('u') || ''; } catch {}
     if (!/\.ts$/i.test(seg) || Date.now() - (busanPrefetched.get(seg) || 0) < 80000) continue;
