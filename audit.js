@@ -3,11 +3,6 @@
    2) 재생 점검: 지역마다 몇 대씩 골라 영상 첫 조각까지 실제로 받아 본다. 해외에서 막히는 서버가 많아 한국에서 돌려야 정확하다. */
 (async () => {
   await loadScriptOnce('check-cam.js');
-  const PROV = { 서울: 1, 부산: 1, 대구: 1, 인천: 1, 광주: 1, 대전: 1, 울산: 1, 세종: 1, 경기: 1, 강원: 1, 충북: 1, 충남: 1, 전북: 1, 전남: 1, 경북: 1, 경남: 1, 제주: 1 };
-  const PRE = { E07: '대전', E10: '대구', E34: '경기 평택', E35: '경북 경주', E43: '충남 아산', E44: '경북 경산', E50: '전남 목포', E53: '전남 광양', E55: '경남 진주',
-    L01: '서울', L02: '인천', L03: '경기 부천', L08: '경기 용인', L12: '경기 파주', L15: '경기 김포', L18: '경기 남양주', L19: '경기 수원', L23: '부산', L24: '경남 양산', L25: '경남 창원',
-    L26: '경남 김해', L28: '경남 거제', L31: '광주', L34: '강원 원주', L36: '충남 천안', L37: '경북 포항', L41: '경북 구미' };
-  const RIVER = { E60: '한강 교량', E61: '낙동강 교량', E62: '금강 교량', E63: '영산강 교량' };
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0b0f17;color:#e6e9ef;font:13px/1.55 system-ui,sans-serif;overflow:auto;padding:16px';
   box.innerHTML = '<div style="max-width:900px;margin:auto"><h2 style="margin:0 0 8px">지역별 카메라 점검</h2><div id="auSt">카메라 목록을 불러오는 중…</div>'
@@ -50,20 +45,8 @@
   st('국가교통정보센터에서 카메라를 찾는 중… (최대 1~2분)');
   const itsText = await Promise.race([window.__itsLinkDone || '', new Promise(r => setTimeout(() => r('시간 초과'), 150000))]);
 
-  // 지역: 이름 앞의 '경남 양산' → 없으면 카메라 번호 → 그래도 없으면 가까운(5km) 카메라의 지역
-  const own = c => {
-    const w = String(c.originalName || c.name || '').trim().replace(/^(경기|강원|충청북|충청남|전라북|전라남|경상북|경상남)도\s/, (m, a) => ({ 경기: '경기', 강원: '강원', 충청북: '충북', 충청남: '충남', 전라북: '전북', 전라남: '전남', 경상북: '경북', 경상남: '경남' })[a] + ' ').split(/\s+/);
-    if (PROV[w[0]] && w.length > 1) return /^(서울|부산|대구|인천|광주|대전|울산|세종|제주)$/.test(w[0]) ? w[0] : w[0] + ' ' + w[1];
-    return PRE[String(c.uticId || '').slice(0, 3)] || '';
-  };
-  const flood = c => isFloodId(c.uticId) || isFloodControlCctvUrl(c.url);
-  const riverOf = c => RIVER[String(c.uticId || '').slice(0, 3)] || (/hrfco/i.test(c.url) ? RIVER.E60 : /nakdong/i.test(c.url) ? RIVER.E61 : /geum/i.test(c.url) ? RIVER.E62 : RIVER.E63);
-  const grid = new Map(), cell = 0.05, gk = (a, b) => Math.floor(a / cell) + ':' + Math.floor(b / cell);
-  uticData.forEach(c => { c.__rg = own(c); if (c.__rg && !flood(c)) { const k = gk(+c.lat, +c.lng); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c); } });
-  const near = c => { let b = null, m = 0.06; const x = Math.floor(+c.lat / cell), y = Math.floor(+c.lng / cell); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((x + i) + ':' + (y + j)) || []).forEach(o => { const d = Math.hypot(o.lat - c.lat, o.lng - c.lng); if (d < m) { m = d; b = o; } }); return b ? b.__rg : '기타'; };
   const hostOf = c => { const u = String(c.url || '').trim(); if (!u) return liveUticId(c) ? '(번호로 조회)' : '(주소 없음)'; try { const x = new URL(u, location.href); return x.host.startsWith('utic-cctv-proxy') ? '워커' + x.pathname.replace(/\/\d.*$/, '') : x.host; } catch (_) { return '(이상한 주소)'; } };
-  const reg = new Map();
-  uticData.forEach(c => { const r = flood(c) ? riverOf(c) : (c.__rg || near(c)); if (!reg.has(r)) reg.set(r, []); reg.get(r).push(c); });
+  const { reg, near, flood } = groupCamsByRegion(uticData);
   const top = l => { const m = {}; l.forEach(c => { const h = hostOf(c); m[h] = (m[h] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0] + ' ' + e[1]).join(', '); };
   const names = [...reg.keys()].sort((a, b) => a.localeCompare(b, 'ko'));
   const bridge = uticData.filter(c => !flood(c) && /(교|대교)(\s*\(.*\))?$/.test(String(c.name || '').trim()) && !/(학교|초교|중교|고교|종교|불교)/.test(c.name));
