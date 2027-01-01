@@ -16,8 +16,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" />
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" />
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<link rel="preconnect" href="https://www.gstatic.com">
 <style>
   :root{
     --bg: #0a0e14; --panel: #10151d; --line: #1e2733; --text: #e8edf3;
@@ -291,6 +290,8 @@
     flex-shrink:0;
   }
   .panel-head .btn-delete:hover{ color:var(--live-red); background:rgba(255,77,94,0.12); }
+  .panel-head .btn-star{ flex:none; background:none; border:0; padding:4px 6px; font-size:19px; line-height:1; color:var(--text-dim); cursor:pointer; }
+  .panel-head .btn-star[aria-pressed="true"]{ color:#ffd27a; }
   .panel-head .btn-edit:hover{ color:var(--accent); background:rgba(79,179,255,0.12); }
   .video-footer label.ctrl-label{
     display:flex; align-items:center; gap:4px; font-size:12px;
@@ -1108,6 +1109,7 @@
         <button class="add-btn" id="uticBtn">📡 UTIC</button>
       </div>
       <button class="add-btn" id="filterBtn" aria-expanded="false">필터<i class="filter-dot"></i></button>
+      <button class="add-btn" id="statusBtn" title="지역별로 카메라가 나오는지 확인">지역 상태</button>
       <button class="add-btn" id="addBtn">+ 추가</button>
       <a class="add-btn commute-link" href="commute.html">🚗 출퇴근</a>
     </div>
@@ -1158,6 +1160,7 @@
   <div class="panel-head">
     <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">LIVE</span></span>
     <div class="panel-title" id="panelTitle">-</div>
+    <button type="button" class="btn-star" id="panelStarBtn" title="즐겨찾기" aria-label="즐겨찾기" aria-pressed="false">☆</button>
     <button type="button" class="btn-edit" id="panelEditBtn" title="이름·링크·메모 수정" style="display:none">수정</button>
     <button type="button" class="btn-edit" id="panelCctvEditBtn" title="UTIC 이름·영상 주소·위치 수정" style="display:none">수정</button>
     <button type="button" class="btn-delete" id="panelCctvDeleteBtn" title="UTIC 원본 데이터를 Firestore에서 영구 삭제" style="display:none">삭제</button>
@@ -1343,6 +1346,8 @@
   </div>
 </div>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.17/hls.min.js"></script>
@@ -2986,6 +2991,7 @@
     stopVideo();
     activeCamForPanel = cam;
     activeCctvForPanel = null;
+    noteOpened();
     const uticEditBtnOnNormalCam = document.getElementById('panelCctvEditBtn');
     const uticDeleteBtnOnNormalCam = document.getElementById('panelCctvDeleteBtn');
     if (uticEditBtnOnNormalCam) uticEditBtnOnNormalCam.style.display = 'none';
@@ -3733,7 +3739,7 @@
     const seq = ++searchSequence;
 
     if (!q) {
-      hideSuggest();
+      showSavedList();
       return;
     }
 
@@ -3779,6 +3785,8 @@
     const selected = suggestItems[idx];
     if (!selected) return;
 
+    if (selected.type === 'saved') { openSaved(selected.ref); return; }
+
     if (selected.type === 'camera') {
       const cam = selected.cam;
       searchInput.value = displayCamName(cam.name || '');
@@ -3817,6 +3825,68 @@
     flyToPlace(place.lat, place.lng, place.place_name);
   }
 
+  /* 즐겨찾기·최근 본 카메라: 이 기기에만 저장한다. 검색창을 누르면(빈 칸일 때) 목록이 뜬다. */
+  const FAV_KEY = 'cam-favorites-v1', RECENT_KEY = 'cam-recent-v1', RECENT_MAX = 8;
+  const readSaved = k => { try { const a = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
+  const writeSaved = (k, a) => { try { localStorage.setItem(k, JSON.stringify(a)); return true; } catch (_) { return false; } };
+  // 지금 열린 카메라를 다시 찾을 수 있는 최소 정보로 바꾼다
+  function savedRefOfPanel() {
+    const cam = activeCamForPanel, c = activeCctvForPanel;
+    if (cam) return { t: 'cam', id: camKey(cam), n: displayCamName(cam.name || ''), lat: +cam.lat, lng: +cam.lng };
+    if (!c) return null;
+    if (c.source === 'UTIC') return { t: 'utic', id: c.cctvid, n: c.cctvname, lat: +c.lat, lng: +c.lng };
+    return { t: 'its', id: `${c.cctvname}:${(+c.lat).toFixed(4)}:${(+c.lng).toFixed(4)}`, n: c.cctvname, lat: +c.lat, lng: +c.lng, url: c.cctvurl, road: c.roadsectionid };
+  }
+  const sameSaved = (a, b) => a.t === b.t && a.id === b.id;
+  const starBtn = document.getElementById('panelStarBtn');
+  function syncStar() {
+    const ref = savedRefOfPanel(), on = !!ref && readSaved(FAV_KEY).some(x => sameSaved(x, ref));
+    starBtn.textContent = on ? '★' : '☆';
+    starBtn.setAttribute('aria-pressed', String(on));
+    starBtn.title = on ? '즐겨찾기에서 빼기' : '즐겨찾기에 넣기';
+  }
+  function noteOpened() {
+    const ref = savedRefOfPanel();
+    if (ref) writeSaved(RECENT_KEY, [ref, ...readSaved(RECENT_KEY).filter(x => !sameSaved(x, ref))].slice(0, RECENT_MAX));
+    syncStar();
+  }
+  starBtn.addEventListener('click', () => {
+    const ref = savedRefOfPanel(); if (!ref) return;
+    const list = readSaved(FAV_KEY), rest = list.filter(x => !sameSaved(x, ref));
+    writeSaved(FAV_KEY, rest.length < list.length ? rest : [ref, ...list]);
+    syncStar();
+  });
+  function showSavedList() {
+    const fav = readSaved(FAV_KEY), recent = readSaved(RECENT_KEY).filter(x => !fav.some(f => sameSaved(f, x)));
+    searchSequence++; suggestItems = []; activeSuggestIdx = -1;
+    const rows = (title, list, star) => list.length ? `<div class="search-section-title">${title}</div>` + list.map(x => {
+      const idx = suggestItems.push({ type: 'saved', ref: x }) - 1;
+      return `<div class="item" data-idx="${idx}"><span class="name">${star}${escapeSearchHtml(x.n || 'CCTV')}</span></div>`;
+    }).join('') : '';
+    const html = rows('즐겨찾기', fav, '★ ') + rows('최근 본 카메라', recent, '');
+    searchSuggest.innerHTML = html || '<div class="empty">카메라를 열고 ☆을 누르면 여기에 모여요.</div>';
+    searchSuggest.classList.add('show');
+  }
+  async function openSaved(ref) {
+    hideSuggest(); searchInput.value = ''; searchInput.blur();
+    if (ref.t === 'cam') {
+      const cam = cams.find(x => camKey(x) === ref.id);
+      if (cam) { suggestItems = [{ type: 'camera', cam }]; selectSuggest(0); searchInput.value = ''; return; }
+    } else if (ref.t === 'utic') {
+      map.setView([ref.lat, ref.lng], Math.max(map.getZoom(), 16), { animate: false });
+      const seq = cctvPlaybackSequence;
+      if (!uticLoaded) { loadUticOnce(); for (let i = 0; i < 100 && !uticLoaded; i++) await new Promise(z => setTimeout(z, 200)); }
+      if (seq !== cctvPlaybackSequence) return;   // 기다리는 사이 다른 카메라를 열었다
+      const c = uticData.find(x => getUticStableId(x) === ref.id);
+      if (c) { suggestItems = [{ type: 'cctv', c }]; selectSuggest(0); searchInput.value = ''; return; }
+    } else {
+      map.setView([ref.lat, ref.lng], Math.max(map.getZoom(), 15), { animate: false });
+      const mk = makeCctvMarker({ cctvname: ref.n, cctvurl: ref.url, coordy: ref.lat, coordx: ref.lng, roadsectionid: ref.road }, 'ITS');
+      if (mk) { mk.fire('click'); return; }
+    }
+    flyToPlace(ref.lat, ref.lng, `${ref.n} · 목록에서 사라진 카메라`);
+  }
+  searchInput.addEventListener('focus', () => { if (!searchInput.value.trim()) showSavedList(); });
   searchInput.addEventListener('input', onSearchInput);
   searchInput.addEventListener('keydown', (e) => {
     if (!searchSuggest.classList.contains('show') || !suggestItems.length) {
@@ -5473,6 +5543,7 @@
     stopVideo();
     activeCamForPanel = null;
     activeCctvForPanel = c;
+    noteOpened();
     setLiveBadge(null);
     setPanelCacheInfo(null);
     // CCTV도 하단 바(컨트롤러·소리·새 탭)를 보여 준다
@@ -8678,6 +8749,10 @@
     });
   })();
 
+  document.getElementById('statusBtn')?.addEventListener('click', () => {
+    Promise.all([loadScriptOnce('check-cam.js'), loadScriptOnce('status.js')]).then(() => openRegionStatus())
+      .catch(() => alert('상태 확인 화면을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.'));
+  });
   // 주소 뒤에 ?audit=1 을 붙여 열면 지역별 카메라 점검 화면을 띄운다
   if (new URLSearchParams(location.search).has('audit')) {
     const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);

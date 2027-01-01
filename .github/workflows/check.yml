@@ -1,0 +1,37 @@
+name: 코드 검사
+
+# 병합 전에 문법 오류와 워커 빌드 실패를 잡는다(배포는 하지 않는다).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 페이지 스크립트 문법
+        run: |
+          node - <<'JS'
+          const fs = require('fs'), vm = require('vm');
+          for (const f of ['index.html', 'commute.html']) {
+            const h = fs.readFileSync(f, 'utf8');
+            for (const m of h.matchAll(/<script(?![^>]*\b(?:src|type)=)[^>]*>([\s\S]*?)<\/script>/g))
+              new vm.Script(m[1], { filename: f, lineOffset: h.slice(0, m.index).split('\n').length - 1 });
+          }
+          for (const f of fs.readdirSync('.').filter(f => f.endsWith('.js'))) new vm.Script(fs.readFileSync(f, 'utf8'), { filename: f });
+          JSON.parse(fs.readFileSync('utic_open.json', 'utf8'));
+          console.log('문법 이상 없음');
+          JS
+      - name: 워커 빌드
+        working-directory: worker
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/worker-build
+        env:
+          WRANGLER_SEND_METRICS: "false"
