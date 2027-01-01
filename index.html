@@ -4502,6 +4502,48 @@
       }
     };
   }
+  /* 열고 1~2초 뒤 멈칫하지 않게 하기(모든 지역 공통)
+     실시간 끝의 마지막 조각 하나만 들고 시작하면, 다음 조각이 조금만 늦어도 영상이 바닥나 멈춘다.
+     → 영상 목록을 받는 순간 조각 길이를 보고, 여유가 있는 조각의 '맨 앞'에서 시작한다.
+       첫 화면까지 받는 양은 똑같이 조각 하나라 여는 시간은 늘지 않는다.
+     → 그래도 남은 영상이 적어지면 잠깐 조금 천천히 틀어 여유를 만든다. */
+  function pickLiveStart(text) {
+    if (!/#EXTINF/.test(text) || /#EXT-X-ENDLIST|#EXT-X-PLAYLIST-TYPE:\s*VOD/i.test(text)) return null;
+    const d = [...text.matchAll(/#EXTINF:\s*([\d.]+)/g)].map(m => Number(m[1]) || 0);
+    const last = d[d.length - 1], want = last + Math.min(Math.max(last, 4), 6);
+    let sum = 0;
+    for (let k = 1; k <= Math.max(1, d.length - 1); k++) {   // 맨 앞 조각은 곧 사라지므로 쓰지 않는다
+      sum += d[d.length - k];
+      if (sum >= want) break;
+    }
+    return { sync: sum, seg: last };
+  }
+  function steadyLive(hls, video, alive) {
+    const Base = hls.config.pLoader || hls.config.loader;
+    let live = null;
+    hls.config.pLoader = class extends Base {
+      load(context, config, callbacks) {
+        const ok = callbacks.onSuccess;
+        super.load(context, config, { ...callbacks, onSuccess: (res, ...rest) => {
+          if (!live && typeof res.data === 'string' && (live = pickLiveStart(res.data))) {
+            hls.config.liveSyncDuration = Math.max(0.5, live.sync - 0.05);
+            hls.config.liveMaxLatencyDuration = live.sync + Math.max(20, live.seg * 4);
+            hls.config.maxBufferLength = 20;
+          }
+          ok(res, ...rest);
+        } });
+      }
+    };
+    const pace = setInterval(() => {
+      if (!alive() || !video.isConnected) { clearInterval(pace); return; }
+      if (!live || video.paused || video.readyState < 2) return;
+      const b = video.buffered, left = b.length ? b.end(b.length - 1) - video.currentTime : 0;
+      const k = Math.min(1, Math.max(0.5, live.sync / 6.5));   // 목록이 짧은 서버는 기준도 낮춘다
+      const rate = left < 2.5 * k ? 0.75 : left < 3.5 * k ? 0.88 : left > 5 * k ? 1 : video.playbackRate;
+      if (video.playbackRate !== rate) video.playbackRate = rate;
+    }, 250);
+    hls.on(Hls.Events.DESTROYING, () => { clearInterval(pace); video.playbackRate = 1; });
+  }
   function startHlsPlayback(video, primaryUrl, fallbackUrl, state, isCurrent, onFailure) {
     const isCurrentSafe = () => { try { return !!isCurrent(); } catch (_) { return false; } };
     trackOpenTiming(video, primaryUrl, () => activeHls);
@@ -4640,6 +4682,7 @@
       const progressive = hlsProgressiveOk() && !isFloodControlStream(sourceUrl);   // 교량은 서버가 까다로워 제외
       const hls = new Hls(progressive ? { ...buildConfig(), progressive: true } : buildConfig());
       activeHls = hls;
+      if (!busanLive && !directKbsWeather) steadyLive(hls, video, () => isCurrentSafe() && activeHls === hls);
       const dropProgressive = why => {
         if (!progressive || activeHls !== hls || !isCurrentSafe()) return false;
         destroyHls(hls);
@@ -6633,6 +6676,7 @@
         playGgSrc(wrap, url, isCurrent, onFail);
         return true;
       };
+      steadyLive(hls, video, () => isCurrent() && activeHls === hls);
       if (progressive) tuneProgressive(hls, video, drop);
       loadBar.watch(hls);
       video.addEventListener('loadeddata', ready, { once: true });
