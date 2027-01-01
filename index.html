@@ -5736,7 +5736,12 @@
   function wakeFloodCam(u, maxWait = 800) {
     const popup = floodPopupUrl(u);
     if (!popup) return Promise.resolve();
-    const call = fetch(popup, { mode: 'no-cors', cache: 'no-store', referrerPolicy: 'no-referrer' }).catch(() => {});
+    // 낙동강(새 홍수정보 사이트): 공식 화면처럼 getCctvScreen.do에 카메라 번호를 보내 영상을 켠다
+    const nk = /nakdongriver\.go\.kr\/live\/cctv(\d+)\//i.exec(u || '');
+    const call = nk
+      ? fetch('https://n.flood.go.kr/getCctvScreen.do', { method: 'POST', mode: 'no-cors', cache: 'no-store', referrerPolicy: 'no-referrer',
+          body: new URLSearchParams({ deviceId: nk[1], fcodvcd: '02' }) }).catch(() => {})
+      : fetch(popup, { mode: 'no-cors', cache: 'no-store', referrerPolicy: 'no-referrer' }).catch(() => {});
     return Promise.race([call, new Promise(done => setTimeout(done, maxWait))]);
   }
   /* 홍수통제소 카메라의 마지막 장면을 이 브라우저에만 저장해 두고(최근 60곳), 다음에 열 때 영상이 켜지는 동안 보여 준다. */
