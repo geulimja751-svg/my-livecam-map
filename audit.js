@@ -96,7 +96,8 @@
   const TO = 14000;
   async function check(c) {
     if (c.openPage) return '건너뜀';
-    if (c.kakaoKey) c = { ...c, url: await resolveKakaoStream(c.kakaoKey) || c.url };   // 강릉(카카오 번호): 최신 주소로 점검   // 공식 사이트 새 창으로 여는 카메라(강릉)는 여기서 재생할 수 없다
+    if (c.kakaoVod) return '건너뜀';   // 대전 녹화 클립(mp4)은 영상 조각 방식 점검이 맞지 않는다
+    if (c.kakaoKey) c = { ...c, url: (await resolveKakaoStream(c.kakaoKey))?.url || c.url };   // 강릉(카카오 번호): 최신 주소로 점검   // 공식 사이트 새 창으로 여는 카메라(강릉)는 여기서 재생할 수 없다
     let u = freshKtictFor(c.url) || normalizeKtictUrl(String(c.url || '').trim()), viaId = false;
     const byId = async () => { viaId = true; const r = await resolveUticStream(c.uticId); return r.url; };
     if (!u && !c.uticId) return '주소 없음';
