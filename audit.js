@@ -2,6 +2,7 @@
    1) 목록 점검: 지역마다 카메라 수, 주소 종류, 색이 이상한 교량
    2) 재생 점검: 지역마다 몇 대씩 골라 영상 첫 조각까지 실제로 받아 본다. 해외에서 막히는 서버가 많아 한국에서 돌려야 정확하다. */
 (async () => {
+  await loadScriptOnce('check-cam.js');
   const PROV = { 서울: 1, 부산: 1, 대구: 1, 인천: 1, 광주: 1, 대전: 1, 울산: 1, 세종: 1, 경기: 1, 강원: 1, 충북: 1, 충남: 1, 전북: 1, 전남: 1, 경북: 1, 경남: 1, 제주: 1 };
   const PRE = { E07: '대전', E10: '대구', E34: '경기 평택', E35: '경북 경주', E43: '충남 아산', E44: '경북 경산', E50: '전남 목포', E53: '전남 광양', E55: '경남 진주',
     L01: '서울', L02: '인천', L03: '경기 부천', L08: '경기 용인', L12: '경기 파주', L15: '경기 김포', L18: '경기 남양주', L19: '경기 수원', L23: '부산', L24: '경남 양산', L25: '경남 창원',
@@ -92,34 +93,7 @@
   show(); st('목록 점검이 끝났어요. 한국에서 접속 중이면 "재생 점검 시작"을 눌러 주세요(약 3~5분).');
   $('auRun').disabled = false;
 
-  // 한 대 점검: 첫 영상 조각까지 받으면 성공
-  const TO = 14000;
-  async function check(c) {
-    if (c.openPage) return '건너뜀';
-    if (c.kakaoVod) return '건너뜀';   // 대전 녹화 클립(mp4)은 영상 조각 방식 점검이 맞지 않는다
-    if (c.kakaoKey) c = { ...c, url: (await resolveKakaoStream(c.kakaoKey))?.url || c.url };   // 강릉(카카오 번호): 최신 주소로 점검   // 공식 사이트 새 창으로 여는 카메라(강릉)는 여기서 재생할 수 없다
-    let u = freshKtictFor(c.url) || normalizeKtictUrl(String(c.url || '').trim()), viaId = false;
-    const byId = async () => { viaId = true; const r = await resolveUticStream(c.uticId); return r.url; };
-    if (!u && !c.uticId) return '주소 없음';
-    try { if (!u) u = await byId(); } catch (e) { return '번호 조회 실패'; }
-    const one = async src => {
-      src = await busanFreshUrl(src).catch(() => '') || src;   // 부산 안전ON: 실제 재생과 같은 새 주소로 점검
-      src = getAutoWorkerPlaybackUrl(src) || src;
-      if (/\/gg\/\d+\.mp4/.test(src)) return '건너뜀';
-      if (/^http:/.test(src)) return 'http 주소라 막힘';
-      if (!/m3u8|\/hls\b/i.test(src)) return await new Promise(res => { const v = document.createElement('video'); v.muted = true; const t = setTimeout(() => end('응답 없음'), TO); const end = r => { clearTimeout(t); v.removeAttribute('src'); v.load(); res(r); }; v.onloadeddata = () => end('OK'); v.onerror = () => end('영상 오류'); v.src = src; v.play().catch(() => {}); });
-      return await new Promise(res => {
-        const h = new Hls({ enableWorker: true, maxBufferLength: 2 }), v = document.createElement('video'); let last = '';
-        const end = r => { clearTimeout(t); h.destroy(); res(r); }, t = setTimeout(() => end(last || '응답 없음'), TO);
-        h.on(Hls.Events.FRAG_LOADED, () => end('OK'));
-        h.on(Hls.Events.ERROR, (_, d) => { const code = d.response && d.response.code; last = code ? 'HTTP ' + code : /Timeout/i.test(d.details) ? '응답 없음' : '접속 막힘'; if (d.fatal) end(last); });
-        h.loadSource(src); h.attachMedia(v);
-      });
-    };
-    let r = await one(u);
-    if (r !== 'OK' && r !== '건너뜀' && !viaId && c.uticId) { try { const u2 = await byId(); if (u2 !== u) r = (await one(u2)) === 'OK' ? 'OK' : r; } catch (_) {} }
-    return r;
-  }
+  const check = checkCam;   // 한 대 점검은 '지역 상태' 화면과 같은 check-cam.js를 쓴다
   const pick = (l, n) => { const a = l.slice(), out = []; while (a.length && out.length < n) out.push(a.splice(Math.floor(Math.random() * a.length), 1)[0]); return out; };
   $('auRun').onclick = async () => {
     $('auRun').disabled = true;
