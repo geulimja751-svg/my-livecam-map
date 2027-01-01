@@ -857,9 +857,7 @@
   .w-sun .s{ display:inline-flex; align-items:center; gap:5px; font-weight:600; }
   .w-sun .s svg{ width:16px; height:16px; flex:none; }
   .w-sun .s.up svg{ color:#ffd27a; } .w-sun .s.down svg{ color:#ff9d76; }
-  .w-sun .trk{ position:relative; flex:1; min-width:36px; height:2px; border-radius:2px; background:linear-gradient(90deg,#ffd27a,#ff9d76); opacity:.9; }
-  .w-sun .trk i{ position:absolute; top:50%; left:var(--p); width:9px; height:9px; margin:-4.5px 0 0 -4.5px; border-radius:50%; background:#ffe2a3; box-shadow:0 0 8px rgba(255,205,120,.8); }
-  .w-sun.night .trk{ opacity:.35; } .w-sun.night .trk i{ display:none; }
+  .w-sun .left{ flex:1; text-align:center; font-size:11.5px; color:var(--text-dim); white-space:nowrap; }
   @media (max-width:640px){ .weather-chip{ row-gap:8px; } .weather-chip .w-sun{ flex-basis:100%; max-width:none; padding-top:8px; border-top:1px solid var(--line); } }
   .amb-weather{ margin-top:4px; font-size:14px; color:rgba(255,255,255,.8); }
   .amb-weather:empty{ display:none; }
@@ -8171,10 +8169,12 @@
       if (!w?.sun) return '';
       const m = t => +t.slice(0, 2) * 60 + +t.slice(3), [a, b] = w.sun.map(m);
       const now = Math.floor((Date.now() / 1000 + (w.offsetSec ?? -new Date().getTimezoneOffset() * 60)) / 60) % 1440;
-      const day = now >= a && now <= b, p = Math.max(0, Math.min(1, (now - a) / (b - a)));
-      return `<span class="w-sun${day ? '' : ' night'}"><span class="s up">${SUN_ICON(false)}일출 ${w.sun[0]}</span><span class="trk" style="--p:${(p * 100).toFixed(1)}%"><i></i></span><span class="s down">${SUN_ICON(true)}일몰 ${w.sun[1]}</span></span>`;
+      // 바 대신 다음 일출·일몰까지 남은 시간
+      const day = now >= a && now < b, left = day ? b - now : (a - now + 1440) % 1440;
+      const hm = left >= 60 ? `${Math.floor(left / 60)}시간${left % 60 ? ` ${left % 60}분` : ''}` : `${left}분`;
+      return `<span class="w-sun${day ? '' : ' night'}"><span class="s up">${SUN_ICON(false)}일출 ${w.sun[0]}</span><span class="left">${day ? '일몰' : '일출'}까지 ${hm}</span><span class="s down">${SUN_ICON(true)}일몰 ${w.sun[1]}</span></span>`;
     }
-    setInterval(() => { const e = document.querySelector('#panelWeather .w-sun'); if (e && weatherNow && document.visibilityState === 'visible') e.outerHTML = sunHtml(weatherNow); }, 60000);   // 해 위치
+    setInterval(() => { const e = document.querySelector('#panelWeather .w-sun'); if (e && weatherNow && document.visibilityState === 'visible') e.outerHTML = sunHtml(weatherNow); }, 60000);   // 남은 시간
     function renderWeather() {
       const chip = $('panelWeather');
       const w = weatherNow;
