@@ -3023,7 +3023,7 @@
 
     // 일반 HLS는 원본 직접 요청, KBS/부산 안전도시는 필요한 경우에만 Worker를 거쳐 재생한다.
     let storedDirectUrl = String(cam.externalUrl || '').trim();
-    if (busanOldKey(storedDirectUrl) && busanNativeOk()) {   // PC(hls.js)는 :30443이 막혀(403·CORS) 워커 중계로 연다
+    if (busanOldKey(storedDirectUrl)) {   // 예전 주소는 멈춘 지난 영상이 나온다 → 새 주소(워커 중계)로 바꿔 연다
       const fresh = await busanFreshUrl(storedDirectUrl).catch(() => '');
       if (activeCamForPanel !== cam) return;
       if (fresh) storedDirectUrl = fresh;
@@ -4897,6 +4897,12 @@
     marker.bindTooltip(() => escapeHtml(name) + (isFailing(c) ? ' · 최근 안 나옴' : ''), {
       direction: 'top', offset: [0, -8], className: 'cam-tip', opacity: 1
     });
+    if (source === 'UTIC') {
+      let warmT = 0;
+      marker.on('mouseover', () => { clearTimeout(warmT); warmT = setTimeout(() => warmBusan(c.url), 120); });   // 스쳐 지나가는 마커는 빼고
+      marker.on('mouseout', () => clearTimeout(warmT));
+      marker.on('mousedown', () => warmBusan(c.url));
+    }
     marker.on('click', () => openCctv({
       cctvid: source === 'UTIC' ? getUticStableId(c) : '',
       uticId: source === 'UTIC' ? (c.uticId || '') : '',
@@ -5429,7 +5435,7 @@
       if (bk0 && busanIsDown()) {
         probeBusan();
         if (busanSwitch()) return;
-        videoWrap.innerHTML = '<div class="video-state"><div>안전ON 영상이 응답하지 않아요</div><small>이 카메라는 대신 보여 줄 영상이 없어요.<br><a href="https://safecity.busan.go.kr/" target="_blank" rel="noopener noreferrer" style="color:inherit">부산 안전ON 사이트에서 보기 ↗</a></small></div>';
+        videoWrap.innerHTML = BUSAN_DOWN_HTML;
         return;
       }
       // 저장된 주소가 없거나(홍수통제소 등) 방금 실패한 UTIC 카메라는 번호로 최신 주소를 받는다
@@ -5547,7 +5553,8 @@
         return;
       }
 
-      // PC(hls.js): 안전ON :30443은 우리 사이트 요청을 막아(403·CORS) 예전처럼 워커 중계로 연다
+      // PC(hls.js): 새 영상 번호가 있으면 워커의 새 주소 중계(/busan/live.m3u8)로 연다. 예전 주소(/busan/play.m3u8)는 멈춘 지난 영상이 나온다.
+      if (bk0 && BUSAN_CODE.has(bk0)) streamUrl = busan30443(BUSAN_CODE.get(bk0));
       if (bk0) {
         const slow = setTimeout(() => { if (playSeq === cctvPlaybackSequence) { probeBusan(bk0); busanSwitch(); } }, 6000);
         video.addEventListener('loadeddata', () => clearTimeout(slow), { once: true });
@@ -5561,7 +5568,7 @@
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
-          if (bk0) { probeBusan(bk0); if (busanSwitch()) return; message = '안전ON 영상이 응답하지 않아요'; }
+          if (bk0) { probeBusan(bk0); if (!busanSwitch()) videoWrap.innerHTML = BUSAN_DOWN_HTML; return; }
           // 저장된 UTIC 주소가 바뀌었을 수 있으니 번호로 최신 주소를 받아 한 번만 다시 시도
           if (liveUticId(c) && !c.__uticRetried) { openCctv({ ...c, __uticRetried: true }, marker); return; }
           // 번호 없는 부산 카메라: 안전ON이 안 나오면 부산교통 영상으로 연다
@@ -6090,10 +6097,11 @@
   /* 안전ON 영상 서버가 통째로 멈추는 때가 있다(목록은 나오는데 영상만 응답 없음). 멈춘 걸 알면 기다리지 않고 바로 부산교통 영상으로 연다.
      카메라 한 대만 고장 난 것과 구분하려고 서로 다른 영상 서버의 카메라 3대를 동시에 확인해 모두 응답이 없을 때만 '멈춤'으로 보고, 그 뒤로는 열 때마다 뒤에서 다시 확인해 살아나면 고화질로 돌아간다. */
   let busanDownAt = 0, busanProbeAt = 0, busanProbeGroups = [];
-  /* 안전ON 새 영상 주소(2026-12-31~): 사이트와 같은 :30443/play/hls/{cctv_cd} 를 브라우저에서 직접 연다(워커·위장 요청 없음).
-     예전 키 → 새 번호 표. 새 주소를 쓸 수 있으면 예전 주소로 하던 '먹통' 확인은 하지 않는다(그 주소는 이제 늘 응답이 없다). */
+  /* 안전ON 새 영상 주소(2026-12-31~): 사이트와 같은 :30443/play/hls/{cctv_cd} 를 워커(/busan/live.m3u8)가 중계한다(Referer·Origin은 꾸미지 않는다).
+     예전 키 → 새 번호 표. '먹통' 확인도 새 주소로 한다.
+     안전ON은 자기 사이트에서 발급한 재생 권한(세션)이 있어야 영상을 주므로 중계가 403으로 거부될 수 있다. 그때는 부산교통 영상 → 공식 사이트 안내 순서로 넘어간다. */
   const BUSAN_CODE = new Map();
-  const busan30443 = cd => `https://utic-cctv-proxy.soop-proxy.workers.dev/busan/live.m3u8?cd=${cd}`;
+  const busan30443 = cd => `${KBS_AUTO_WORKER_ORIGIN}/busan/live.m3u8?cd=${encodeURIComponent(cd)}`;
   // 예전 주소(/playlist/{키}/)는 응답은 오지만 멈춘 지난 영상(밤 화면 등)이 나온다 → 어디서 오든 새 주소로 바꿔 연다
   function busanOldKey(u) { const m = String(u || '').match(/safecity\.busan\.go\.kr\/playlist\/([^/?#]+)\/index\.m3u8/) || String(u || '').match(/\/busan\/play\.m3u8\?k=([^&]+)/); try { return m ? decodeURIComponent(m[1]) : ''; } catch (_) { return ''; } }
   let busanCodesP = null;
@@ -6102,22 +6110,31 @@
     try { const o = JSON.parse(localStorage.getItem('busan-cctv-list-v5') || 'null'); if (o && Array.isArray(o.list) && !o.list.some(x => x[5]?.length)) localStorage.removeItem('busan-cctv-list-v5'); } catch (_) {}
     return busanCodesP || (busanCodesP = loadBusanList().then(l => (l || []).forEach(x => (x[3] || []).forEach((k, i) => { const cd = x[5]?.[i]; if (cd) BUSAN_CODE.set(k, cd); }))).finally(() => { busanCodesP = null; }));
   }
+  // 마커에 마우스를 올리거나 누르는 순간 목록을 한 번 불러, 워커가 영상 조각을 미리 받아 두게 한다
+  const busanWarmAt = new Map();
+  function warmBusan(u) {
+    const cd = BUSAN_CODE.get(busanOldKey(u));
+    if (!cd || busanIsDown() || Date.now() - (busanWarmAt.get(cd) || 0) < 20000) return;
+    busanWarmAt.set(cd, Date.now());
+    fetch(busan30443(cd), { cache: 'no-store' }).then(r => r.text()).catch(() => {});
+  }
   async function busanFreshUrl(u) {
     const k = busanOldKey(u);
     if (!k) return '';
     await ensureBusanCodes();
     return BUSAN_CODE.has(k) ? busan30443(BUSAN_CODE.get(k)) : '';
   }
-  const busanIsDown = () => !BUSAN_CODE.size && busanDownAt > 0 && Date.now() - busanDownAt < 10 * 60 * 1000;
+  const BUSAN_DOWN_HTML = '<div class="video-state"><div>안전ON 영상이 응답하지 않아요</div><small>이 카메라는 대신 보여 줄 영상이 없어요.<br><a href="https://safecity.busan.go.kr/" target="_blank" rel="noopener noreferrer" style="color:inherit">부산 안전ON 사이트에서 보기 ↗</a></small></div>';
+  const busanIsDown = () => busanDownAt > 0 && Date.now() - busanDownAt < 10 * 60 * 1000;
   async function probeBusan(skipKey) {
-    if (BUSAN_CODE.size || Date.now() - busanProbeAt < 20000) return;
+    if (Date.now() - busanProbeAt < 20000) return;
     // 묶음(교통 서버 둘, 재난감시)마다 아무 카메라나 하나씩
     const keys = busanProbeGroups.map(g => g.filter(k => k !== skipKey)).filter(g => g.length).map(g => g[Math.floor(Math.random() * g.length)]);
     if (!keys.length) return;
     busanProbeAt = Date.now();
     const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 8000);
     const ok = await Promise.any(keys.map(async k => {
-      const r = await fetch(busanPlayUrl(k), { signal: ac.signal, cache: 'no-store' });
+      const r = await fetch(BUSAN_CODE.has(k) ? busan30443(BUSAN_CODE.get(k)) : busanPlayUrl(k), { signal: ac.signal, cache: 'no-store' });
       if (!r.ok || !/^#EXTM3U/.test((await r.text()).trim())) throw new Error('no video');
       return true;
     })).catch(() => false);

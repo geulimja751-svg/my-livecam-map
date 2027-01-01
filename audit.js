@@ -100,6 +100,7 @@
     if (!u && !c.uticId) return '주소 없음';
     try { if (!u) u = await byId(); } catch (e) { return '번호 조회 실패'; }
     const one = async src => {
+      src = await busanFreshUrl(src).catch(() => '') || src;   // 부산 안전ON: 실제 재생과 같은 새 주소로 점검
       src = getAutoWorkerPlaybackUrl(src) || src;
       if (/\/gg\/\d+\.mp4/.test(src)) return '건너뜀';
       if (/^http:/.test(src)) return 'http 주소라 막힘';
