@@ -31,6 +31,7 @@ function statusCheckVideo(src) {
   });
 }
 async function statusCheckOne(c) {
+  if (c.djClip) return (await resolveDaejeonClip(c.djClip)) ? 'OK' : '최근 영상 없음';
   if (c.kakaoVod) { const k = await resolveKakaoStream(c.kakaoKey); return k ? statusCheckVideo(k.url) : '주소를 받지 못함'; }
   if (/\/gg\/\d+\.mp4/.test(c.url)) return statusCheckVideo(c.url);
   if (isGoyangStream(c.url)) return statusCheckMp4(c.url);

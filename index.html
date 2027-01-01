@@ -3667,6 +3667,7 @@
     if (/nakdongriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E61;
     if (/geumriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E62;
     if (/yeongsanriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E63;
+    if (it.djClip) return ['대전교통정보센터', DAEJEON_PAGE];
     if (it.kakaoKey) return ['카카오맵', 'https://map.kakao.com'];
     if (it.gnPage) return ['강릉시 교통정보센터', 'https://its.gn.go.kr/main'];
     if (it.busanKind || busanKeyOf(u)) return ['부산 안전ON', 'https://safecity.busan.go.kr/#/map'];
@@ -3676,7 +3677,7 @@
   function cctvKindLabel(c) {
     if (c.busanSmart) return '부산 스마트교차로';
     if (c.gnPage && c.kakaoKey) return '강릉시 CCTV';
-    if (c.kakaoVod) return '대전 CCTV · 녹화';
+    if (c.kakaoVod || c.djClip) return '대전 CCTV · 녹화';
     if (c.busanKind) return `부산 ${c.busanKind} CCTV`;
     if (isFloodId(c.uticId) || isFloodControlCctvUrl(c.url)) return '홍수통제소 CCTV';
     if (!String(c.url || '').trim() && !liveUticId(c)) return 'CCTV · 영상 주소 없음';
@@ -5610,7 +5611,7 @@
     const uticEditable = c.source === 'UTIC' && !c.uticDataItem?.__openOnly;
     if (uticEditBtn) uticEditBtn.style.display = uticEditable ? '' : 'none';
     if (uticDeleteBtn) uticDeleteBtn.style.display = uticEditable ? '' : 'none';
-    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : c.uticDataItem?.kakaoVod ? '대전 CCTV · 녹화' : c.uticDataItem?.gnPage ? '강릉시 CCTV' : c.uticDataItem?.busanKind ? `부산 ${c.uticDataItem.busanKind} CCTV` : `${c.source || 'ITS'} CCTV`;
+    document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : (c.uticDataItem?.kakaoVod || c.uticDataItem?.djClip) ? '대전 CCTV · 녹화' : c.uticDataItem?.gnPage ? '강릉시 CCTV' : c.uticDataItem?.busanKind ? `부산 ${c.uticDataItem.busanKind} CCTV` : `${c.source || 'ITS'} CCTV`;
     { const [name, home] = cctvSourceOf(c), el = document.getElementById('panelSrc');
       el.textContent = 'source: ';
       const a = document.createElement('a'); a.href = home; a.target = '_blank'; a.rel = 'noopener'; a.textContent = name + ' ↗'; el.append(a); }
@@ -5675,6 +5676,16 @@
       if (c.uticDataItem?.openPage) {   // 카카오 번호가 없는 강릉 카메라: 강릉시 공식 창으로만 볼 수 있다
         const ob = document.getElementById('openTabBtn'); if (ob) ob.href = c.uticDataItem.openPage;
         showGnFallback(videoWrap, '강릉시 공식 사이트에서만 볼 수 있는 카메라예요', c.uticDataItem.openPage); return;
+      }
+      const djClip = c.uticDataItem?.djClip;
+      if (djClip) {   // 대전교통정보센터 녹화 파일
+        const ob = document.getElementById('openTabBtn'); if (ob) ob.href = DAEJEON_PAGE;
+        const alive = () => playSeq === cctvPlaybackSequence, no = msg => showGnFallback(videoWrap, msg, DAEJEON_PAGE, '대전교통정보센터에서 보기');
+        const clip = await resolveDaejeonClip(djClip, alive);
+        if (!alive()) return;
+        if (!clip) { no('최근 녹화 영상을 찾지 못했어요'); return; }
+        playKakaoVod(videoWrap, clip, alive, msg => { djClipCache.delete(djClip); no(msg); });
+        return;
       }
       const kakaoFail = (msg) => c.uticDataItem.gnPage ? showGnFallback(videoWrap, msg, c.uticDataItem.gnPage) : showGnFallback(videoWrap, msg, c.uticDataItem.kakaoPage, '카카오맵에서 보기');
       if (kakaoKey) {
@@ -6535,12 +6546,38 @@
   // 뒤의 세 곳은 이름이 달라 위치(30~90m)로 맞춘 카메라
   const DAEJEON_KAKAO = {"대전역네거리":60764,"중앙로역네거리":60765,"중구청네거리":60766,"예술가의집네거리":60767,"서대전네거리":60768,"도마네거리":60769,"불티구름다리":60770,"가수원네거리":60771,"동부네거리":60772,"용전네거리":60773,"중촌네거리":60775,"오룡역네거리":60776,"태평오거리":60777,"가장교오거리":60778,"가장네거리":60779,"변동오거리":60780,"안골네거리":60781,"큰마을네거리":60782,"선사유적네거리":60783,"만년네거리":60784,"과학공원네거리":60785,"화암네거리":60786,"신구교네거리":60787,"신탄진네거리":60788,"충대병원네거리":60789,"성모병원오거리":60790,"대고오거리":60791,"부사오거리":60792,"대성삼거리":60793,"대종로네거리":60794,"성남네거리":60795,"삼성네거리":60796,"원동네거리":60797,"대동역오거리":60798,"중리네거리":60799,"오정네거리":60800,"모정네거리":60802,"갑천대교네거리":60803,"궁동네거리":60804,"유성IC삼거리":60806,"유성네거리":60807,"원촌네거리":60808,"읍내삼거리":60809,"용문역네거리":60810,"남선공원네거리":60811,"삼천교네거리":60812,"평송수련원삼거리":60813,"엑스포지하차도":60814,"대화JC":60815,"대화영업소":60816,"한밭영업소":60817,"침신대네거리":60818,"농수산시장오거리":60801,"삼성동성당네거리":60774,"월드컵경기장네거리":60805,
     /* 2027-01-02 추가(61543~61563). 보문산공원오거리·판암1동주민센터네거리·대전일보네거리는 카카오 이름이 조금 다르다 */ "덕명네거리":61543,"시청역네거리":61544,"진잠네거리":61545,"충대오거리":61546,"북대전IC네거리":61547,"둔곡터널앞":61548,"도룡삼거리":61549,"보문산공원오거리":61550,"대전일보네거리":61554,"들말네거리":61551,"판암1동주민센터네거리":61552,"관저네거리":61553,"유성생명고교삼거리":61555,"계룡대교네거리":61556,"도안네거리":61557,"옥녀봉네거리":61558,"도안중네거리":61559,"원신흥삼거리":61560,"원골네거리":61561,"금성골네거리":61562,"시알들네거리":61563};
+  // 카카오에 없는 대전 카메라: 대전교통정보센터의 녹화 파일(폴더 경로). 파일 이름이 찍은 시각이다: CTV0044_20270102.083600.000.mp4
+  const DAEJEON_OFFICIAL = { '지수체육공원': '01/media/CTV0044' };
+  const DAEJEON_PAGE = 'https://traffic.daejeon.go.kr/traffic/cctv';
+  const djClipUrl = (dir, at) => {
+    const t = new Date(at + 9 * 3600e3).toISOString();   // 한국 시각
+    return `https://tportal.daejeon.go.kr:37084/${dir}/${dir.split('/').pop()}_${t.slice(0, 10).replace(/-/g, '')}.${t.slice(11, 16).replace(':', '')}00.000.mp4`;
+  };
+  const canOpenVideo = url => new Promise(done => {
+    const v = document.createElement('video'), end = ok => { clearTimeout(t); v.removeAttribute('src'); v.load(); done(ok); };
+    const t = setTimeout(() => end(false), 6000);
+    v.preload = 'metadata'; v.muted = true; v.onloadedmetadata = () => end(true); v.onerror = () => end(false); v.src = url;
+  });
+  // 몇 분마다 새 파일이 생기는지 일정하지 않아, 1분 전부터 거슬러 올라가며(5개씩, 30분 전까지) 가장 최근 파일을 찾는다
+  const djClipCache = new Map();
+  async function resolveDaejeonClip(dir, alive = () => true) {
+    const hit = djClipCache.get(dir);
+    if (hit && Date.now() - hit.at < 60000) return hit.url;
+    const now = Date.now();
+    for (let m = 1; m <= 30 && alive(); m += 5) {
+      const urls = [0, 1, 2, 3, 4].map(i => djClipUrl(dir, now - (m + i) * 60e3));
+      const tests = urls.map(canOpenVideo);
+      for (let i = 0; i < 5; i++) if (await tests[i]) { djClipCache.set(dir, { url: urls[i], at: now }); return urls[i]; }
+    }
+    return '';
+  }
   function fillDaejeonKakao(items) {
     let n = 0;
     items.forEach(c => {
       const id = String(c.uticId || '').replace(/^utic:/, '') || String(c.id || '').replace(/^utic:/, '');
       if (!/^E07/.test(id) || String(c.url || '').trim()) return;
-      const key = DAEJEON_KAKAO[String(c.name || '').replace(/^대전(광역시)?\s+/, '').replace(/[\s()·]/g, '')];
+      const name = String(c.name || '').replace(/^대전(광역시)?\s+/, '').replace(/[\s()·]/g, ''), key = DAEJEON_KAKAO[name];
+      if (!key && DAEJEON_OFFICIAL[name]) { c.djClip = DAEJEON_OFFICIAL[name]; c.url = `https://tportal.daejeon.go.kr:37084/${c.djClip}/`; return; }
       if (!key) return;
       c.url = `${KBS_AUTO_WORKER_ORIGIN}/kakao/${key}.m3u8`; c.kakaoKey = key; c.kakaoVod = true;
       c.kakaoPage = `https://map.kakao.com/link/map/${encodeURIComponent(c.name)},${c.lat},${c.lng}`;
