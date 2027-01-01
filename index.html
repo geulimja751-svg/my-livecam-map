@@ -4580,7 +4580,21 @@
       levelLoadingMaxRetryTimeout: 8000
     };
 
+    /* 부산 안전ON: 새 조각이 3~4초마다 여러 개씩 들어와, 실시간에 바짝 붙어 시작하면 몇 초 뒤 영상이 바닥나 멈춘다.
+       → 5초쯤 뒤에서 시작하고(여는 시간은 같다), 쌓인 영상이 적을 때만 조금 천천히 틀어 여유를 만든다. */
+    const busanLive = /\/busan\/live\.m3u8/.test(primaryUrl);
+    const busanConfig = (({ liveSyncDurationCount, liveMaxLatencyDurationCount, ...rest }) => ({ ...rest, liveSyncDuration: 5, liveMaxLatencyDuration: 40, maxBufferLength: 20 }))(FAST_LIVE_HLS_CONFIG);
+    if (busanLive) {
+      const pace = setInterval(() => {
+        if (!isCurrentSafe() || !video.isConnected) { clearInterval(pace); return; }
+        if (video.paused || video.readyState < 2) return;
+        const b = video.buffered, left = b.length ? b.end(b.length - 1) - video.currentTime : 0;
+        const rate = left < 3.5 ? 0.75 : left < 5 ? 0.88 : left > 6.5 ? 1 : video.playbackRate;   // 5~6.5초 사이는 그대로 둬 자꾸 바뀌지 않게
+        if (video.playbackRate !== rate) video.playbackRate = rate;
+      }, 250);
+    }
     const buildConfig = () => {
+      if (busanLive) return busanConfig;
       if (!directKbsWeather) return FAST_LIVE_HLS_CONFIG;
       if (onFallback || !NoCachePlaylistLoader) return directKbsConfig;
       return { ...directKbsConfig, pLoader: NoCachePlaylistLoader };
