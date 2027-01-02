@@ -4,6 +4,13 @@
 <script>/* 즐겨찾기는 화면을 그리는 동안 미리 받아 둔다(지도·Firebase가 준비되기를 기다리지 않게) */
 window.__favEarly = fetch('https://firestore.googleapis.com/v1/projects/livecamdb/databases/(default)/documents/livecam/favorites', { cache: 'no-store' })
   .then(function (r) { if (r.status === 404) return {}; if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).catch(function () { return null; });
+/* 카메라 목록도 미리 받는다. 연결이 걸려 있으면 7초 뒤 끊고 다시 받을 수 있게 함수로 둔다 */
+window.__getCams = function () {
+  var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 7000);
+  return fetch('https://firestore.googleapis.com/v1/projects/livecamdb/databases/(default)/documents/livecam/cameras', { cache: 'no-store', signal: ctl.signal })
+    .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).finally(function () { clearTimeout(t); });
+};
+window.__camsEarly = window.__getCams(); window.__camsEarly.catch(function () {});
 </script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
@@ -2168,24 +2175,50 @@ window.__favEarly = fetch('https://firestore.googleapis.com/v1/projects/livecamd
   // Firebase cameras 문서에서 로드. 비어 있으면 SEED_CAMS로 초기화
   let cams = [];
 
+  // Firestore REST 응답의 값 표기({stringValue: …})를 보통 값으로 바꾼다
+  function fromRest(v) {
+    if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, fromRest(x)]));
+    if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromRest);
+    if ('integerValue' in v || 'doubleValue' in v) return Number(v.integerValue ?? v.doubleValue);
+    return v.stringValue ?? v.booleanValue ?? v.timestampValue ?? null;
+  }
+  let camsFromServer = false;   // 서버 목록을 받기 전에는 저장하지 않는다(기본 목록으로 덮어쓰지 않게)
+  /* 카메라 목록: REST와 SDK 중 먼저 온 것을 쓴다. 한쪽 연결이 걸려도 화면이 멈추지 않게 REST는 7초마다 끊고 다시 받는다 */
   async function loadCamsFromFirebase() {
-    try {
-      const snap = await CAMS_DOC.get();
-      if (snap.exists) {
-        const data = snap.data() || {};
-        const items = Array.isArray(data.items) ? data.items : [];
-        if (items.length) {
-          console.log('[Firebase] cameras 로드', items.length, '개');
-          return items;
-        }
+    const slow = setTimeout(() => showMapToast('연결이 느려 카메라 목록을 다시 받는 중…', 6000), 7000);
+    const viaRest = (async () => {
+      let p = window.__camsEarly, err;
+      for (let n = 0; n < 4; n++) {
+        try {
+          const items = fromRest({ mapValue: await p }).items;
+          if (Array.isArray(items) && items.length) return items;
+          throw new Error('빈 목록');
+        } catch (e) { err = e; if (n === 3) break; }
+        await new Promise(z => setTimeout(z, 500));
+        p = window.__getCams();
       }
+      throw err;
+    })();
+    const viaSdk = CAMS_DOC.get().then(async snap => {
+      const items = snap.exists && (snap.data() || {}).items;
+      if (Array.isArray(items) && items.length) return items;
+      if (snap.metadata?.fromCache) throw new Error('서버에 연결하지 못함');
       console.log('[Firebase] cameras 비어있음 → SEED', SEED_CAMS.length, '개 업로드');
       await CAMS_DOC.set({ items: SEED_CAMS, updatedAt: Date.now() });
       return SEED_CAMS.map(c => ({ ...c }));
+    });
+    viaSdk.catch(() => {});
+    try {
+      // 둘 다 실패하거나 35초가 지나면 기본 목록으로 시작한다
+      const items = await Promise.race([Promise.any([viaRest, viaSdk]), new Promise((_, no) => setTimeout(() => no(new Error('시간 초과')), 35000))]);
+      camsFromServer = true;
+      console.log('[Firebase] cameras 로드', items.length, '개');
+      return items;
     } catch (e) {
       console.warn('[Firebase] cameras 로드 실패, SEED 사용', e.message);
+      setTimeout(() => showMapToast('카메라 목록을 받지 못했어요. 새로고침해 주세요', 8000), 0);
       return SEED_CAMS.map(c => ({ ...c }));
-    }
+    } finally { clearTimeout(slow); }
   }
 
   /* 해양수산부 연안포털 해변 사진(사용자가 이용 허락을 받음). [번호, 이름, 위도, 경도]
@@ -2207,6 +2240,7 @@ window.__favEarly = fetch('https://firestore.googleapis.com/v1/projects/livecamd
   const isCoastCam = c => c?.coastId != null;
 
   async function saveCamsToFirebase() {
+    if (!camsFromServer) { showMapToast('카메라 목록을 아직 받지 못해 저장하지 않았어요. 새로고침해 주세요', 6000); return false; }
     try {
       await CAMS_DOC.set({ items: cams.filter(c => !isCoastCam(c)), updatedAt: Date.now() });
       console.log('[Firebase] cameras 저장', cams.length, '개');
@@ -3887,16 +3921,10 @@ window.__favEarly = fetch('https://firestore.googleapis.com/v1/projects/livecamd
   const favTouched = new Set();   // 불러오는 사이에 바꾼 항목은 서버 것으로 되돌리지 않는다
   let favLoading = true;
   const favEmptyText = () => favLoading ? '즐겨찾기 불러오는 중…' : '카메라를 열고 ☆을 누르면 여기에 모여요.';
-  // Firestore REST 응답의 값 표기({stringValue: …})를 보통 값으로 바꾼다
-  function favFromRest(v) {
-    if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, favFromRest(x)]));
-    if ('integerValue' in v || 'doubleValue' in v) return Number(v.integerValue ?? v.doubleValue);
-    return v.stringValue ?? v.booleanValue ?? null;
-  }
   async function syncFavorites() {
     let remote = null;
     const early = await window.__favEarly;
-    if (early) try { remote = favFromRest({ mapValue: early }); } catch (_) {}
+    if (early) try { remote = fromRest({ mapValue: early }); } catch (_) {}
     if (!remote) {
       try {
         const d = await FAV_DOC.get();
@@ -8430,9 +8458,16 @@ window.__favEarly = fetch('https://firestore.googleapis.com/v1/projects/livecamd
 
   // 페이지 시작: 카메라 목록(Firebase) + resolved 캐시 로드
   (async () => {
+    // 지도를 먼저 띄우고 목록은 그다음에 얹는다(목록이 늦어도 까만 화면이 되지 않게)
+    map.setView([36.2, 127.9], 7, { animate: false });
+    let touched = false;
+    const touch = () => { touched = true; };
+    ['pointerdown', 'wheel', 'keydown'].forEach(t => document.addEventListener(t, touch, { capture: true, passive: true }));
     cams = (await loadCamsFromFirebase()).concat(coastCams());
+    ['pointerdown', 'wheel', 'keydown'].forEach(t => document.removeEventListener(t, touch, { capture: true }));
     cams.forEach(addCamMarker);
-    fitAllCams();
+    if (!touched) fitAllCams();   // 그사이 지도를 움직였으면 그대로 둔다
+    updateCount();
     requestAnimationFrame(() => { refreshMapSize(); setTimeout(refreshMapSize, 200); });
     await loadResolvedFromFirebase();
     updateCount();
