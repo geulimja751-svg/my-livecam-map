@@ -3670,6 +3670,7 @@
     if (it.djClip) return ['대전교통정보센터', DAEJEON_PAGE];
     if (it.jejuId) return ['제주교통정보센터', JEJU_PAGE];
     if (it.jejuRiver) return ['제주시 재난안전 CCTV', JEJU_RIVER_PAGE];
+    if (it.vurix) return ['한라산 영실매표소 CCTV', ''];   // 공식 페이지를 아직 모른다
     if (/smartmv\.gunsan\.go\.kr/i.test(u)) return ['군산시 도시통합센터', 'https://its.gunsan.go.kr/traffic/trafficInfo'];
     if (it.kakaoKey) return ['카카오맵', 'https://map.kakao.com'];
     if (it.gnPage) return ['강릉시 교통정보센터', 'https://its.gn.go.kr/main'];
@@ -5623,7 +5624,8 @@
     document.getElementById('panelDesc').textContent = c.roadsectionid ? `구간: ${c.roadsectionid}` : c.uticDataItem?.busanSmart ? '부산 스마트교차로 · 방면을 골라 보세요' : (c.uticDataItem?.kakaoVod || c.uticDataItem?.djClip) ? (/^E07/.test(c.uticDataItem.uticId || '') || c.uticDataItem.djClip ? '대전 CCTV · 녹화' : 'UTIC CCTV · 녹화') : c.uticDataItem?.gnPage ? '강릉시 CCTV' : c.uticDataItem?.jejuId ? '제주교통정보센터 CCTV' : c.uticDataItem?.busanKind ? `부산 ${c.uticDataItem.busanKind} CCTV` : `${c.source || 'ITS'} CCTV`;
     { const [name, home] = cctvSourceOf(c), el = document.getElementById('panelSrc');
       el.textContent = 'source: ';
-      const a = document.createElement('a'); a.href = home; a.target = '_blank'; a.rel = 'noopener'; a.textContent = name + ' ↗'; el.append(a); }
+      if (!home) el.append(name);
+      else { const a = document.createElement('a'); a.href = home; a.target = '_blank'; a.rel = 'noopener'; a.textContent = name + ' ↗'; el.append(a); } }
     // UTIC/ITS CCTV는 YouTube 영상 제목 대신 실제 카메라 이름을 표시한다.
     setPanelYtMeta(null, { title: c.cctvname || 'CCTV' });
     setPanelViewers(null);
@@ -6653,6 +6655,15 @@
   // [이름, 위도, 경도, 번호, 서버, uid] (2027-01-02 오전에 받음)
   const JEJU_RIVER_PAGE = 'https://www.jejusi.go.kr/bangjae/realcctvHls/riverHlsCctv.do';
   const JEJU_RIVER = [["제주시 한천 탐라교",33.426008,126.534586,"10020","stream-bangjae1","302384abeccb447782bdb252203c93bb"],["제주시 한천상류 한북교",33.46667,126.516564,"20025","stream-bangjae2","dd215f102bb44191996ede29753bcbd2"],["제주시 화북천 장수물교",33.500413,126.559319,"20034","stream-bangjae2","bbcee9d866814bc2827ae8152debe952"]];
+  // 한라산 영실매표소: 키 없는 고정 주소(59.8.86.94:8080, 확장자 없는 재생목록)를 워커가 중계한다. 좌표는 대략 위치.
+  const VURIX_CAMS = [['제주 한라산 영실매표소', 33.3462, 126.4790, '192871/100023']];
+  function addVurix(items) {
+    VURIX_CAMS.forEach(([name, lat, lng, no]) => {
+      const id = 'vurix:' + no;
+      items.push({ id, name, lat, lng, vurix: true, url: `${KBS_AUTO_WORKER_ORIGIN}/vurix/${no}.m3u8`,
+        originalName: name, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true });
+    });
+  }
   function addJejuRiver(items) {
     JEJU_RIVER.forEach(([name, lat, lng, no, host, uid]) => {
       const id = 'jejusi:' + no;
@@ -7118,6 +7129,7 @@
       addJeju(uticData);
       addJejuIts(uticData);
       addJejuRiver(uticData);
+      addVurix(uticData);
       fillKakaoMissing(uticData);
       uticLoaded = true;
       renderUticMarkersInView();
