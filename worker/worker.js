@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.68';
+const VERSION = '3.69';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -3172,6 +3172,42 @@ async function handleKakaoCam(url, cors) {
   return new Response(null, { status: 302, headers: h });
 }
 
+// 제주시 재난 CCTV(하천·월파·적설): 공식 페이지가 카메라를 누를 때 하는 요청을 그대로 해서 새 영상 주소를 받는다
+// /jejusi/10020.json → { ok, url: https://stream-bangjae1.jejusi.go.kr/live/10020/playlist.m3u8?uid=… }
+const JEJUSI_PAGE = 'https://www.jejusi.go.kr/bangjae/realcctvHls/riverHlsCctv.do';
+async function handleJejusiCam(id, cors) {
+  let ses = memGet('JEJUSI_SES');
+  for (let i = 0; i < 2; i++) {
+    if (!ses) {
+      const r = await fetchWithTimeout(JEJUSI_PAGE, { headers: { 'User-Agent': UA, 'Accept': 'text/html' } }, 12000);
+      const html = await r.text();
+      const meta = n => (html.match(new RegExp(`<meta[^>]*name="${n}"[^>]*content="([^"]+)"`)) || [])[1];
+      ses = { token: meta('_csrf'), header: meta('_csrf_header'), cookie: r.headers.getSetCookie().map(x => x.split(';')[0]).join('; ') };
+      if (!r.ok || !ses.token || !ses.header) return json({ ok: false, error: 'jejusi_page', status: r.status, blocked: /firewall/i.test(html) }, 502, cors);
+      memSet('JEJUSI_SES', ses, 600);
+    }
+    const r = await fetchWithTimeout('https://www.jejusi.go.kr/bangjae/realcctvHls/getHlsCctvUrlAjax.ajax', {
+      method: 'POST', body: `point_id=${id}`,
+      headers: { 'User-Agent': UA, 'Referer': JEJUSI_PAGE, 'Cookie': ses.cookie, [ses.header]: ses.token, 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+    }, 12000);
+    const j = await r.json().catch(() => null);
+    if (j && /^https:\/\/stream-bangjae\d?\.jejusi\.go\.kr\//.test(j.hlsUrl || '')) return json({ ok: true, id, url: j.hlsUrl }, 200, cors);
+    ses = null;   // 로그인 정보가 만료됐으면 한 번만 새로 받는다
+    if (i) return json({ ok: false, error: 'jejusi_no_url', status: r.status }, 502, cors);
+  }
+}
+// 제주교통정보센터: /jejuits/<장비번호>.json
+async function handleJejuItsCam(id, cors) {
+  const page = 'https://www.jejuits.go.kr/main/mainView.do';
+  const r = await fetchWithTimeout('https://www.jejuits.go.kr/jido/streamUrl.do', {
+    method: 'POST', body: `DEVICE_ID=${encodeURIComponent(id)}`,
+    headers: { 'User-Agent': UA, 'Referer': page, 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+  }, 12000);
+  const t = await r.text(); let u = ''; try { u = JSON.parse(t); } catch (_) {}
+  if (typeof u === 'string' && /^https:\/\/media\d*\.jejuits\.go\.kr:7001\/hls\//.test(u)) return json({ ok: true, id, url: u }, 200, cors);
+  return json({ ok: false, error: 'jejuits_no_url', status: r.status, blocked: /firewall/i.test(t), message: typeof u === 'string' ? u.slice(0, 40) : '' }, 502, cors);
+}
+
 // 크론: 출퇴근 시간대에 30분마다 미리 받아 둔다(wrangler.toml 의 [triggers])
 async function handleScheduled(env) {
   try { await itsRefreshMap(env); } catch (_) {}
@@ -3257,6 +3293,8 @@ export default {
       }
 
       if (url.pathname.startsWith('/kakao/')) return await handleKakaoCam(url, cors);
+      const jejuMatch = url.pathname.match(/^\/(jejusi|jejuits)\/([A-Za-z0-9_-]{1,30})\.json$/);
+      if (jejuMatch) return await (jejuMatch[1] === 'jejusi' ? handleJejusiCam : handleJejuItsCam)(jejuMatch[2], cors);
       if (url.pathname.startsWith('/its/')) {
         return await handleItsCam(request, url, env, ctx, cors);
       }
