@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
+<script>/* 즐겨찾기는 화면을 그리는 동안 미리 받아 둔다(지도·Firebase가 준비되기를 기다리지 않게) */
+window.__favEarly = fetch('https://firestore.googleapis.com/v1/projects/livecamdb/databases/(default)/documents/livecam/favorites', { cache: 'no-store' })
+  .then(function (r) { if (r.status === 404) return {}; if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).catch(function () { return null; });
+</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <!-- 홈 화면에 추가해서 열면 Safari 주소창·버튼 없이 앱처럼 전체 화면으로 열린다 -->
@@ -3881,11 +3885,27 @@
   const dropFav = x => FAV_DOC.set({ [favKeyOf(x)]: firebase.firestore.FieldValue.delete() }, { merge: true });
   const favSaveFailed = e => { console.warn('[즐겨찾기] 서버 저장 실패', e?.message); showMapToast('즐겨찾기를 서버에 저장하지 못했어요. 이 기기에만 저장됩니다'); };
   const favTouched = new Set();   // 불러오는 사이에 바꾼 항목은 서버 것으로 되돌리지 않는다
+  let favLoading = true;
+  const favEmptyText = () => favLoading ? '즐겨찾기 불러오는 중…' : '카메라를 열고 ☆을 누르면 여기에 모여요.';
+  // Firestore REST 응답의 값 표기({stringValue: …})를 보통 값으로 바꾼다
+  function favFromRest(v) {
+    if ('mapValue' in v) return Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, favFromRest(x)]));
+    if ('integerValue' in v || 'doubleValue' in v) return Number(v.integerValue ?? v.doubleValue);
+    return v.stringValue ?? v.booleanValue ?? null;
+  }
   async function syncFavorites() {
-    let d;
-    try { d = await FAV_DOC.get(); } catch (e) { console.warn('[즐겨찾기] 서버 목록을 읽지 못함', e?.message); return; }
-    if (d.metadata?.fromCache) return;   // 연결이 안 된 상태의 빈 답으로 지우지 않는다
-    const remote = (d.exists && d.data()) || {}, local = readSaved(FAV_KEY), first = !localStorage.getItem('cam-favorites-synced');
+    let remote = null;
+    const early = await window.__favEarly;
+    if (early) try { remote = favFromRest({ mapValue: early }); } catch (_) {}
+    if (!remote) {
+      try {
+        const d = await FAV_DOC.get();
+        if (!d.metadata?.fromCache) remote = (d.exists && d.data()) || {};   // 연결이 안 된 상태의 빈 답으로 지우지 않는다
+      } catch (e) { console.warn('[즐겨찾기] 서버 목록을 읽지 못함', e?.message); }
+    }
+    favLoading = false;
+    if (!remote) { refreshFavViews(); return; }
+    const local = readSaved(FAV_KEY), first = !localStorage.getItem('cam-favorites-synced');
     const keep = local.filter(x => x.p || first || remote[favKeyOf(x)] || favTouched.has(favKeyOf(x)));
     const added = Object.values(remote).filter(x => x && x.t && x.id && !favTouched.has(favKeyOf(x)) && !keep.some(y => sameSaved(x, y)));
     writeSaved(FAV_KEY, [...keep, ...added].sort((a, b) => (b.at || 0) - (a.at || 0)));
@@ -3939,7 +3959,7 @@
       return `<div class="item" data-idx="${idx}"><span class="name">${star}${escapeSearchHtml(x.n || 'CCTV')}</span><button type="button" class="saved-del" data-del="${key}" aria-label="목록에서 지우기">✕</button></div>`;
     }).join('') : '';
     const html = rows('즐겨찾기', fav, FAV_KEY, '★ ') + rows('최근 본 카메라', recent, RECENT_KEY, '');
-    searchSuggest.innerHTML = html || '<div class="empty">카메라를 열고 ☆을 누르면 여기에 모여요.</div>';
+    searchSuggest.innerHTML = (favLoading && !fav.length ? `<div class="empty">${favEmptyText()}</div>` : '') + html || `<div class="empty">${favEmptyText()}</div>`;
     searchSuggest.classList.add('show');
   }
   const removeSaved = (key, ref) => {
@@ -3947,7 +3967,7 @@
     if (key === FAV_KEY) { favTouched.add(favKeyOf(ref)); dropFav(ref).catch(favSaveFailed); }
     syncStar();
   };
-  setTimeout(syncFavorites, 1500);   // 지도가 먼저 뜨게 조금 뒤에
+  setTimeout(syncFavorites, 0);
   async function openSaved(ref) {
     hideSuggest(); searchInput.value = ''; searchInput.blur();
     if (ref.t === 'cam') {
@@ -7903,7 +7923,7 @@
   // 즐겨찾기 분류: 도로 CCTV까지 저장한 카메라를 모두 보여 준다
   function renderSavedInList(q) {
     const list = readSaved(FAV_KEY).filter(x => !q || String(x.n || '').toLowerCase().includes(q));
-    if (!list.length) { listItems.innerHTML = `<li class="list-empty" style="cursor:default">${q ? '검색 결과 없음' : '카메라를 열고 ☆을 누르면 여기에 모여요.'}</li>`; return; }
+    if (!list.length) { listItems.innerHTML = `<li class="list-empty" style="cursor:default">${q ? '검색 결과 없음' : favEmptyText()}</li>`; return; }
     list.forEach(x => {
       const li = document.createElement('li');
       li.className = 'saved';
