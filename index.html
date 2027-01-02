@@ -8941,14 +8941,16 @@
 
   const showRegionStatus = run => Promise.all([loadScriptOnce('check-cam.js'), loadScriptOnce('status.js')]).then(() => {
     openRegionStatus();
-    if (run) document.querySelector('#regionStatus [data-run]')?.click();
+    if (run) document.querySelector(`#regionStatus [data-${run}]`)?.click();
   }).catch(() => alert('상태 확인 화면을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.'));
   document.getElementById('statusBtn')?.addEventListener('click', () => showRegionStatus(false));
   // 주소 뒤에 ?status 를 붙이면 지역 상태 화면이 바로 열리고, ?status=run 이면 확인까지 시작한다
   const statusParam = new URLSearchParams(location.search).get('status');
-  if (statusParam !== null) showRegionStatus(statusParam === 'run');
-  // 주소 뒤에 ?audit=1 을 붙여 열면 지역별 카메라 점검 화면을 띄운다
-  if (new URLSearchParams(location.search).has('audit')) {
+  if (statusParam !== null) showRegionStatus(statusParam === 'run' && 'run');
+  // ?audit=1: 지역 상태를 열고 빠른 확인을 바로 시작한다 / ?audit=list, ?audit=smart: 주소·중복·방향까지 보는 자세한 글자 점검
+  const auditParam = new URLSearchParams(location.search).get('audit');
+  if (auditParam === '1' || auditParam === '') showRegionStatus('quick');
+  else if (auditParam !== null) {
     const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);
   }
 
