@@ -21,7 +21,7 @@ async function checkCam(c, light) {
       const end = r => { clearTimeout(t); h.destroy(); res(r); }, t = setTimeout(() => end(last || '응답 없음'), CHECK_TIMEOUT);
       if (light) h.on(Hls.Events.FRAG_LOADING, (_, d) => frags.add(d.frag.url));
       h.on(Hls.Events.FRAG_LOADED, () => end('OK'));
-      h.on(Hls.Events.ERROR, (_, d) => { const code = d.response && d.response.code; last = code ? 'HTTP ' + code : /Timeout/i.test(d.details) ? '응답 없음' : '접속 막힘'; if (d.fatal) end(last); });
+      h.on(Hls.Events.ERROR, (_, d) => { const code = d.response && d.response.code; last = code >= 400 ? 'HTTP ' + code : code ? '영상 오류' : /Timeout/i.test(d.details) ? '응답 없음' : '접속 막힘'; if (d.fatal) end(last); });
       h.loadSource(src); h.attachMedia(v);
     });
   };

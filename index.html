@@ -8947,9 +8947,9 @@
   // 주소 뒤에 ?status 를 붙이면 지역 상태 화면이 바로 열리고, ?status=run 이면 확인까지 시작한다
   const statusParam = new URLSearchParams(location.search).get('status');
   if (statusParam !== null) showRegionStatus(statusParam === 'run' && 'run');
-  // ?audit=1: 지역 상태를 열고 빠른 확인을 바로 시작한다 / ?audit=list, ?audit=smart: 주소·중복·방향까지 보는 자세한 글자 점검
+  // ?audit=1: 지역 상태를 열고 확인을 바로 시작한다 / ?audit=list, ?audit=smart: 주소·중복·방향까지 보는 자세한 글자 점검
   const auditParam = new URLSearchParams(location.search).get('audit');
-  if (auditParam === '1' || auditParam === '') showRegionStatus('quick');
+  if (auditParam === '1' || auditParam === '') showRegionStatus('run');
   else if (auditParam !== null) {
     const el = document.createElement('script'); el.src = 'audit.js?' + Date.now(); document.body.appendChild(el);
   }
