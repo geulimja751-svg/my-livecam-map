@@ -1,8 +1,11 @@
-/* 지역 상태: 지도에 있는 모든 지역을 자동으로 나눠(손으로 적은 목록이 아님) 영상 서버마다 카메라 몇 대를 이 브라우저에서 직접 열어 보고, 지금 나오는지 알려 준다(⋯ 메뉴 → 지역 상태).
+/* 지역 상태: 지도에 있는 카메라를 지역별로 나눠 이 브라우저에서 직접 열어 보고, 몇 대 중 몇 대가 왜 안 나오는지 표로 보여 준다.
+   ⋯ 메뉴 → 지역 상태, 또는 주소 뒤에 ?status(열기) / ?status=run(열고 전체 확인).
    해외에서 막히는 기관이 많아 워커가 아니라 보는 사람의 브라우저에서, 단추를 눌렀을 때만 확인한다. */
-const STATUS_KEY = 'region-status-v2';
+const STATUS_KEY = 'region-status-v3';
 // 영상을 내주는 서버. 같은 지역이라도 서버가 다르면 따로 확인한다(번호만 다른 서버는 하나로 본다)
 function statusHostOf(c) {
+  if (!c.kakaoKey && (c.gnPage || c.openPage)) return '';   // 공식 사이트 링크만 있는 카메라
+  if (c.djClip) return '대전 센터';
   if (c.kakaoVod) return '녹화';
   if (c.kakaoKey) return '카카오';
   const u = String(c.url || '').trim();
@@ -31,121 +34,207 @@ function statusCheckVideo(src) {
   });
 }
 async function statusCheckOne(c) {
+  if (c.busanSmart) {   // 스마트교차로: 첫 번째 방면 카메라로 확인한다
+    const cams = await loadSmartCams(c.busanSmart).catch(() => []);
+    return cams.length ? checkCam({ url: cams[0].u }, true) : '목록을 받지 못함';
+  }
   if (c.djClip) return (await resolveDaejeonClip(c.djClip)) ? 'OK' : '최근 영상 없음';
   if (c.kakaoVod) { const k = await resolveKakaoStream(c.kakaoKey); return k ? statusCheckVideo(k.url) : '주소를 받지 못함'; }
   if (/\/gg\/\d+\.mp4/.test(c.url)) return statusCheckVideo(c.url);
   if (isGoyangStream(c.url)) return statusCheckMp4(c.url);
-  if (!isFloodId(c.uticId)) return checkCam(c);
+  if (!isFloodId(c.uticId)) return checkCam(c, true);
   // 교량은 보는 사람이 있을 때만 켜진다 → 켜기 요청을 보낸 뒤 확인하고, 안 되면 한 번 더
   let r = '응답 없음';
   for (let i = 0; i < 2 && r !== 'OK'; i++) {
     const u = (await resolveUticStream(c.uticId).catch(() => null))?.url;
     if (!u) return '주소를 받지 못함';
     await wakeFloodCam(u, 2500);
-    r = await checkCam({ ...c, url: u });
+    r = await checkCam({ ...c, url: u }, true);
   }
   return r;
 }
 
+const statusIdOf = c => String(c.id || `${c.name}:${c.lat}:${c.lng}`);
+// 결과 표: 지역 → { n 전체, ok 나옴, bad 안 나옴 [[id, 이름, 이유]], none 주소 없음 [[id, 이름]] }
+const statusRows = res => Object.entries(res).sort((a, b) => b[1].bad.length - a[1].bad.length || b[1].none.length - a[1].none.length || a[0].localeCompare(b[0], 'ko'));
+const statusTotal = res => Object.values(res).reduce((t, x) => ({ n: t.n + x.n, ok: t.ok + x.ok, bad: t.bad + x.bad.length, none: t.none + x.none.length }), { n: 0, ok: 0, bad: 0, none: 0 });
+function statusWhy(x) {
+  const by = {}; x.bad.forEach(([, n, w]) => { (by[w] = by[w] || []).push(n); });
+  if (x.none.length) by['주소 없음'] = x.none.map(e => e[1]);
+  return Object.entries(by).sort((a, b) => b[1].length - a[1].length).map(([w, l]) => `${w} ${l.length}대: ${l.join(', ')}`).join(' / ');
+}
+async function copyStatusTable(res, title) {
+  const t = statusTotal(res), cols = ['지역', '전체', '확인', '나옴', '안 나옴', '주소 없음', '안 나오는 카메라'];
+  const rows = [['합계', t.n, t.ok + t.bad, t.ok, t.bad, t.none, ''], ...statusRows(res).map(([n, x]) => [n, x.n, x.ok + x.bad.length, x.ok, x.bad.length, x.none.length, statusWhy(x)])];
+  const text = title + '\n' + [cols, ...rows].map(r => r.join('\t')).join('\n');
+  const html = `<p>${escapeHtml(title)}</p><table border="1"><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(String(c))}</td>`).join('')}</tr>`).join('')}</table>`;
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]); }
+  catch (_) { await navigator.clipboard.writeText(text); }
+}
+
 function openRegionStatus() {
-  document.getElementById('regionStatus')?.remove();
+  const old = document.getElementById('regionStatus');
+  if (old) { old.hidden = false; document.getElementById('rsBack')?.remove(); return; }
   const box = document.createElement('div');
   box.id = 'regionStatus'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', '지역 상태');
   box.innerHTML = `<style>
-    #regionStatus{ position:fixed; inset:0; z-index:5000; display:grid; place-items:center; padding:16px; background:rgba(4,7,12,.62); }
-    #regionStatus .rs{ width:min(420px,100%); max-height:86vh; overflow:auto; padding:16px; border-radius:18px; background:var(--panel); border:1px solid var(--line); color:var(--text); }
+    #regionStatus{ position:fixed; inset:0; z-index:5000; display:grid; place-items:center; padding:12px; background:rgba(4,7,12,.62); }
+    #regionStatus[hidden]{ display:none; }
+    #regionStatus .rs{ width:min(860px,100%); max-height:92vh; display:flex; flex-direction:column; padding:16px; border-radius:18px; background:#0d131d; border:1px solid var(--line); color:var(--text); }
     #regionStatus .rs-h{ display:flex; align-items:center; gap:8px; font-weight:700; font-size:16px; }
     #regionStatus .rs-h button{ margin-left:auto; }
-    #regionStatus .rs-s{ margin:6px 0 10px; font-size:12px; color:var(--text-dim); }
-    #regionStatus .rs-r{ display:flex; gap:10px; align-items:baseline; padding:8px 2px; border-top:1px solid var(--line); font-size:14px; }
-    #regionStatus .rs-r b{ flex:1; font-weight:600; }
-    #regionStatus .rs-r small{ font-weight:400; font-size:11.5px; color:var(--text-dim); }
-    #regionStatus .rs-r span{ font-size:12.5px; color:var(--text-dim); text-align:right; }
-    #regionStatus .ok span{ color:#5ee0a0; } #regionStatus .bad span{ color:#ff8089; } #regionStatus .half span{ color:#ffd27a; }
+    #regionStatus .rs-s{ margin:6px 0 10px; font-size:13px; color:var(--text-dim); }
+    #regionStatus .rs-b{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+    #regionStatus .rs-l{ overflow:auto; min-height:0; }
+    #regionStatus table{ width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+    #regionStatus th{ position:sticky; top:0; z-index:1; background:#0d131d; font-size:12px; font-weight:600; color:var(--text-dim); }
+    #regionStatus th, #regionStatus td{ padding:8px 6px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
+    #regionStatus th:first-child, #regionStatus td:first-child{ text-align:left; white-space:normal; word-break:keep-all; }
+    @media (max-width:600px){ #regionStatus table{ font-size:12px; } #regionStatus th{ font-size:11px; } #regionStatus th, #regionStatus td{ padding:8px 3px; } }
+    #regionStatus tr.sum td{ font-weight:700; }
+    #regionStatus tr[data-r]{ cursor:pointer; } #regionStatus tr[data-r] td:first-child::before{ content:'▸ '; color:var(--text-dim); } #regionStatus tr.open td:first-child::before{ content:'▾ '; }
+    #regionStatus .b{ color:#ff8089; } #regionStatus .g{ color:#5ee0a0; } #regionStatus .y{ color:#ffd27a; }
+    #regionStatus td.rs-d{ text-align:left; white-space:normal; padding:8px 6px 14px; }
+    #regionStatus .rs-d p{ margin:8px 0 4px; font-size:12px; color:var(--text-dim); }
+    #regionStatus .rs-d [data-cam]{ margin:0 4px 4px 0; min-height:30px; padding:3px 10px; font-size:12px; }
     #regionStatus button{ min-height:36px; padding:6px 14px; border-radius:999px; border:1px solid var(--line); background:transparent; color:inherit; font:inherit; font-size:13px; cursor:pointer; }
     #regionStatus button:disabled{ opacity:.5; }
+    #rsBack{ position:fixed; left:50%; bottom:18px; transform:translateX(-50%); z-index:5000; min-height:40px; padding:8px 18px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--text); font:inherit; font-size:13px; cursor:pointer; }
   </style><div class="rs"><div class="rs-h">지역 상태<button type="button" data-x aria-label="닫기">✕</button></div>
-    <div class="rs-s"></div><div class="rs-l"></div><div style="margin-top:12px"><button type="button" data-run>지금 확인</button></div></div>`;
+    <div class="rs-s"></div><div class="rs-b"><button type="button" data-run>전체 확인</button><button type="button" data-quick>빠른 확인</button><button type="button" data-stop hidden>멈춤</button><button type="button" data-copy>표 복사</button></div><div class="rs-l"></div></div>`;
   document.body.appendChild(box);
-  const say = t => { box.querySelector('.rs-s').textContent = t; }, run = box.querySelector('[data-run]');
-  let res = {};
-  const rank = { bad: 0, half: 1, '': 2, ok: 3 };
-  const draw = () => {
-    box.querySelector('.rs-l').innerHTML = Object.entries(res)
-      .sort((a, b) => (rank[a[1].k || ''] - rank[b[1].k || '']) || a[0].localeCompare(b[0], 'ko'))
-      .map(([n, x]) => `<div class="rs-r ${x.k || ''}"><b>${escapeHtml(n)} <small>${x.n}대</small></b><span>${escapeHtml(x.m)}</span></div>`).join('');
+  const $ = q => box.querySelector(q), say = t => { $('.rs-s').textContent = t; }, open = new Set();
+  let res = {}, title = '', running = false, stop = false, reg = null, drawT = 0;
+  const cell = (v, k) => `<td class="${v ? k : ''}">${v || (k === 'g' ? 0 : '–')}</td>`;
+  const chips = l => l.map(([id, n]) => `<button type="button" data-cam="${escapeHtml(id)}">${escapeHtml(n)}</button>`).join('');
+  const detail = (n, x) => {
+    const by = {}; x.bad.forEach(e => { (by[e[2]] = by[e[2]] || []).push(e); });
+    return `<tr><td class="rs-d" colspan="6">${running ? '' : `<button type="button" data-one="${escapeHtml(n)}">이 지역 ${x.n}대 모두 확인</button>`}`
+      + Object.entries(by).map(([w, l]) => `<p>${escapeHtml(w)} ${l.length}대</p>${chips(l)}`).join('')
+      + (x.none.length ? `<p>주소 없음 ${x.none.length}대</p>${chips(x.none)}` : '') + '</td></tr>';
   };
-  const total = () => { const c = k => Object.values(res).filter(x => x.k === k).length; return `지역 ${Object.keys(res).length}곳 · 안 나옴 ${c('bad')} · 일부 ${c('half')} · 정상 ${c('ok')}`; };
-  const close = () => { box.remove(); document.removeEventListener('keydown', esc, true); };
-  const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const draw = () => {
+    clearTimeout(drawT); drawT = 0;
+    const rows = running ? Object.entries(res).sort((a, b) => a[0].localeCompare(b[0], 'ko')) : statusRows(res), t = statusTotal(res);   // 확인 중에는 줄이 움직이지 않게 이름순
+    $('[data-copy]').disabled = !rows.length;
+    $('.rs-l').innerHTML = !rows.length ? '' : `<table><thead><tr><th>지역</th><th>전체</th><th>확인</th><th>나옴</th><th>안 나옴</th><th>주소 없음</th></tr></thead><tbody>
+      <tr class="sum"><td>합계 ${rows.length}곳</td><td>${t.n}</td><td>${t.ok + t.bad}</td>${cell(t.ok, 'g')}${cell(t.bad, 'b')}${cell(t.none, 'y')}</tr>`
+      + rows.map(([n, x]) => `<tr data-r="${escapeHtml(n)}" class="${open.has(n) ? 'open' : ''}"><td>${escapeHtml(n)}</td><td>${x.n}</td><td>${x.ok + x.bad.length}</td>${cell(x.ok, 'g')}${cell(x.bad.length, 'b')}${cell(x.none.length, 'y')}</tr>${open.has(n) ? detail(n, x) : ''}`).join('') + '</tbody></table>';
+  };
+  let held = 0;   // 누르는 동안 표를 다시 그리면 클릭이 사라진다
+  const drawSoon = () => { if (!drawT) drawT = setTimeout(() => { drawT = 0; Date.now() - held < 600 ? drawSoon() : draw(); }, 1000); };
+  box.addEventListener('pointerdown', () => { held = Date.now(); });
+  const close = () => { stop = true; clearTimeout(drawT); box.remove(); document.getElementById('rsBack')?.remove(); document.removeEventListener('keydown', esc, true); };
+  const esc = e => { if (e.key === 'Escape' && !box.hidden) { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', esc, true);
-  box.addEventListener('click', e => { if (e.target === box || e.target.closest('[data-x]')) close(); });
-  try { const old = JSON.parse(localStorage.getItem(STATUS_KEY) || 'null'); if (old) { res = old.res; say('마지막 확인: ' + new Date(old.at).toLocaleString('ko-KR') + ' · ' + total()); } } catch (_) {}
-  if (!Object.keys(res).length) say('지도에 있는 모든 지역을 확인합니다. 1~3분쯤 걸려요.');
-  draw();
-  run.onclick = async () => {
-    run.disabled = true; res = {}; draw(); say('카메라 목록을 불러오는 중…');
+
+  const needList = async () => {
+    say('카메라 목록을 불러오는 중…');
     loadUticOnce();
     for (let i = 0; i < 120 && !uticLoaded && box.isConnected; i++) await new Promise(z => setTimeout(z, 250));
-    if (!box.isConnected) return;
-    if (!uticLoaded) { say('카메라 목록을 불러오지 못했어요.'); run.disabled = false; return; }
-    const { reg } = groupCamsByRegion(uticData), jobs = [];
-    // 몇 대뿐인 시·군은 도별로 묶는다
-    [...reg].forEach(([name, l]) => {
-      const p = /^(경기|강원|충북|충남|전북|전남|경북|경남) /.exec(name);
-      if (!p || l.length >= 5) return;
-      const k = p[1] + ' 그 밖의 시·군'; reg.delete(name); reg.set(k, [...(reg.get(k) || []), ...l]);
-    });
-    const noUrl = l => l.filter(c => !statusHostOf(c)).length;
-    const tried = new Map();   // 지역 → [{ host, ok, fail, why }]
-    const addJobs = (l, name) => {
-      const by = new Map(); l.forEach(c => { const h = statusHostOf(c); if (h) { if (!by.has(h)) by.set(h, []); by.get(h).push(c); } });
-      // 큰 서버부터 최대 4곳. 한두 대뿐인 서버는 그 지역에 다른 서버가 없을 때만 본다
-      const hosts = [...by].sort((a, b) => b[1].length - a[1].length).filter((e, i) => !i || e[1].length >= 3).slice(0, 4);
-      tried.set(name, []); res[name] = { n: l.length, m: hosts.length ? '기다리는 중' : '주소를 찾는 중…' };
-      hosts.forEach(([host, pool]) => jobs.push({ name, host, pool: pool.slice(), left: hosts.length }));
-      return hosts.length;
-    };
-    reg.forEach(addJobs);
-    draw();
-    const settle = name => {
-      const t = tried.get(name), l = reg.get(name), miss = noUrl(l), bad = t.filter(x => !x.ok && x.why), good = t.filter(x => x.ok);
-      const tail = miss ? ` · 주소 없음 ${miss}대` : '', why = bad[0]?.why;
-      let r;
-      if (miss === l.length) r = { k: 'bad', m: '전부 주소 없음' };
-      else if (!good.length && bad.length) r = { k: 'bad', m: `안 나옴 · ${why}${tail}` };
-      else if (!good.length) r = { k: '', m: '확인 못 함' + tail };
-      else if (bad.length) r = { k: 'half', m: `일부 안 나옴 · ${bad.map(x => /safecity/.test(x.host) ? '안전ON' : /its-stream.*busan/.test(x.host) ? '도시 교통' : x.host).join(', ')}${tail}` };
-      else if (miss * 2 >= l.length || good.some(x => x.fail)) r = { k: 'half', m: (good.some(x => x.fail) ? '일부 안 나옴' : '일부만 나옴') + tail };
-      else r = { k: 'ok', m: '정상' + tail };
-      res[name] = { n: l.length, ...r };
-    };
-    let count = jobs.length, done = 0;
-    const worker = async () => {
-      while (jobs.length && box.isConnected) {
-        const { name, host, pool, left } = jobs.shift(); let ok = false, fail = 0, why = '';
-        if (!tried.get(name).length) { res[name].m = '확인 중…'; draw(); }
-        for (let i = 0; i < 3 && pool.length && !ok && box.isConnected; i++) {
-          const r = await statusCheckOne(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]).catch(() => '확인 실패');
-          if (r === 'OK') ok = true; else if (r !== '건너뜀') { fail++; why = r; }
-        }
-        tried.get(name).push({ host, ok, fail, why });
-        if (tried.get(name).length === left) { settle(name); draw(); }
-        say(`확인 중… ${++done} / ${count}`);
-      }
-    };
-    await Promise.all(Array.from({ length: 6 }, worker));
-    if (!box.isConnected) return;
-    // 국가교통정보센터에서 주소를 찾아 채우는 작업이 늦게 끝날 수 있어, 다 된 뒤에 '주소 없음'을 센다
-    say('주소 없는 카메라를 세는 중…');
-    await Promise.race([window.__itsLinkDone || '', new Promise(z => setTimeout(z, 90000))]);
-    if (!box.isConnected) return;
-    // 그사이 주소가 채워진 지역은 이제 열어 본다
-    const late = [...reg].filter(([name]) => !tried.get(name).length).reduce((n, [name, l]) => n + addJobs(l, name), 0);
-    if (late) { count += late; draw(); await Promise.all(Array.from({ length: 6 }, worker)); }
-    if (!box.isConnected) return;
-    reg.forEach((l, name) => settle(name)); draw();
-    const at = Date.now(); say('마지막 확인: ' + new Date(at).toLocaleString('ko-KR') + ' · ' + total()); run.disabled = false;
-    try { localStorage.setItem(STATUS_KEY, JSON.stringify({ at, res })); } catch (_) {}
+    if (!uticLoaded) say('카메라 목록을 불러오지 못했어요.');
+    return uticLoaded && box.isConnected;
   };
+  // 카메라를 누르면 지도에서 연다. 확인은 뒤에서 계속되고, 아래 단추로 표에 돌아온다
+  const openCam1 = async id => {
+    if (!uticLoaded && !await needList()) return;
+    const c = uticData.find(x => statusIdOf(x) === id);
+    if (!c) { say('지도에서 이 카메라를 찾지 못했어요.'); return; }
+    box.hidden = true;
+    if (!document.getElementById('rsBack')) {
+      const b = document.createElement('button'); b.id = 'rsBack'; b.type = 'button'; b.textContent = '지역 상태 표로 돌아가기';
+      b.onclick = openRegionStatus; document.body.appendChild(b);
+    }
+    if (!uticOn) document.getElementById('uticBtn').click();
+    map.setView([Number(c.lat), Number(c.lng)], Math.max(map.getZoom(), 16), { animate: false });
+    renderUticMarkersInView();
+    (uticMarkerById.get(id) || makeCctvMarker(c, 'UTIC'))?.fire('click');
+  };
+
+  // mode: 'all' 모든 카메라 / 'quick' 지역·서버마다 3대 / 'one' 지역 하나
+  const check = async (mode, only) => {
+    if (running) return;
+    running = true; stop = false; const began = Date.now();
+    $('[data-run]').disabled = $('[data-quick]').disabled = true; $('[data-stop]').hidden = false;
+    const finish = () => { running = false; $('[data-run]').disabled = $('[data-quick]').disabled = false; $('[data-stop]').hidden = true; if (box.isConnected) draw(); };
+    if (!await needList()) { finish(); return; }
+    reg = groupCamsByRegion(uticData).reg;
+    const names = [...reg.keys()].filter(n => mode !== 'one' || (n || '기타') === only), nameOf = new Map(), pools = new Map(), hostOk = new Set(), asked = new Set();
+    if (mode !== 'one') res = {};
+    const put = (c, n) => { const h = statusHostOf(c); asked.add(c); if (!pools.has(h)) pools.set(h, []); pools.get(h).push([c, n]); };
+    names.forEach(key => {
+      const n = key || '기타', l = reg.get(key), has = l.filter(statusHostOf);
+      l.forEach(c => nameOf.set(c, n));
+      res[n] = { n: l.length, ok: 0, bad: [], none: l.filter(c => !statusHostOf(c)).map(c => [statusIdOf(c), c.name || '이름 없음']) };
+      if (mode !== 'quick') { has.forEach(c => put(c, n)); return; }
+      const by = new Map(); has.forEach(c => { const h = statusHostOf(c); if (!by.has(h)) by.set(h, []); by.get(h).push(c); });
+      by.forEach(p => { for (let i = 0; i < 3 && p.length; i++) put(p.splice(Math.floor(Math.random() * p.length), 1)[0], n); });
+    });
+    draw();
+    let count = 0, done = 0, label = '';
+    // 한 서버에 몰리지 않게 서버마다 4대, 전체 18대까지만 동시에 연다
+    const drain = (onResult) => new Promise(end => {
+      let live = 0; const busy = new Map();
+      count = [...pools.values()].reduce((a, l) => a + l.length, 0); done = 0;
+      const next = () => {
+        if (stop || !box.isConnected) pools.clear();
+        for (const [h, l] of [...pools].sort((a, b) => b[1].length - a[1].length)) {
+          while (l.length && live < 18 && (busy.get(h) || 0) < 4) {
+            const [c, n] = l.shift(); live++; busy.set(h, (busy.get(h) || 0) + 1);
+            statusCheckOne(c).catch(() => '확인 실패').then(r => {
+              live--; busy.set(h, busy.get(h) - 1); done++;
+              if (!stop) { if (r === 'OK') hostOk.add(h); onResult(c, n, r); }
+              const sec = (Date.now() - t0) / 1000, left = done > 40 ? Math.ceil(sec / done * (count - done) / 60) : 0;
+              if (!stop) { say(`${label} ${done} / ${count}대${left ? ` · 약 ${left}분 남음` : ''}`); drawSoon(); }
+              next();
+            });
+          }
+          if (!l.length) pools.delete(h);
+        }
+        if (!live && !pools.size) end();
+      };
+      const t0 = Date.now(); next();
+    });
+    const first = (c, n, r) => { if (r === 'OK') res[n].ok++; else if (r !== '건너뜀') res[n].bad.push([statusIdOf(c), c.name || '이름 없음', r]); };
+    label = '확인 중…'; await drain(first);
+    // 국가교통정보센터에서 늦게 찾은 주소가 있으면 그 카메라도 확인한다
+    if (!stop && box.isConnected && names.some(k => res[k || '기타'].none.length)) {
+      say('주소 없는 카메라의 주소를 찾는 중…');
+      await Promise.race([window.__itsLinkDone || '', new Promise(z => setTimeout(z, 90000))]);
+      const late = [...nameOf].filter(([c]) => !asked.has(c) && res[nameOf.get(c)].none.some(e => e[0] === statusIdOf(c)) && statusHostOf(c));
+      late.forEach(([c, n]) => { res[n].none = res[n].none.filter(e => e[0] !== statusIdOf(c)); if (mode !== 'quick') put(c, n); });
+      if (late.length && !stop) await drain(first);
+    }
+    // 다른 카메라는 나오는 서버에서 실패한 것은 잠깐 끊겼을 수 있어 한 번 더 본다
+    if (!stop && box.isConnected) {
+      const byId = new Map([...asked].map(c => [statusIdOf(c), c]));
+      names.forEach(k => res[k || '기타'].bad.forEach(e => { const c = byId.get(e[0]); if (c && hostOk.has(statusHostOf(c))) put(c, k || '기타'); }));
+      if (pools.size) { label = '안 나온 카메라를 한 번 더 확인 중…'; await drain((c, n, r) => { const id = statusIdOf(c); if (r === 'OK') { res[n].ok++; res[n].bad = res[n].bad.filter(e => e[0] !== id); } }); }
+    }
+    if (!box.isConnected) { running = false; return; }
+    const t = statusTotal(res), what = { all: '전체 확인', quick: '빠른 확인(지역마다 몇 대만)', one: only + ' 확인' }[mode] + (stop ? ' · 중간에 멈춤' : '');
+    title = `${new Date().toLocaleString('ko-KR')} · ${what} · ${Math.max(1, Math.round((Date.now() - began) / 60000))}분 걸림`;
+    say(`${title} · 확인한 ${t.ok + t.bad}대 중 ${t.bad}대 안 나옴, 주소 없음 ${t.none}대`);
+    finish();
+    try { localStorage.setItem(STATUS_KEY, JSON.stringify({ title, res })); } catch (_) {}
+  };
+
+  box.addEventListener('click', async e => {
+    const at = q => e.target.closest(q);
+    if (e.target === box && !running || at('[data-x]')) return close();
+    if (at('[data-run]')) return check('all');
+    if (at('[data-quick]')) return check('quick');
+    if (at('[data-stop]')) { stop = true; say('멈추는 중…'); return; }
+    if (at('[data-copy]')) {
+      const b = at('[data-copy]');
+      try { await copyStatusTable(res, '[지역 상태] ' + (title || '확인 중')); b.textContent = '복사했어요'; } catch (_) { b.textContent = '복사하지 못했어요'; }
+      setTimeout(() => { b.textContent = '표 복사'; }, 1800); return;
+    }
+    if (at('[data-cam]')) return openCam1(at('[data-cam]').dataset.cam);
+    if (at('[data-one]')) return check('one', at('[data-one]').dataset.one);
+    const tr = at('tr[data-r]'); if (tr) { const n = tr.dataset.r; open.has(n) ? open.delete(n) : open.add(n); draw(); }
+  });
+  try { const o = JSON.parse(localStorage.getItem(STATUS_KEY) || 'null'); if (o) { res = o.res; title = o.title; say('마지막 결과: ' + title); } } catch (_) {}
+  if (!Object.keys(res).length) say('전체 확인은 모든 카메라를 하나씩 열어 봐서 오래 걸리고 데이터를 씁니다(와이파이 권장). 빠른 확인은 지역마다 몇 대만 봅니다.');
+  draw();
 }
