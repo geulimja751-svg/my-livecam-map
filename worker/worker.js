@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.69';
+const VERSION = '3.70';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -3196,16 +3196,26 @@ async function handleJejusiCam(id, cors) {
     if (i) return json({ ok: false, error: 'jejusi_no_url', status: r.status }, 502, cors);
   }
 }
-// 제주교통정보센터: /jejuits/<장비번호>.json
-async function handleJejuItsCam(id, cors) {
-  const page = 'https://www.jejuits.go.kr/main/mainView.do';
+/* 제주교통정보센터 CCTV
+ * /jeju/{STRM_RTSP_ADDR}.m3u8 → 키를 새로 받아 재생목록 하나를 준다. 그 안의 주소는 서명된 /hls 중계라 재생 중에는 키를 다시 받지 않는다.
+ * /jeju/{STRM_RTSP_ADDR}.json → 최신 원본 주소(디버그용) */
+async function jejuStreamUrl(id) {
   const r = await fetchWithTimeout('https://www.jejuits.go.kr/jido/streamUrl.do', {
-    method: 'POST', body: `DEVICE_ID=${encodeURIComponent(id)}`,
-    headers: { 'User-Agent': UA, 'Referer': page, 'Accept': 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
+    method: 'POST', body: `DEVICE_ID=${id}`,
+    headers: { 'User-Agent': UA, 'Origin': 'https://www.jejuits.go.kr', 'Referer': 'https://www.jejuits.go.kr/main/mainView.do', 'Accept': 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
   }, 12000);
   const t = await r.text(); let u = ''; try { u = JSON.parse(t); } catch (_) {}
-  if (typeof u === 'string' && /^https:\/\/media\d*\.jejuits\.go\.kr:7001\/hls\//.test(u)) return json({ ok: true, id, url: u }, 200, cors);
-  return json({ ok: false, error: 'jejuits_no_url', status: r.status, blocked: /firewall/i.test(t), message: typeof u === 'string' ? u.slice(0, 40) : '' }, 502, cors);
+  try { const x = new URL(u); if (x.protocol === 'https:' && /^media\d*\.jejuits\.go\.kr$/.test(x.hostname) && x.port === '7001' && x.pathname.toLowerCase() === `/hls/${id}.m3u8`) return { url: x.toString() }; } catch (_) {}
+  return { status: r.status, blocked: /firewall/i.test(t), message: typeof u === 'string' ? u.slice(0, 40) : '' };
+}
+async function handleJejuCam(id, ext, url, env, cors) {
+  const s = await jejuStreamUrl(id);
+  if (!s.url) return json({ ok: false, error: 'jeju_no_url', ...s }, 502, cors);
+  if (ext === 'json') return json({ ok: true, id, url: s.url }, 200, { ...cors, 'Cache-Control': 'no-store' });
+  if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
+  return new Response(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\n${await proxied(url.origin, env, s.url)}\n`,
+    { headers: { ...cors, 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' } });
 }
 
 // 크론: 출퇴근 시간대에 30분마다 미리 받아 둔다(wrangler.toml 의 [triggers])
@@ -3267,6 +3277,7 @@ export default {
           specialEndpoint: '/special-cctv/64.m3u8',
           specialEndpoints: Object.keys(SPECIAL_CCTV_STREAMS).map(id => `/special-cctv/${id}.m3u8`),
           kbsAutoEndpoint: '/kbs/{id}.m3u8',
+          jejuEndpoint: '/jeju/{STRM_RTSP_ADDR}.m3u8 · .json (제주교통정보센터)',
           itsCachedEndpoint: '/its/{ktict 카메라번호}.m3u8 (302 → 최신 ITS 주소)',
           kbsCredentialRenewal: 'KBS cctvPopup input#url auto-discovery',
           kbsCredentialCacheSeconds: KBS_API_STATE_TTL_SECONDS,
@@ -3293,8 +3304,10 @@ export default {
       }
 
       if (url.pathname.startsWith('/kakao/')) return await handleKakaoCam(url, cors);
-      const jejuMatch = url.pathname.match(/^\/(jejusi|jejuits)\/([A-Za-z0-9_-]{1,30})\.json$/);
-      if (jejuMatch) return await (jejuMatch[1] === 'jejusi' ? handleJejusiCam : handleJejuItsCam)(jejuMatch[2], cors);
+      const jejusiMatch = url.pathname.match(/^\/jejusi\/([A-Za-z0-9_-]{1,30})\.json$/);
+      if (jejusiMatch) return await handleJejusiCam(jejusiMatch[1], cors);
+      const jejuMatch = url.pathname.match(/^\/jeju\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(m3u8|json)$/i);
+      if (jejuMatch) return await handleJejuCam(jejuMatch[1].toLowerCase(), jejuMatch[2].toLowerCase(), url, env, cors);
       if (url.pathname.startsWith('/its/')) {
         return await handleItsCam(request, url, env, ctx, cors);
       }
