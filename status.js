@@ -72,6 +72,24 @@ async function statusCheckOne(c) {
   return r;
 }
 
+// 휴대폰은 화면이 꺼지거나 다른 앱으로 가면 페이지를 멈춘다 → 돌아올 때까지 기다리고, 그사이 끊긴 카메라는 실패로 세지 않고 다시 본다
+let statusHides = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) statusHides++; });
+const statusVisible = () => document.hidden ? new Promise(z => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); setTimeout(z, 1000); } })) : Promise.resolve();
+async function statusTry(c) {
+  for (let i = 0; ; i++) {
+    await statusVisible();
+    const at = statusHides, v = await statusCheckOne(c).catch(() => '확인 실패');
+    if (v === 'OK' || at === statusHides || i >= 4) return v;
+  }
+}
+// 확인하는 동안 화면이 저절로 꺼지지 않게 한다. 다른 앱에 다녀오면 풀리므로 다시 건다
+function keepScreenOn() {
+  let lock = null, off = false;
+  const ask = async () => { if (off || document.hidden || !navigator.wakeLock) return; try { const l = await navigator.wakeLock.request('screen'); off ? l.release() : lock = l; } catch (_) {} };
+  document.addEventListener('visibilitychange', ask); ask();
+  return () => { off = true; document.removeEventListener('visibilitychange', ask); lock?.release().catch(() => {}); };
+}
 const statusIdOf = c => String(c.id || `${c.name}:${c.lat}:${c.lng}`);
 // 결과 표: 지역 → { n 전체, ok 나옴, bad 안 나옴 [[id, 이름, 이유]], none 주소 없음 [[id, 이름]] }
 const statusRows = res => Object.entries(res).sort((a, b) => b[1].bad.length - a[1].bad.length || b[1].none.length - a[1].none.length || a[0].localeCompare(b[0], 'ko'));
@@ -180,9 +198,9 @@ function openRegionStatus() {
   // mode: 'quick' 모든 지역에서 몇 대씩 / 'one' 지역 하나를 모두
   const check = async (mode, only) => {
     if (running) return;
-    running = true; stop = false; const began = Date.now();
+    running = true; stop = false; const began = Date.now(), screenOff = keepScreenOn();
     $('[data-run]').disabled = true; $('[data-stop]').hidden = false;
-    const finish = () => { running = false; $('[data-run]').disabled = false; $('[data-stop]').hidden = true; if (box.isConnected) draw(); };
+    const finish = () => { screenOff(); running = false; $('[data-run]').disabled = false; $('[data-stop]').hidden = true; if (box.isConnected) draw(); };
     if (!await needList()) { finish(); return; }
     reg = groupCamsByRegion(uticData).reg;
     const names = [...reg.keys()].filter(n => mode !== 'one' || (n || '기타') === only), nameOf = new Map(), pools = new Map(), hostOk = new Set(), asked = new Set(), quick = [];
@@ -208,7 +226,7 @@ function openRegionStatus() {
         for (const [h, l] of [...pools].sort((a, b) => b[1].length - a[1].length)) {
           while (l.length && live < 6 && (busy.get(h) || 0) < 2) {
             const [c, n] = l.shift(); live++; busy.set(h, (busy.get(h) || 0) + 1);
-            statusCheckOne(c).catch(() => '확인 실패').then(r => {
+            statusTry(c).then(r => {
               live--; busy.set(h, busy.get(h) - 1); done++;
               if (!stop) { if (r === 'OK') hostOk.add(h); onResult(c, n, r); }
               const sec = (Date.now() - t0) / 1000, left = done > 40 ? Math.ceil(sec / done * (count - done) / 60) : 0;
@@ -233,7 +251,7 @@ function openRegionStatus() {
           if (i < 0) { await new Promise(z => setTimeout(z, 200)); continue; }
           const { n, h, pool } = quick.splice(i, 1)[0]; busy.set(h, (busy.get(h) || 0) + 1);
           for (let k = 0, ok = 0; k < 5 && ok < 2 && pool.length && !stop && box.isConnected; k++) {
-            const c = pool.splice(Math.floor(Math.random() * pool.length), 1)[0], v = await statusCheckOne(c).catch(() => '확인 실패');
+            const c = pool.splice(Math.floor(Math.random() * pool.length), 1)[0], v = await statusTry(c);
             if (stop) break;
             if (v === 'OK') ok++;
             first(c, n, v); drawSoon();
@@ -259,7 +277,7 @@ function openRegionStatus() {
       names.forEach(k => res[k || '기타'].bad.forEach(e => { const c = byId.get(e[0]); if (c && hostOk.has(statusHostOf(c))) put(c, k || '기타'); }));
       if (pools.size) { label = '안 나온 카메라를 한 번 더 확인 중…'; await drain((c, n, r) => { const id = statusIdOf(c); if (r === 'OK') { res[n].ok++; res[n].bad = res[n].bad.filter(e => e[0] !== id); } }); }
     }
-    if (!box.isConnected) { running = false; return; }
+    if (!box.isConnected) { running = false; screenOff(); return; }
     const t = statusTotal(res), what = { quick: '지역마다 몇 대씩 확인', one: only + ' 모두 확인' }[mode] + (stop ? ' · 중간에 멈춤' : '');
     title = `${new Date().toLocaleString('ko-KR')} · ${what} · ${Math.max(1, Math.round((Date.now() - began) / 60000))}분 걸림`;
     say(`${title} · 확인한 ${t.ok + t.bad}대 중 ${t.bad}대 안 나옴, 주소 없음 ${t.none}대`);
@@ -283,6 +301,6 @@ function openRegionStatus() {
     const tr = at('[data-r]'); if (tr) { const n = tr.dataset.r; open.has(n) ? open.delete(n) : open.add(n); draw(); }
   });
   try { const o = JSON.parse(localStorage.getItem(STATUS_KEY) || 'null'); if (o) { res = o.res; title = o.title; say('마지막 결과: ' + title); } } catch (_) {}
-  if (!Object.keys(res).length) say('지역마다 몇 대씩 열어 보고 안 나오는 도시와 카메라를 알려 줍니다. 1~3분쯤 걸려요.');
+  if (!Object.keys(res).length) say('지역마다 몇 대씩 열어 보고 안 나오는 도시와 카메라를 알려 줍니다. 1~3분쯤 걸려요. 화면을 끄면 잠시 멈췄다가 다시 켜면 이어서 합니다.');
   draw();
 }
