@@ -65,5 +65,5 @@ function groupCamsByRegion(list) {
   const near = c => { let b = null, m = 0.06; const x = Math.floor(+c.lat / cell), y = Math.floor(+c.lng / cell); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (grid.get((x + i) + ':' + (y + j)) || []).forEach(o => { const d = Math.hypot(o.lat - c.lat, o.lng - c.lng); if (d < m) { m = d; b = o; } }); return b ? b.__rg : '기타'; };
   const reg = new Map();
   list.forEach(c => { const r = flood(c) ? riverOf(c) : (c.__rg || near(c)); if (!reg.has(r)) reg.set(r, []); reg.get(r).push(c); });
-  return { reg, near, flood };
+  return { reg, near, flood, PROV };
 }

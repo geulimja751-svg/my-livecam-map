@@ -46,7 +46,7 @@
   const itsText = await Promise.race([window.__itsLinkDone || '', new Promise(r => setTimeout(() => r('시간 초과'), 150000))]);
 
   const hostOf = c => { const u = String(c.url || '').trim(); if (!u) return liveUticId(c) ? '(번호로 조회)' : '(주소 없음)'; try { const x = new URL(u, location.href); return x.host.startsWith('utic-cctv-proxy') ? '워커' + x.pathname.replace(/\/\d.*$/, '') : x.host; } catch (_) { return '(이상한 주소)'; } };
-  const { reg, near, flood } = groupCamsByRegion(uticData);
+  const { reg, near, flood, PROV } = groupCamsByRegion(uticData);
   const top = l => { const m = {}; l.forEach(c => { const h = hostOf(c); m[h] = (m[h] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 4).map(e => e[0] + ' ' + e[1]).join(', '); };
   const names = [...reg.keys()].sort((a, b) => a.localeCompare(b, 'ko'));
   const bridge = uticData.filter(c => !flood(c) && /(교|대교)(\s*\(.*\))?$/.test(String(c.name || '').trim()) && !/(학교|초교|중교|고교|종교|불교)/.test(c.name));
