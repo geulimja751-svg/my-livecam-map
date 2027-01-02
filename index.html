@@ -6901,7 +6901,8 @@
         if (m > 100 && (m > 250 || hasUrl(c) || isFloodId(o[0]))) return;
         const sim = uticSameScore(c, o, m);
         if (!sim) return;
-        const score = sim * 100 - m;
+        // 대전: 점수가 같으면 이름이 그대로 같은 쪽(과학공원네거리 / 과학공원네거리_교차로)
+        const score = sim * 100 - m + (/^E07/.test(o[0]) && uticNameKey(c.name).endsWith(uticNameKey(o[1])) ? 1 : 0);
         if (!best || score > best.score) best = { o, score };
       });
       if (best) {
