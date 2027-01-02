@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.71';
+const VERSION = '3.72';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -110,9 +110,10 @@ const TCP_HLS_CITY = {
   '59.27.229.206': /^\/live\/CCTV_\d{1,4}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,       // 아산
   '61.85.173.230': /^\/hls-server\/ITS-\d{1,5}\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,  // 익산
   '211.236.64.77': /^\/\d{1,4}\/(?:playlist|\d{3,4}p)\.m3u8$/i,        // 청주
+  '59.8.86.94': /^\/media\/api\/v1\/hls\/vurix\/\d{1,8}\/\d{1,8}\/0\/0$/,        // 영실매표소(8080 포트)
   '211.34.147.236': /^\/live\/\d{1,4}s?\.stream\/(?:playlist|chunklist_[A-Za-z0-9_-]+)\.m3u8$/i,        // 수원(2935 포트)
 };
-const TCP_HLS_PORT = { '211.34.147.236': '2935' };   // 나머지는 모두 1935
+const TCP_HLS_PORT = { '211.34.147.236': '2935', '59.8.86.94': '8080' };   // 나머지는 모두 1935
 const tcpHlsPort = host => TCP_HLS_PORT[host] || '1935';
 function validateGenericTcpHlsUrl(raw) {
   try {
@@ -3305,6 +3306,12 @@ export default {
       }
 
       if (url.pathname.startsWith('/kakao/')) return await handleKakaoCam(url, cors);
+      // /vurix/192871/100023.m3u8 → 확장자 없는 재생목록(59.8.86.94:8080)을 /tcp-hls와 같은 방식으로 중계
+      const vurix = url.pathname.match(/^\/vurix\/(\d{1,8})\/(\d{1,8})\.m3u8$/);
+      if (vurix) {
+        const t = new URL('/tcp-hls', url.origin); t.searchParams.set('u', `http://59.8.86.94:8080/media/api/v1/hls/vurix/${vurix[1]}/${vurix[2]}/0/0`);
+        return await handleGenericTcpHls(request, t, env, cors);
+      }
       const jejusiMatch = url.pathname.match(/^\/jejusi\/([A-Za-z0-9_-]{1,30})\.json$/);
       if (jejusiMatch) return await handleJejusiCam(jejusiMatch[1], cors);
       const jejuMatch = url.pathname.match(/^\/jeju\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(m3u8|json)$/i);
