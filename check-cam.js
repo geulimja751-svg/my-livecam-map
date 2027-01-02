@@ -50,7 +50,7 @@ function groupCamsByRegion(list) {
   const own = c => {
     const w = String(c.originalName || c.name || '').trim().replace(/^(경기|강원|충청북|충청남|전라북|전라남|경상북|경상남)도\s/, (m, a) => ({ 경기: '경기', 강원: '강원', 충청북: '충북', 충청남: '충남', 전라북: '전북', 전라남: '전남', 경상북: '경북', 경상남: '경남' })[a] + ' ').split(/\s+/);
     // '과천대로(과천)'·'천안시청'처럼 시 이름으로 시작하는 말은 그 시로 본다
-    const cityIn = t => CITY[t.replace(/(시|군)$/, '')] || CITY[Object.keys(CITY).find(n => t.startsWith(n) && t.length > n.length)] || '';
+    const cityIn = t => CITY[t.replace(/(시|군)$/, '')] || CITY[Object.keys(CITY).find(n => t.startsWith(n) && t.length > n.length && !t.startsWith(n + '마을'))] || '';
     if (/^(서울|부산|대구|인천|광주|대전|울산|세종|제주)$/.test(w[0]) && w.length > 1) return w[0];
     if (PROV[w[0]] && w.length > 1) { const k = cityIn(w[1]); return k.startsWith(w[0]) ? k : w[0] + ' ' + w[1]; }
     const m = /^(?:([가-힣]{2})(?:시|군)\(|([가-힣]{2,3})(?:시|군)?\s|전남광주\s+([가-힣]{2,3})\s)/.exec(w.join(' ')), t = m && (m[3] || m[1] || m[2]);
