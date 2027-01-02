@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>카메라 점검</title>
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+  :root{ color-scheme:dark; --bg:#0a0f17; --card:#111926; --line:#223044; --text:#e8eef7; --dim:#93a1b5; --bad:#ff8089; --warn:#ffd27a; --good:#5ee0a0; --act:#7db8ff; }
+  *{ box-sizing:border-box; }
+  body{ margin:0; background:var(--bg); color:var(--text); font:15px/1.55 Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif; word-break:keep-all; overflow-wrap:anywhere; }
+  main{ position:relative; z-index:1; min-height:100vh; background:var(--bg); padding:max(16px,env(safe-area-inset-top)) 16px 60px; }
+  main > *{ max-width:820px; margin-left:auto; margin-right:auto; }
+  header{ display:flex; align-items:center; gap:12px; } h1{ margin:0; font-size:20px; } header a{ margin-left:auto; color:var(--act); text-decoration:none; padding:10px 0; }
+  button{ min-height:42px; padding:8px 16px; border-radius:10px; border:1px solid var(--line); background:transparent; color:inherit; font:inherit; font-size:14px; cursor:pointer; }
+  button.main{ background:#2563c9; border-color:#2563c9; font-weight:600; } button:disabled{ opacity:.45; cursor:default; } button:focus-visible,summary:focus-visible,a:focus-visible{ outline:2px solid var(--act); outline-offset:2px; }
+  .bar{ display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  #say{ margin-top:12px; color:var(--dim); font-size:14px; min-height:1.5em; } #prog{ display:block; width:100%; height:4px; margin-top:8px; border:0; border-radius:4px; overflow:hidden; background:var(--line); } #prog i{ display:block; height:100%; width:0; background:var(--act); }
+  .sum{ display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:14px; } .sum div{ padding:10px 12px; background:var(--card); border-radius:10px; font-size:12px; color:var(--dim); } .sum b{ display:block; font-size:22px; line-height:1.25; color:var(--text); font-variant-numeric:tabular-nums; }
+  @media (max-width:520px){ .sum{ grid-template-columns:repeat(2,1fr); } }
+  h2{ margin:28px auto 4px; font-size:16px; } h2 + p{ margin-top:0; margin-bottom:8px; color:var(--dim); font-size:13px; }
+  .it{ padding:12px 0; border-bottom:1px solid var(--line); } .top{ display:flex; gap:10px; align-items:baseline; } .top b{ flex:1; } .tag{ font-size:12px; white-space:nowrap; } .new{ color:var(--bad); font-weight:600; } .old{ color:var(--dim); }
+  .why{ color:var(--dim); font-size:13px; margin-top:2px; } .do{ font-size:13px; margin-top:2px; }
+  .cams{ display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; } .cams button{ min-height:36px; padding:4px 12px; font-size:13px; text-align:left; }
+  summary{ cursor:pointer; padding:12px 0; font-weight:600; } details{ border-bottom:1px solid var(--line); }
+  .b{ color:var(--bad) !important; } .w{ color:var(--warn) !important; } .g{ color:var(--good) !important; }
+  #eng{ position:fixed; left:0; top:0; width:100%; height:100%; border:0; z-index:0; } body.view #eng{ z-index:5; } #back{ display:none; position:fixed; z-index:6; left:50%; transform:translateX(-50%); top:max(70px,calc(env(safe-area-inset-top) + 64px)); background:#111926; white-space:nowrap; } body.view #back{ display:block; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>카메라 점검</h1><a href="index.html">지도로 가기</a></header>
+  <div class="bar"><button class="main" id="quick">전체 점검</button><button id="again">안 나온 것만 다시</button><button id="stop" hidden>멈춤</button><button id="copy">표 복사</button></div>
+  <div id="say" role="status">준비하는 중…</div><div id="prog" hidden><i></i></div>
+  <div id="out"></div>
+</main>
+<button id="back">점검 화면으로 돌아가기</button>
+<script>
+const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, m => '&#' + m.charCodeAt(0) + ';');
+let eng = null, res = null, running = false, openD = new Set();
+const say = t => { $('say').textContent = t; };
+// 이유별로 무엇을 하면 되는지
+const todo = w => /401|403|만료/.test(w) ? '영상 주소가 만료됐거나 접속을 막았어요. 공식 사이트에서 새 주소를 찾아야 해요.'
+  : /404|410|찾을 수 없|영상 목록이 아님|조각 없음/.test(w) ? '주소가 바뀌었거나 카메라가 없어졌어요. 공식 사이트에서 확인해 주세요.'
+  : /HTTP 5|빈 영상|최근 영상/.test(w) ? '기관 서버나 카메라가 꺼져 있어요. 며칠 계속되면 공식 사이트를 확인해 주세요.'
+  : /http 주소/.test(w) ? '지도에서 열 수 없는 http 주소예요. https 주소나 워커 연결이 필요해요.'
+  : '서버가 답하지 않아요. 공식 사이트에서도 안 나오면 기관 쪽 문제예요.';
+const age = (since, at) => { const d = Math.floor((at - since) / 864e5); return since >= at ? '<span class="tag new">새로 안 나옴</span>' : `<span class="tag old">${d ? d + '일째' : '오늘부터'}</span>`; };
+const chips = l => `<div class="cams">${l.map(x => `<button data-cam="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div>`;
+const split = r => {
+  const g = r.groups, sum = f => g.reduce((a, x) => a + f(x), 0), fresh = (a, b) => (b.since || 0) - (a.since || 0);
+  return { dead: g.filter(x => x.dead).sort(fresh), one: g.filter(x => !x.dead).flatMap(x => x.bad.map(b => ({ ...b, region: x.region, host: x.host }))).sort(fresh),
+    slow: g.flatMap(x => x.slow.map(b => ({ ...b, region: x.region, host: x.host }))), good: g.filter(x => !x.dead && !x.bad.length && !x.slow.length && x.ok),
+    seen: sum(x => x.ok + x.bad.length + x.slow.length), none: Object.entries(r.none).sort((a, b) => b[1].length - a[1].length) };
+};
+function draw() {
+  $('copy').disabled = !res; $('again').disabled = running || !res || !res.groups.some(g => g.bad.length || g.slow.length);
+  if (!res) { $('out').innerHTML = ''; return; }
+  const s = split(res), noneN = s.none.reduce((a, e) => a + e[1].length, 0);
+  const det = (k, title, body) => `<details data-k="${k}" ${openD.has(k) ? 'open' : ''}><summary>${title}</summary>${body}</details>`;
+  const regions = [...new Set(res.groups.map(g => g.region))].sort((a, b) => a.localeCompare(b, 'ko'));
+  $('out').innerHTML = `<div class="sum"><div><b class="${s.dead.length ? 'b' : 'g'}">${s.dead.length}곳</b>통째로 안 나옴</div><div><b class="${s.one.length ? 'b' : 'g'}">${s.one.length}대</b>따로 안 나옴</div><div><b class="${s.slow.length ? 'w' : 'g'}">${s.slow.length}대</b>느려서 모름</div><div><b>${s.seen}대</b>확인함</div></div>`
+    + (s.dead.length ? `<h2>통째로 안 나오는 곳</h2><p>그 지역의 같은 서버 카메라를 열어 봤는데 한 대도 안 나왔어요.</p>` + Object.entries(s.dead.reduce((m, g) => { m[g.host] = (m[g.host] || 0) + 1; return m; }, {})).filter(([h, n]) => n > 2 && !res.groups.some(g => g.host === h && g.ok)).map(([h, n]) => `<p class="w">${esc(h)}를 쓰는 ${n}곳이 모두 안 나와요. 지역마다 고장 난 게 아니라 이 연결 하나가 원인일 수 있어요.</p>`).join('') + s.dead.map(g => { const w = (g.bad[0] || g.slow[0] || {}).why || ''; return `<div class="it"><div class="top"><b>${esc(g.region)} <span class="b">${g.total}대</span></b>${age(g.since, res.at)}</div><div class="why">${esc(g.host)} · ${esc(w)}</div><div class="do">${todo(w)}</div>${chips([...g.bad, ...g.slow])}</div>`; }).join('') : '')
+    + (s.one.length ? `<h2>따로 안 나오는 카메라</h2><p>같은 서버의 다른 카메라는 나오는데 이것만 안 나와요.</p>` + s.one.map(x => `<div class="it"><div class="top"><b>${esc(x.name)}</b>${age(x.since, res.at)}</div><div class="why">${esc(x.region)} · ${esc(x.host)} · ${esc(x.why)}</div><div class="do">${todo(x.why)}</div>${chips([{ id: x.id, name: '열어 보기' }])}</div>`).join('') : '')
+    + (!running && !s.dead.length && !s.one.length ? '<h2 class="g">고칠 카메라가 없어요</h2>' : '')
+    + (s.slow.length ? det('slow', `느려서 판단 못 한 카메라 ${s.slow.length}대`, `<p class="why">고장이 아닐 수 있어요. 눌러서 직접 확인해 주세요.</p>${chips(s.slow.map(x => ({ id: x.id, name: x.region + ' · ' + x.name })))}<br>`) : '')
+    + (running ? '' : (s.none.length ? det('none', `영상 주소가 없는 카메라 ${noneN}대`, s.none.map(([r, l]) => `<p class="why">${esc(r)} ${l.length}대</p>${chips(l.map(([id, name]) => ({ id, name })))}`).join('') + '<br>') : '')
+      + det('reg', '지역 하나를 모두 확인', `<p class="why">누르면 그 지역 카메라를 한 대도 빼지 않고 봅니다.</p><div class="cams">${regions.map(r => `<button data-reg="${esc(r)}">${esc(r)}</button>`).join('')}</div><br>`)
+      + det('good', `잘 나온 곳 ${s.good.length}곳`, `<p class="why">${esc(s.good.map(g => `${g.region}(${g.host})`).join(', '))}</p>`));
+}
+let drawT = 0, held = 0;
+addEventListener('pointerdown', () => { held = Date.now(); });
+const drawSoon = () => { if (!drawT) drawT = setTimeout(() => { drawT = 0; Date.now() - held < 600 ? drawSoon() : draw(); }, 1000); };
+const when = r => new Date(r.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function keepOn() {   // 확인하는 동안 화면이 저절로 꺼지지 않게 한다
+  let lock = null, off = false;
+  const ask = async () => { if (off || document.hidden || !navigator.wakeLock) return; try { const l = await navigator.wakeLock.request('screen'); off ? l.release() : lock = l; } catch (_) {} };
+  document.addEventListener('visibilitychange', ask); ask();
+  return () => { off = true; document.removeEventListener('visibilitychange', ask); lock && lock.release().catch(() => {}); };
+}
+// 지도를 숨은 창으로 띄워 실제와 똑같은 방법으로 확인한다
+const engineP = new Promise((yes, no) => {
+  const f = document.createElement('iframe'); f.id = 'eng'; f.title = '지도'; f.allow = 'autoplay; fullscreen'; f.src = 'index.html?engine'; document.body.appendChild(f);
+  const t0 = Date.now(), t = setInterval(() => {
+    let e = null; try { e = f.contentWindow.statusEngine; } catch (_) {}
+    if (e) { clearInterval(t); eng = e; yes(e); } else if (Date.now() - t0 > 40000) { clearInterval(t); no(new Error('지도를 불러오지 못했어요. 새로고침해 주세요.')); }
+  }, 200);
+});
+async function run(opt) {
+  if (running) return;
+  running = true; const on = keepOn(), prev = res;
+  ['quick', 'again'].forEach(i => { $(i).disabled = true; }); $('stop').hidden = false; $('prog').hidden = false; $('prog').firstChild.style.width = '0';
+  try {
+    say('카메라 목록을 불러오는 중…');
+    const e = await engineP; await e.ready();
+    res = await e.run({ ...opt, prev }, (p, r) => {
+      res = r; drawSoon();
+      $('prog').firstChild.style.width = Math.round(p.done / Math.max(1, p.count) * 85 + (p.done >= p.count && !p.waiting ? 15 : 0)) + '%';
+      say(`${p.done} / ${p.count}대 훑음` + (p.playing ? ` · 다시 확인 중: ${p.playing}` : '') + (p.waiting ? ` · 대기 ${p.waiting}대` : ''));
+    });
+    res = JSON.parse(JSON.stringify(res));
+    say(`${when(res)} 점검 · ${res.took < 90 ? res.took + '초' : Math.round(res.took / 60) + '분'} 걸림${res.stopped ? ' · 중간에 멈춤' : ''}${res.saved ? '' : ' · 결과를 서버에 저장하지 못했어요'}`);
+  } catch (err) { res = prev; say(err.message); }
+  running = false; on(); clearTimeout(drawT); drawT = 0; $('stop').hidden = true; $('prog').hidden = true; $('quick').disabled = false; draw();
+}
+async function copy() {
+  const s = split(res), cols = ['구분', '지역', '카메라', '이유', '서버', '언제부터'], d = t => new Date(t).toLocaleDateString('ko-KR');
+  const rows = [...s.dead.map(g => ['통째로 안 나옴', g.region, `${g.total}대 전체`, (g.bad[0] || g.slow[0] || {}).why || '', g.host, d(g.since)]), ...s.one.map(x => ['안 나옴', x.region, x.name, x.why, x.host, d(x.since)]),
+    ...s.slow.map(x => ['느려서 모름', x.region, x.name, x.why, x.host, '']), ...s.none.map(([r, l]) => ['주소 없음', r, l.map(e => e[1]).join(', '), '', '', ''])];
+  const title = `[카메라 점검] ${when(res)} · 확인 ${s.seen}대 · 통째로 안 나옴 ${s.dead.length}곳 · 따로 안 나옴 ${s.one.length}대`, text = title + '\n' + [cols, ...rows].map(r => r.join('\t')).join('\n');
+  const html = `<p>${esc(title)}</p><table border="1">${[cols, ...rows].map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>`;
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]); } catch (_) { await navigator.clipboard.writeText(text); }
+}
+$('quick').onclick = () => run({ mode: 'quick' }); $('again').onclick = () => run({ mode: 'again' });
+$('stop').onclick = () => { eng && eng.stop(); say('멈추는 중…'); };
+$('copy').onclick = async () => { try { await copy(); $('copy').textContent = '복사했어요'; } catch (_) { $('copy').textContent = '복사하지 못했어요'; } setTimeout(() => { $('copy').textContent = '표 복사'; }, 1800); };
+$('back').onclick = () => { document.body.classList.remove('view'); eng && eng.close(); };
+$('out').addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.k; if (k) e.target.open ? openD.add(k) : openD.delete(k); }, true);
+$('out').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.reg) { scrollTo(0, 0); run({ mode: 'region', region: b.dataset.reg }); }
+  if (b.dataset.cam) {
+    if (running) { say('점검이 끝나거나 멈춘 뒤에 열 수 있어요.'); return; }
+    document.body.classList.add('view');
+    try { const en = await engineP; await en.ready(); if (!en.open(b.dataset.cam)) throw 0; } catch (_) { document.body.classList.remove('view'); say('이 카메라를 지도에서 찾지 못했어요.'); }
+  }
+});
+draw();
+engineP.then(async e => {
+  const auto = new URLSearchParams(location.search).has('run'), old = await Promise.race([e.last(), new Promise(z => setTimeout(z, 6000))]);
+  if (!running && old && old.groups) { res = old; draw(); }
+  if (auto) run({ mode: 'quick' }); else if (!running) say(res ? '지난 점검: ' + when(res) : '전체 점검을 누르면 지역마다 몇 대씩 확인하고, 안 나오는 것은 지도에서 직접 열어 확정합니다.');
+}).catch(err => say(err.message));
+</script>
+</body>
+</html>
