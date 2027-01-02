@@ -47,7 +47,7 @@ import { connect } from 'cloudflare:sockets';
  *   - 선택적 Origin/Referer 제한(STRICT_ORIGIN)
  */
 
-const VERSION = '3.70';
+const VERSION = '3.71';
 const UTIC_BASE = 'https://www.utic.go.kr';
 const UA = 'Mozilla/5.0';
 
@@ -3209,9 +3209,10 @@ async function jejuStreamUrl(id) {
   try { const x = new URL(u); if (x.protocol === 'https:' && /^media\d*\.jejuits\.go\.kr$/.test(x.hostname) && x.port === '7001' && x.pathname.toLowerCase() === `/hls/${id}.m3u8`) return { url: x.toString() }; } catch (_) {}
   return { status: r.status, blocked: /firewall/i.test(t), message: typeof u === 'string' ? u.slice(0, 40) : '' };
 }
-async function handleJejuCam(id, ext, url, env, cors) {
-  const s = await jejuStreamUrl(id);
-  if (!s.url) return json({ ok: false, error: 'jeju_no_url', ...s }, 502, cors);
+async function handleJejuCam(id, ext, url, env, cors, colo) {
+  let s = await jejuStreamUrl(id).catch(e => ({ status: 599, message: String(e?.message || e).slice(0, 60) }));
+  if (!s.url && s.status >= 500) s = await jejuStreamUrl(id).catch(e => ({ status: 599, message: String(e?.message || e).slice(0, 60) }));   // 첫 연결이 끊기는 일이 있어 한 번만 더
+  if (!s.url) return json({ ok: false, error: 'jeju_no_url', ...s, colo }, 502, cors);
   if (ext === 'json') return json({ ok: true, id, url: s.url }, 200, { ...cors, 'Cache-Control': 'no-store' });
   if (!env.HLS_SECRET) return json({ ok: false, error: 'HLS_SECRET is not configured' }, 500, cors);
   return new Response(`#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\n${await proxied(url.origin, env, s.url)}\n`,
@@ -3307,7 +3308,7 @@ export default {
       const jejusiMatch = url.pathname.match(/^\/jejusi\/([A-Za-z0-9_-]{1,30})\.json$/);
       if (jejusiMatch) return await handleJejusiCam(jejusiMatch[1], cors);
       const jejuMatch = url.pathname.match(/^\/jeju\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(m3u8|json)$/i);
-      if (jejuMatch) return await handleJejuCam(jejuMatch[1].toLowerCase(), jejuMatch[2].toLowerCase(), url, env, cors);
+      if (jejuMatch) return await handleJejuCam(jejuMatch[1].toLowerCase(), jejuMatch[2].toLowerCase(), url, env, cors, request.cf?.colo || '');
       if (url.pathname.startsWith('/its/')) {
         return await handleItsCam(request, url, env, ctx, cors);
       }
