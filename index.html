@@ -3669,6 +3669,7 @@
     if (/yeongsanriver\.go\.kr/i.test(u)) return FLOOD_SOURCES.E63;
     if (it.djClip) return ['대전교통정보센터', DAEJEON_PAGE];
     if (it.jejuId) return ['제주교통정보센터', JEJU_PAGE];
+    if (it.jejuRiver) return ['제주시 재난안전 CCTV', JEJU_RIVER_PAGE];
     if (/smartmv\.gunsan\.go\.kr/i.test(u)) return ['군산시 도시통합센터', 'https://its.gunsan.go.kr/traffic/trafficInfo'];
     if (it.kakaoKey) return ['카카오맵', 'https://map.kakao.com'];
     if (it.gnPage) return ['강릉시 교통정보센터', 'https://its.gn.go.kr/main'];
@@ -5840,6 +5841,7 @@
         async (message) => {
           if (playSeq !== cctvPlaybackSequence) return;
           if (c.uticId && c.__uticRetried) forgetUticStream(c.uticId);
+          if (c.uticDataItem?.jejuRiver) { showGnFallback(videoWrap, '영상이 나오지 않아요. 키가 만료됐을 수 있어요' + (message ? ` (${message})` : ''), JEJU_RIVER_PAGE, '제주시 재난안전 CCTV에서 보기'); return; }
           if (c.uticDataItem?.jejuId) {   // 다시 열면 워커가 키를 새로 받는다(한 번만)
             if (!c.__jejuRetried) { openCctv({ ...c, __jejuRetried: true }, marker); return; }
             jejuFail('영상이 나오지 않아요' + (message ? ` (${message})` : '')); return;
@@ -6647,6 +6649,17 @@
       if (uticOn) { uticCctvLayer.clearLayers(); uticMarkerById.clear(); renderUticMarkersInView(); }   // 마커 색을 다시 그린다
     }).catch(() => {});
   }
+  // 시험: 제주시 재난안전 하천 CCTV(jejusi.go.kr). uid는 공식 페이지가 방문자에게 내준 값으로, 얼마나 오래 가는지 보려고 몇 대만 넣었다.
+  // [이름, 위도, 경도, 번호, 서버, uid] (2027-01-02 오전에 받음)
+  const JEJU_RIVER_PAGE = 'https://www.jejusi.go.kr/bangjae/realcctvHls/riverHlsCctv.do';
+  const JEJU_RIVER = [["제주시 한천 탐라교",33.426008,126.534586,"10020","stream-bangjae1","302384abeccb447782bdb252203c93bb"],["제주시 한천상류 한북교",33.46667,126.516564,"20025","stream-bangjae2","dd215f102bb44191996ede29753bcbd2"],["제주시 화북천 장수물교",33.500413,126.559319,"20034","stream-bangjae2","bbcee9d866814bc2827ae8152debe952"]];
+  function addJejuRiver(items) {
+    JEJU_RIVER.forEach(([name, lat, lng, no, host, uid]) => {
+      const id = 'jejusi:' + no;
+      items.push({ id, name, lat, lng, jejuRiver: true, url: `https://${host}.jejusi.go.kr/live/${no}/playlist.m3u8?uid=${uid}`,
+        originalName: name, originalUrl: '', originalLat: lat, originalLng: lng, __sourceId: id, __openOnly: true });
+    });
+  }
   function fillKakaoMissing(items) {
     let n = 0;
     items.forEach(c => {
@@ -7104,6 +7117,7 @@
       fillGunsan(uticData);
       addJeju(uticData);
       addJejuIts(uticData);
+      addJejuRiver(uticData);
       fillKakaoMissing(uticData);
       uticLoaded = true;
       renderUticMarkersInView();
