@@ -3858,10 +3858,43 @@
     flyToPlace(place.lat, place.lng, place.place_name);
   }
 
-  /* 즐겨찾기·최근 본 카메라: 이 기기에만 저장한다. 검색창을 누르면(빈 칸일 때) 목록이 뜬다. */
+  /* 즐겨찾기·최근 본 카메라: 검색창을 누르면(빈 칸일 때) 목록이 뜬다.
+     최근 본 카메라는 이 기기에만, 즐겨찾기는 서버(livecam/favorites)에도 저장해 브라우저 기록이 지워져도 남고 다른 기기에서도 보인다. */
   const FAV_KEY = 'cam-favorites-v1', RECENT_KEY = 'cam-recent-v1', RECENT_MAX = 8;
-  const readSaved = k => { try { const a = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
-  const writeSaved = (k, a) => { try { localStorage.setItem(k, JSON.stringify(a)); return true; } catch (_) { return false; } };
+  const savedMem = {};   // 브라우저 저장 공간이 차서 못 쓴 목록은 창을 닫을 때까지 여기에 둔다
+  const readSaved = k => { if (savedMem[k]) return savedMem[k]; try { const a = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } };
+  const writeSaved = (k, a) => { try { localStorage.setItem(k, JSON.stringify(a)); delete savedMem[k]; return true; } catch (_) { savedMem[k] = a; return false; } };
+  const FAV_DOC = db.collection('livecam').doc('favorites');
+  const favKeyOf = x => `${x.t}|${x.id}`;
+  // p: 아직 서버에 올리지 못한 항목. 키가 든 주소는 서버에 올리지 않는다
+  const favForServer = ({ p, ...x }) => { const o = JSON.parse(JSON.stringify(x)); if (/authkey|wmsauthsign|token=|uid=/i.test(o.url || '')) o.url = o.url.split('?')[0]; return o; };
+  function refreshFavViews() {
+    syncStar();
+    if (activeCategoryFilter === 'saved' && listPanel.classList.contains('open')) renderList(listSearch.value);
+    if (searchSuggest.querySelector('.saved-title, .empty') && searchSuggest.classList.contains('show') && !searchInput.value.trim()) showSavedList();
+  }
+  function pushFav(x) {
+    return FAV_DOC.set({ [favKeyOf(x)]: favForServer(x) }, { merge: true }).then(() => {
+      writeSaved(FAV_KEY, readSaved(FAV_KEY).map(y => { if (!sameSaved(x, y)) return y; const { p, ...z } = y; return z; }));
+    });
+  }
+  const dropFav = x => FAV_DOC.set({ [favKeyOf(x)]: firebase.firestore.FieldValue.delete() }, { merge: true });
+  const favSaveFailed = e => { console.warn('[즐겨찾기] 서버 저장 실패', e?.message); showMapToast('즐겨찾기를 서버에 저장하지 못했어요. 이 기기에만 저장됩니다'); };
+  const favTouched = new Set();   // 불러오는 사이에 바꾼 항목은 서버 것으로 되돌리지 않는다
+  async function syncFavorites() {
+    let d;
+    try { d = await FAV_DOC.get(); } catch (e) { console.warn('[즐겨찾기] 서버 목록을 읽지 못함', e?.message); return; }
+    if (d.metadata?.fromCache) return;   // 연결이 안 된 상태의 빈 답으로 지우지 않는다
+    const remote = (d.exists && d.data()) || {}, local = readSaved(FAV_KEY), first = !localStorage.getItem('cam-favorites-synced');
+    const keep = local.filter(x => x.p || first || remote[favKeyOf(x)] || favTouched.has(favKeyOf(x)));
+    const added = Object.values(remote).filter(x => x && x.t && x.id && !favTouched.has(favKeyOf(x)) && !keep.some(y => sameSaved(x, y)));
+    writeSaved(FAV_KEY, [...keep, ...added].sort((a, b) => (b.at || 0) - (a.at || 0)));
+    refreshFavViews();
+    try {
+      await Promise.all(keep.filter(x => !remote[favKeyOf(x)]).map(pushFav));
+      try { localStorage.setItem('cam-favorites-synced', '1'); } catch (_) {}
+    } catch (e) { console.warn('[즐겨찾기] 서버 저장 실패', e?.message); }
+  }
   // 지금 열린 카메라를 다시 찾을 수 있는 최소 정보로 바꾼다
   function savedRefOfPanel() {
     const cam = activeCamForPanel, c = activeCctvForPanel;
@@ -3891,7 +3924,10 @@
   starBtn.addEventListener('click', () => {
     const ref = savedRefOfPanel(); if (!ref) return;
     const list = readSaved(FAV_KEY), rest = list.filter(x => !sameSaved(x, ref));
-    writeSaved(FAV_KEY, rest.length < list.length ? rest : [ref, ...list]);
+    const adding = rest.length === list.length, item = { ...ref, at: Date.now(), p: 1 };
+    favTouched.add(favKeyOf(ref));
+    writeSaved(FAV_KEY, adding ? [item, ...list] : rest);
+    (adding ? pushFav(item) : dropFav(ref)).catch(favSaveFailed);
     syncStar();
     if (activeCategoryFilter === 'saved' && listPanel.classList.contains('open')) renderList(listSearch.value);
   });
@@ -3906,7 +3942,12 @@
     searchSuggest.innerHTML = html || '<div class="empty">카메라를 열고 ☆을 누르면 여기에 모여요.</div>';
     searchSuggest.classList.add('show');
   }
-  const removeSaved = (key, ref) => { writeSaved(key, readSaved(key).filter(x => !sameSaved(x, ref))); syncStar(); };
+  const removeSaved = (key, ref) => {
+    writeSaved(key, readSaved(key).filter(x => !sameSaved(x, ref)));
+    if (key === FAV_KEY) { favTouched.add(favKeyOf(ref)); dropFav(ref).catch(favSaveFailed); }
+    syncStar();
+  };
+  setTimeout(syncFavorites, 1500);   // 지도가 먼저 뜨게 조금 뒤에
   async function openSaved(ref) {
     hideSuggest(); searchInput.value = ''; searchInput.blur();
     if (ref.t === 'cam') {
@@ -7859,7 +7900,7 @@
   }
 
   let listRenderSeq = 0;
-  // 즐겨찾기 분류: 도로 CCTV까지 이 기기에 저장한 카메라를 모두 보여 준다
+  // 즐겨찾기 분류: 도로 CCTV까지 저장한 카메라를 모두 보여 준다
   function renderSavedInList(q) {
     const list = readSaved(FAV_KEY).filter(x => !q || String(x.n || '').toLowerCase().includes(q));
     if (!list.length) { listItems.innerHTML = `<li class="list-empty" style="cursor:default">${q ? '검색 결과 없음' : '카메라를 열고 ☆을 누르면 여기에 모여요.'}</li>`; return; }
